@@ -35,6 +35,7 @@
 #include "map_packs.h"
 #include "portal_storage.h"
 #include "evil_portal.h"
+#include "karma.h"
 #include "recon_session.h"
 #include "app_update.h"
 
@@ -220,6 +221,8 @@ public:
 
     enum class EvilPortalView { Source, Ssid, Security, Channel, Html, Review, Live, LiveDetail };
     void show_evil_portal_page(std::size_t target = static_cast<std::size_t>(-1));
+    void show_karma_page();
+    void show_karma_probe_target(std::size_t target);
     void evil_portal_move(int direction);
     void evil_portal_activate();
     void evil_portal_back();
@@ -241,6 +244,10 @@ public:
     std::string evil_portal_submission_detail() const;
     const std::string& evil_portal_message() const { return evil_portal_message_; }
     bool evil_portal_active() const { return evil_portal_session_.active(); }
+    bool evil_portal_karma() const { return evil_portal_karma_; }
+    const auto& karma_sources() const { return karma_sources_; }
+    const auto& karma_plan() const { return karma_plan_; }
+    unsigned evil_portal_seconds_remaining() const;
     lv_subject_t* evil_portal_subject() { return evil_portal_generation_.native(); }
 
     enum class PortalCredentialView { Files, Entries, Detail, Devices };
@@ -632,7 +639,7 @@ public:
     void step_raw_channel(int direction);
     void show_station_list();
     void show_station_inventory_page();
-    void show_probe_requests_page();
+    void show_probe_requests_page(bool from_karma = false);
     void show_raw_filters();
     const auto& wifi_feed_target() const { return wifi_feed_target_; }
     bool wifi_feed_station() const { return wifi_feed_station_; }
@@ -894,6 +901,13 @@ private:
     std::filesystem::path evil_portal_html_path_;
     bool evil_portal_editing_{};
     bool evil_portal_from_ap_{};
+    bool evil_portal_karma_{};
+    bool evil_portal_from_probe_{};
+    std::vector<platform::wireless::ProbeRequestRecord> karma_sources_;
+    platform::wireless::KarmaPlan karma_plan_;
+    uint32_t evil_portal_started_tick_{};
+    bool evil_portal_runtime_started_{};
+    unsigned evil_portal_last_remaining_{301};
     std::deque<platform::evil_portal::Event> evil_portal_events_;
     std::size_t evil_portal_capture_count_{};
     std::size_t evil_portal_connected_clients_{};
@@ -1012,6 +1026,7 @@ private:
     size_t station_cursor_{};
     std::vector<platform::wireless::ProbeRequestRecord> probe_requests_;
     size_t probe_request_cursor_{};
+    bool probe_requests_from_karma_{};
     uint32_t raw_filter_mask_{};
     size_t raw_filter_cursor_{};
     uint64_t raw_displayed_count_{};

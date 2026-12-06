@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.90 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.91 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -639,6 +639,9 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_link_libraries(evil_portal_test PRIVATE Threads::Threads)
     add_test(NAME evil_portal_test COMMAND evil_portal_test)
     add_test(NAME evil_portal_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/evil_portal_session_test.py)
+    add_executable(karma_test tests/karma_test.cpp src/platform/karma.cpp)
+    target_include_directories(karma_test PRIVATE src/platform)
+    add_test(NAME karma_test COMMAND karma_test)
     add_executable(portal_storage_test tests/portal_storage_test.cpp src/platform/portal_storage.cpp)
     target_include_directories(portal_storage_test PRIVATE src/platform)
     add_test(NAME portal_storage_test COMMAND portal_storage_test)

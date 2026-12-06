@@ -271,7 +271,8 @@ void WifiScanScreen::render() {
         lv_label_set_text(row.name, name.c_str());
         lv_obj_set_style_text_color(row.name, pine_list ? frame_color(platform::wireless::FrameKind::Pineapple) :
             filter_list && index ? frame_color(kind) : colors.text, 0);
-        const auto metric = probe_list ? std::to_string(probe_request.requests) + " REQ" : pine_list ? ("CH " + std::to_string(platform::wireless::channel_number(pineapples[index].frequency_mhz)) + "  " +
+        const auto metric = probe_list ? (probe_request.wildcard ? "WILDCARD" :
+            std::to_string(probe_request.requests) + " REQ") : pine_list ? ("CH " + std::to_string(platform::wireless::channel_number(pineapples[index].frequency_mhz)) + "  " +
             (pineapples[index].has_rssi ? std::to_string(pineapples[index].rssi) + "dBm" : "RSSI ?")) :
             pine_ops ? (index == 2 ? "SIGNAL" : index == 3 ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
                         index == 1 ? "LIVE" : "VIEW") :
@@ -424,6 +425,8 @@ void WifiScanScreen::render() {
         }
     } else if (probe_list && probe_requests.empty()) {
         message = "No probe requests built yet\nRun Raw Frames with Build enabled";
+    } else if (probe_list && !vm.wifi_error().empty()) {
+        message = vm.wifi_error();
     } else if (station_list && stations.empty()) {
         message = !vm.wifi_error().empty() ? vm.wifi_error() :
             vm.list_builder_active() && vm.scanning() ? "Listening for station frames..." :
@@ -456,7 +459,7 @@ void WifiScanScreen::render() {
     lv_obj_set_style_text_font(message_, message_font ? message_font : LV_FONT_DEFAULT, 0);
     lv_label_set_text(message_, message.c_str());
     set_key_guide(mode == 0 && vm.wifi_search_editing() ? "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
-                  probe_list ? "F/X Browse  D Scan  I Keys  Esc Back" :
+                  probe_list ? "F/X Browse  Enter Karma  D Scan  Esc Back" :
                   csa_targets ? "F/X Browse  Enter Choose  D Restart  Esc Back" :
                   csa_confirm ? (vm.csa_sent() ? "Enter Back  Esc Targets" : "F/X Targets  Enter Send  Esc Cancel") :
                   deauth_ap ? "F/X Browse  Enter Targets  Esc Back" :

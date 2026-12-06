@@ -611,7 +611,12 @@ private:
         if (view_model_.current_page() == model::AppPage::EvilPortal) {
             if (action == NavigationAction::Previous) view_model_.evil_portal_move(-1);
             else if (action == NavigationAction::Next) view_model_.evil_portal_move(1);
-            else if (action == NavigationAction::Primary) view_model_.evil_portal_activate();
+            else if (action == NavigationAction::Primary) {
+                if (view_model_.evil_portal_karma() &&
+                    view_model_.evil_portal_view() == viewmodel::BaseViewModel::EvilPortalView::Review &&
+                    key != LV_KEY_ENTER) return true;
+                view_model_.evil_portal_activate();
+            }
             else if (action == NavigationAction::Back) view_model_.evil_portal_back();
             else return false;
             return true;

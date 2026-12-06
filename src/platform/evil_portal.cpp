@@ -189,6 +189,11 @@ bool validate_config(const Config& config, std::string& error) {
         error = "Unsupported 2.4 or 5 GHz channel";
         return false;
     }
+    if (config.max_runtime_seconds != 0 &&
+        (config.max_runtime_seconds < 30 || config.max_runtime_seconds > 300)) {
+        error = "Maximum runtime must be 0 or 30 to 300 seconds";
+        return false;
+    }
     if (config.html_path.empty() || !html_extension(config.html_path) ||
         !config.html_path.is_absolute() || !within_portal_root(config.html_path)) {
         error = "Portal HTML must be a local file in the portal folder";
@@ -235,8 +240,13 @@ bool Session::start(const Config& config, std::string& error) {
     }
     std::string request = "START\t" + hex_encode(config.interface) + "\t" +
         std::to_string(config.ifindex) + "\t" + std::to_string(config.channel) + "\t" +
-        hex_encode(config.ssid) + "\t" + hex_encode(config.password) + "\t" +
-        hex_encode(config.html_path.native()) + "\n";
+        hex_encode(config.ssid) + "\t" + hex_encode(config.password) + "\t";
+    // Preserve the legacy seven-field request for ordinary Evil Portal so a
+    // stale helper still supports the pre-Karma workflow. Bounded sessions use
+    // the extended runtime field and require the packaged matching helper.
+    if (config.max_runtime_seconds)
+        request += std::to_string(config.max_runtime_seconds) + "\t";
+    request += hex_encode(config.html_path.native()) + "\n";
     if (request.size() > kMaxProtocolLine) {
         error = "Portal configuration is too large";
         state_ = State::Error;
@@ -336,6 +346,7 @@ void Session::consume_line(const std::string& line, std::vector<Event>& events) 
         }
         if (fields[1] == "STARTING") state_ = State::Starting;
         else if (fields[1] == "RUNNING") state_ = State::Running;
+        else if (fields[1] == "STOPPING") state_ = State::Stopping;
         else if (fields[1] == "ERROR") state_ = State::Error;
         else return;
         status_ = std::move(message);
@@ -370,8 +381,9 @@ void Session::consume_line(const std::string& line, std::vector<Event>& events) 
         return;
     }
     if (line == "STOPPED") {
+        const bool bounded_stop = state_ == State::Stopping;
         state_ = State::Stopped;
-        status_ = "Portal stopped";
+        if (!bounded_stop) status_ = "Portal stopped";
         events.push_back({EventKind::Status, 0, "STOPPED", status_});
     }
 }
@@ -416,9 +428,14 @@ std::vector<Event> Session::poll() {
         int status{};
         const auto result = ::waitpid(static_cast<pid_t>(child_), &status, WNOHANG);
         if (result == child_) {
+            const bool clean_exit = WIFEXITED(status) && WEXITSTATUS(status) == 0;
             child_ = -1;
             close_channel();
-            if (state_ != State::Stopped && state_ != State::Error) {
+            if (!clean_exit && state_ != State::Error) {
+                state_ = State::Error;
+                status_ = "Portal helper failed during cleanup";
+                events.push_back({EventKind::Status, 0, "ERROR", status_});
+            } else if (state_ != State::Stopped && state_ != State::Error) {
                 state_ = State::Error;
                 status_ = "Portal helper exited unexpectedly";
                 events.push_back({EventKind::Status, 0, "ERROR", status_});

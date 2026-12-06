@@ -41,18 +41,28 @@ void EvilPortalScreen::build_content(lv_obj_t* content) {
 void EvilPortalScreen::render() {
     auto& vm = view_model(); using V = viewmodel::BaseViewModel::EvilPortalView;
     const auto mode = vm.evil_portal_view(); const auto colors = view::palette(vm.is_dark_mode());
-    const char* title = mode == V::Source ? "Evil Portal target" : mode == V::Ssid ? "Portal SSID" :
-        mode == V::Security ? "Portal security" : mode == V::Channel ? "Portal channel" :
-        mode == V::Html ? "Portal HTML" : mode == V::Review ? "Review Evil Portal" :
-        mode == V::LiveDetail ? "Captured submission" : "Evil Portal live";
+    const bool karma = vm.evil_portal_karma();
+    const char* title = mode == V::Source ? (karma ? "Karma probe SSID" : "Evil Portal target") : mode == V::Ssid ? "Portal SSID" :
+        mode == V::Security ? "Portal security" : mode == V::Channel ?
+        (karma ? "Karma channel" : "Portal channel") :
+        mode == V::Html ? (karma ? "Karma portal HTML" : "Portal HTML") : mode == V::Review ?
+        (karma ? "Review Karma" : "Review Evil Portal") :
+        mode == V::LiveDetail ? "Captured submission" : (karma ? "Karma live" : "Evil Portal live");
     lv_label_set_text(title_, title);
-    std::size_t total = mode == V::Source ? vm.evil_portal_networks().size() + 1 : mode == V::Security ? 2 :
+    std::size_t total = mode == V::Source ? (karma ? vm.karma_sources().size() + 1 :
+        vm.evil_portal_networks().size() + 1) : mode == V::Security ? 2 :
         mode == V::Channel ? vm.evil_portal_channels().size() : mode == V::Html ? vm.evil_portal_html().size() :
         mode == V::Live ? vm.evil_portal_events().size() : 0;
     const auto cursor = vm.evil_portal_cursor();
     std::string count_text;
     if (mode == V::Live) count_text = std::to_string(vm.evil_portal_capture_count()) + " cred | " +
         std::to_string(vm.evil_portal_connected_clients()) + " dev";
+    if (mode == V::Live && karma) {
+        const auto left = vm.evil_portal_seconds_remaining();
+        count_text = std::to_string(left / 60) + ":" + (left % 60 < 10 ? "0" : "") +
+            std::to_string(left % 60) + " | " + std::to_string(vm.evil_portal_connected_clients()) +
+            "d/" + std::to_string(vm.evil_portal_capture_count()) + "c";
+    }
     else if (mode == V::LiveDetail && cursor < vm.evil_portal_events().size()) {
         const auto detail = vm.evil_portal_submission_detail();
         const auto pages = std::max<std::size_t>(1, (detail.size() + 87) / 88);
@@ -70,9 +80,21 @@ void EvilPortalScreen::render() {
     } else if (mode == V::Review) {
         const auto html = vm.evil_portal_html_name().empty() ? std::string("None") : vm.evil_portal_html_name();
         const auto security = vm.evil_portal_password().empty() ? "Open" : "WPA2 (password set)";
-        const auto text = "SSID  " + vm.screen_ssid(vm.evil_portal_ssid()) + "\nSecurity  " + security +
+        std::string text = std::string(karma ? "KARMA — Authorized test devices only\nSSID  " : "SSID  ") +
+            vm.screen_ssid(vm.evil_portal_ssid()) + "\nSecurity  " + security +
             "\nChannel  " + std::to_string(vm.evil_portal_channel()) + "\nHTML  " + vm.screen_capture_name(html) +
             "\n" + vm.evil_portal_message();
+        if (karma) {
+            const auto& evidence = vm.karma_plan().evidence;
+            text = "KARMA | Open | max 5 minutes\nSSID " + vm.screen_name(evidence.display_ssid) +
+                " | CH " + std::to_string(vm.evil_portal_channel()) +
+                "\nHTML " + vm.screen_capture_name(html) + "\n" +
+                std::to_string(evidence.requests) + " requests | " + vm.screen_mac(evidence.last_station) +
+                " | " + std::to_string(evidence.source_frequency_mhz) + " MHz\nAuthorized test devices only | Enter START";
+            if (!vm.evil_portal_message().empty() &&
+                vm.evil_portal_message() != "Review carefully; Enter explicitly starts")
+                text += "\n" + vm.evil_portal_message().substr(0, 72);
+        }
         lv_label_set_text(message_, text.c_str());
     } else if (mode == V::LiveDetail && cursor < vm.evil_portal_events().size()) {
         const auto detail = vm.evil_portal_submission_detail();
@@ -95,7 +117,11 @@ void EvilPortalScreen::render() {
         lv_obj_set_style_border_color(row.box, focus ? colors.warning : colors.border, 0);
         std::string name, meta;
         if (mode == V::Source) {
-            if (index == 0) { name = "Custom SSID"; meta = "TYPE"; }
+            if (karma) {
+                if (index == 0) { name = "Open Probe Requests"; meta = "COLLECT"; }
+                else { const auto& probe = vm.karma_sources()[index - 1]; name = vm.screen_name(probe.ssid);
+                    meta = std::to_string(probe.requests) + " REQ"; }
+            } else if (index == 0) { name = "Custom SSID"; meta = "TYPE"; }
             else { const auto& ap = vm.evil_portal_networks()[index - 1]; name = ap.raw_ssid.empty() ? "[hidden AP]" : vm.screen_ssid(ap.raw_ssid); meta = "CH " + std::to_string(ap.channel); }
         } else if (mode == V::Security) { name = index ? "WPA2 password" : "Open network"; meta = index ? "TYPE" : "OPEN"; }
         else if (mode == V::Channel) { name = "Channel " + std::to_string(vm.evil_portal_channels()[index]); meta = "SELECT"; }
