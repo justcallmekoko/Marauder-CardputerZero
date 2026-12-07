@@ -2445,6 +2445,13 @@ void BaseViewModel::evil_portal_back() {
         return;
     }
     if (evil_portal_view_ == EvilPortalView::Live) {
+        evil_portal_message_ = evil_portal_karma_ ?
+            "Exiting Karma...\nStopping services and restoring WiFi" :
+            "Exiting Evil Portal...\nStopping services and restoring WiFi";
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+        // Cleanup can take several seconds while the helper tears down services and
+        // restores the adapter. Render the progress message before waiting for it.
+        lv_refr_now(nullptr);
         evil_portal_message_ = stop_evil_portal_and_restore_monitor();
         evil_portal_view_ = EvilPortalView::Review;
         evil_portal_generation_.set(evil_portal_generation_.value() + 1); return;
