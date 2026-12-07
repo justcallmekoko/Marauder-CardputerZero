@@ -10,6 +10,7 @@
 namespace platform {
 inline constexpr unsigned kMaxAttackSeconds = 300;
 inline constexpr unsigned kMaxAttackFrames = 4096;
+inline constexpr unsigned kHandshakeAttackFrames = 1440;
 inline constexpr int kMonitorRequestTimeoutMs = 3000;
 inline constexpr int kMonitorStartupTimeoutMs = 3000;
 inline constexpr int kMonitorReapGraceMs = 500;

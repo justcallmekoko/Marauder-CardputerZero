@@ -5,10 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
+#include <mutex>
+#include "raw_wifi.h"
 
 namespace platform::pcap {
 
@@ -18,12 +19,32 @@ struct FileInfo {
     std::string modified;
 };
 
-enum class Scope { All, AccessPoint, Station };
+enum class Scope { All, AccessPoint, Station, Handshake };
 struct Filter {
     Scope scope{Scope::All};
     std::string mac;
     int frequency_mhz{};
+    std::string station;
 };
+
+enum class HandshakePacket { Ignore, Beacon, Eapol };
+struct HandshakeObservation {
+    HandshakePacket kind{HandshakePacket::Ignore};
+    platform::wireless::EapolEvidence evidence;
+    bool client_transmitted{};
+};
+struct HandshakeCoherence {
+    void observe(const HandshakeObservation& observation);
+    bool complete() const { return coherent_complete; }
+    bool have_m1{}, have_m2{}, have_m3{}, coherent_complete{};
+    std::uint64_t replay{};
+    std::array<uint8_t, 32> anonce{};
+};
+enum class HandshakeDecision { Continue, Error, Complete, Timeout };
+HandshakeDecision handshake_decision(bool failed, bool complete, unsigned elapsed_seconds,
+                                     unsigned limit_seconds = 120);
+HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t length,
+                                              const Filter& filter);
 
 bool matches_packet(const uint8_t* data, std::size_t length, const Filter& filter);
 
@@ -32,13 +53,26 @@ std::vector<FileInfo> list_files();
 
 class Writer {
 public:
+    Writer() = default;
+    ~Writer();
+    Writer(const Writer&) = delete;
+    Writer& operator=(const Writer&) = delete;
+    Writer(Writer&& other) noexcept;
+    Writer& operator=(Writer&& other) noexcept;
     bool open(const std::filesystem::path& path);
     bool append(const uint8_t* data, std::size_t length, std::uint64_t timestamp_us);
     bool flush();
-    void close();
-    bool good() const { return file_.good(); }
+    bool close();
+    bool good() const { return fd_ >= 0; }
 private:
-    std::ofstream file_;
+    int fd_{-1};
+};
+
+struct StopResult {
+    bool ok{};
+    std::string path;
+    std::string error;
+    std::uint64_t frames{};
 };
 
 class Capture {
@@ -49,17 +83,29 @@ public:
     Capture() = default;
     std::string start(int socket, unsigned reserve_mib, Filter filter = {});
     std::string stop();
+    StopResult finalize();
     bool active() const { return active_; }
     std::uint64_t frames() const { return frames_; }
-    const std::string& path() const { return path_; }
-    const Filter& filter() const { return filter_; }
+    std::string path() const;
+    Filter filter() const;
+    unsigned handshake_seen_mask() const { return handshake_seen_mask_; }
+    bool handshake_complete() const { return handshake_complete_; }
+    bool failed() const { return failed_; }
+    std::uint64_t beacons() const { return beacons_; }
+    std::uint64_t eapol_frames() const { return eapol_frames_; }
     std::string take_error();
+    void reset_summary();
 private:
     std::atomic<bool> stop_{false}, active_{false}, failed_{false};
     std::atomic<std::uint64_t> frames_{0};
+    std::atomic<std::uint64_t> beacons_{0}, eapol_frames_{0};
+    std::atomic<unsigned> handshake_seen_mask_{0};
+    std::atomic<bool> handshake_complete_{false};
     std::thread thread_;
-    std::string path_, error_;
+    std::string path_, temporary_path_, error_;
+    StopResult stop_result_;
     Filter filter_;
+    mutable std::mutex lifecycle_mutex_, data_mutex_;
 };
 
 } // namespace platform::pcap

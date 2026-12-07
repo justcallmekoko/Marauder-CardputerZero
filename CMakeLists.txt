@@ -635,6 +635,7 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_test(NAME csa_attack_test COMMAND csa_attack_test)
     add_test(NAME monitor_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_session_test.py)
     add_test(NAME sustained_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/sustained_attack_ui_test.py)
+    add_test(NAME handshake_capture_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/handshake_capture_ui_test.py)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(radio_power_transport_test tests/radio_power_transport_test.cpp)
         target_include_directories(radio_power_transport_test PRIVATE src/platform)
@@ -694,6 +695,16 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_include_directories(pcap_capture_test PRIVATE src/platform)
     target_compile_definitions(pcap_capture_test PRIVATE USE_DESKTOP=1)
     add_test(NAME pcap_capture_test COMMAND pcap_capture_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(pcap_capture_lifecycle_test tests/pcap_capture_lifecycle_test.cpp
+            src/platform/pcap_capture.cpp src/platform/raw_wifi.cpp src/platform/wifi_security.cpp
+            src/platform/remote_id_wifi.cpp src/platform/pineapple_wifi.cpp
+            src/platform/RemoteIdDecoder.cpp src/platform/RemoteIdModel.cpp)
+        target_include_directories(pcap_capture_lifecycle_test PRIVATE src/platform)
+        target_compile_definitions(pcap_capture_lifecycle_test PRIVATE USE_DESKTOP=0)
+        target_link_libraries(pcap_capture_lifecycle_test PRIVATE Threads::Threads)
+        add_test(NAME pcap_capture_lifecycle_test COMMAND pcap_capture_lifecycle_test)
+    endif()
     add_executable(recon_session_test tests/recon_session_test.cpp src/platform/recon_session.cpp
         src/platform/pcap_capture.cpp src/platform/raw_wifi.cpp src/platform/wifi_security.cpp
         src/platform/remote_id_wifi.cpp src/platform/pineapple_wifi.cpp

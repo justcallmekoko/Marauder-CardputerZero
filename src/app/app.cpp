@@ -782,7 +782,7 @@ private:
             // Attack review is deliberately stricter than the shared Primary
             // abstraction: Right/C may navigate elsewhere, but cannot transmit.
             // Do not swallow Back/Esc here; it still drives stop/result routing.
-            if ((wifi_view == 18 || wifi_view == 20) &&
+            if ((wifi_view == 18 || wifi_view == 20 || wifi_view == 25) &&
                 action == NavigationAction::Primary && key != LV_KEY_ENTER) return true;
             if (action == NavigationAction::Primary && view_model_.pcap_action_selected()) {
                 const bool was_recording = view_model_.pcap_active();

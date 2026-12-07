@@ -19,12 +19,12 @@ for text in ("STARTING", "RUNNING", "STOPPING", "STOPPED", "TIMEOUT", "ERROR",
     assert text in vm, text
 
 # Only literal Enter activates an attack review. Right/C still map to Primary elsewhere.
-assert "(wifi_view == 18 || wifi_view == 20)" in app
+assert "(wifi_view == 18 || wifi_view == 20 || wifi_view == 25)" in app
 assert "action == NavigationAction::Primary && key != LV_KEY_ENTER" in app
 assert "if (action == NavigationAction::Primary) { view_model_.toggle_wifi_scan_details(); return true; }" in app
 assert "(key == LV_KEY_ENTER || key == LV_KEY_RIGHT) ? NavigationAction::Primary" in app
 
-assert "begin_attack(300, platform::kMaxAttackFrames)" in vm
+assert "session->begin_attack(kind == AttackKind::Handshake ? 120 : 300" in vm
 assert "parse_transmit_reply" in vm
 assert "parse_attack_grant" in vm
 assert "result.cleanup_reply = session->end_attack()" in vm

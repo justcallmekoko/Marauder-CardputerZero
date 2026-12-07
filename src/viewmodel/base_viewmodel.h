@@ -60,8 +60,11 @@ namespace viewmodel {
 class BaseViewModel {
 public:
     enum class FoxTarget { None, AccessPoint, Station, Aircraft, Pineapple };
-    enum class AttackKind { None, Deauth, Csa };
+    enum class AttackKind { None, Deauth, Csa, Handshake };
     enum class AttackState { Starting, Running, Stopping, Stopped, Timeout, Error };
+    enum class ApOperation : std::size_t {
+        Information, Clients, Traffic, Deauth, Csa, Handshake, Pcap, Fox, EvilPortal, Count
+    };
     struct WardriveSighting {
         bool bluetooth{};
         std::string name, address;
@@ -97,7 +100,7 @@ public:
     std::string toggle_pcap_capture();
     std::string toggle_selected_pcap_capture();
     bool pcap_action_selected() const {
-        return (wifi_view_ == 4 && wifi_operation_index_ == 5) ||
+        return (wifi_view_ == 4 && wifi_operation_index_ == static_cast<std::size_t>(ApOperation::Pcap)) ||
                (wifi_view_ == 5 && wifi_operation_index_ == 3) ||
                (wifi_view_ == 12 && pineapple_action_cursor_ == 3);
     }
@@ -611,6 +614,27 @@ public:
     const auto& deauth_plan() const { return deauth_plan_; }
     bool deauth_sent() const { return deauth_sent_; }
     bool deauth_running() const { return attack_kind_ == AttackKind::Deauth && attack_active(); }
+    const auto& handshake_targets() const { return handshake_targets_; }
+    std::size_t handshake_cursor() const { return handshake_cursor_; }
+    const auto& handshake_message() const { return handshake_message_; }
+    const auto& handshake_ap_ssid() const { return handshake_ap_ssid_; }
+    const auto& handshake_ap_bssid() const { return handshake_ap_bssid_; }
+    const auto& handshake_ap_security() const { return handshake_ap_security_; }
+    const auto& handshake_station() const { return handshake_station_; }
+    const auto& handshake_station_vendor() const { return handshake_station_vendor_; }
+    const auto& handshake_station_evidence() const { return handshake_station_evidence_; }
+    int handshake_frequency() const { return handshake_frequency_mhz_; }
+    int handshake_channel() const { return handshake_channel_; }
+    bool handshake_finished() const { return handshake_finished_; }
+    bool handshake_running() const { return attack_kind_ == AttackKind::Handshake && attack_active(); }
+    unsigned handshake_seen_mask() const { return pcap_capture_.handshake_seen_mask(); }
+    bool handshake_complete() const { return pcap_capture_.handshake_complete(); }
+    std::uint64_t handshake_beacons() const { return pcap_capture_.beacons(); }
+    std::uint64_t handshake_eapol_frames() const { return pcap_capture_.eapol_frames(); }
+    std::string handshake_pcap_name() const {
+        return pcap_capture_.path().empty() ? std::string{} :
+            std::filesystem::path(pcap_capture_.path()).filename().string();
+    }
     size_t csa_cursor() const { return csa_cursor_; }
     const auto& csa_selected() const { return csa_selected_; }
     size_t csa_selected_count() const {
@@ -683,6 +707,9 @@ private:
     void open_deauth_targets();
     void prepare_deauth(platform::wireless::DeauthScope scope, std::size_t station = static_cast<std::size_t>(-1));
     void execute_deauth();
+    void open_handshake_targets();
+    void prepare_handshake(std::size_t station);
+    void execute_handshake();
     void show_csa_page();
     void prepare_csa(bool all_observed);
     void prepare_csa_target();
@@ -829,6 +856,7 @@ private:
     reactive::StringSubject<2048> adapter_detail_subject_;
     reactive::StringSubject<2048> wifi_scan_subject_;
     reactive::BoolSubject quit_requested_subject_;
+    bool quit_after_attack_{};
     reactive::StringSubject<12> pcap_status_{"P"};
     reactive::IntSubject pcap_files_generation_{0};
     reactive::IntSubject recon_generation_{0};
@@ -994,6 +1022,12 @@ private:
     bool deauth_sent_{};
     bool deauth_entry_{};
     bool deauth_from_station_{};
+    std::vector<platform::wireless::WifiNetwork::Client> handshake_targets_;
+    std::size_t handshake_cursor_{};
+    std::string handshake_message_, handshake_ap_ssid_, handshake_ap_bssid_, handshake_ap_security_;
+    std::string handshake_station_, handshake_station_vendor_, handshake_station_evidence_;
+    int handshake_frequency_mhz_{}, handshake_channel_{};
+    bool handshake_finished_{};
     std::size_t csa_cursor_{};
     std::vector<bool> csa_selected_;
     platform::wireless::CsaPlan csa_plan_;
@@ -1010,6 +1044,8 @@ private:
         unsigned granted_seconds{};
         unsigned granted_frames{};
         bool monitor_restarted{};
+        bool has_capture_result{};
+        platform::pcap::StopResult capture_result;
     };
     AttackKind attack_kind_{AttackKind::None};
     AttackState attack_state_{AttackState::Stopped};
