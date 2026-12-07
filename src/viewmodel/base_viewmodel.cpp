@@ -185,6 +185,30 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    if (attack_kind_ != AttackKind::None) {
+        // Every monitor request is deadline-bound and start/stop/recovery use
+        // bounded reap escalation. This budget covers the longest worker path
+        // (tune + begin + cleanup), then one final bounded END request.
+        attack_state_ = AttackState::Stopping;
+        attack_terminal_state_ = AttackState::Stopped;
+        if (attack_job_.valid()) {
+            auto ready = attack_job_.wait_for(std::chrono::milliseconds(platform::kMonitorTaskMaxMs));
+            if (ready != std::future_status::ready)
+                ready = attack_job_.wait_for(std::chrono::milliseconds(
+                    platform::kAttackShutdownMaxMs - platform::kMonitorTaskMaxMs -
+                    platform::kMonitorRequestTimeoutMs));
+            // Safe object lifetime forbids abandoning a worker that references
+            // this instance. All worker I/O and reaping is bounded above; if
+            // that invariant is ever violated, terminate rather than perform
+            // an unbounded future destruction wait or allow use-after-free.
+            if (ready != std::future_status::ready) std::terminate();
+            try { (void)attack_job_.get(); } catch (...) {}
+        }
+        if (!attack_job_.valid()) {
+            (void)monitor_session_for(attack_adapter_id_).end_attack();
+        }
+        attack_kind_ = AttackKind::None;
+    }
     evil_portal_session_.stop();
     portal_credentials_cancel_->store(true);
     if (portal_credentials_read_job_.valid()) portal_credentials_read_job_.wait();
@@ -242,6 +266,7 @@ platform::MonitorSession& BaseViewModel::monitor_session_for(const std::string& 
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
+    request_attack_stop("Navigation requested");
     stop_evil_portal_and_restore_monitor();
     deauth_entry_ = false;
     csa_entry_ = false;
@@ -378,7 +403,7 @@ void BaseViewModel::prepare_deauth(platform::wireless::DeauthScope scope, std::s
     deauth_plan_ = platform::wireless::build_deauth_plan(ap.bssid, observed, selected, scope, 16);
     deauth_sent_ = false;
     if (!deauth_plan_.error.empty()) { deauth_message_ = deauth_plan_.error; publish_wifi_scan(); return; }
-    deauth_message_ = "Authorized networks only. Enter sends 3 bounded rounds; delivery is unverified.";
+    deauth_message_ = "Authorized networks only. Enter starts bounded 3-round bursts; Esc stops.";
     wifi_view_ = 18;
     wifi_scan_details_expanded_ = true;
     publish_wifi_scan();
@@ -386,49 +411,42 @@ void BaseViewModel::prepare_deauth(platform::wireless::DeauthScope scope, std::s
 
 void BaseViewModel::execute_deauth() {
     if (deauth_sent_) { wifi_view_ = deauth_from_station_ ? 5 : 17; publish_wifi_scan(); return; }
-    if (wifi_scan_detail_index_ >= wifi_networks_.size() || deauth_plan_.targets.empty()) return;
+    if (attack_kind_ != AttackKind::None || wifi_scan_detail_index_ >= wifi_networks_.size() ||
+        deauth_plan_.targets.empty()) return;
     const auto warning = collection_warning(model::RadioRequirement::Monitor);
     if (!warning.empty()) { deauth_message_ = warning; publish_wifi_scan(); return; }
-    const auto& ap = wifi_networks_[wifi_scan_detail_index_];
-    const auto mhz = static_cast<unsigned>(ap.frequency_mhz);
+    const auto mhz = static_cast<unsigned>(wifi_networks_[wifi_scan_detail_index_].frequency_mhz);
     if (!mhz) { deauth_message_ = "AP channel unavailable"; publish_wifi_scan(); return; }
     if (pcap_pinned_frequency() && pcap_pinned_frequency() != mhz) {
         deauth_message_ = "Stop target PCAP to change channel"; publish_wifi_scan(); return;
     }
-    if (wifi_hop_job_.valid()) { wifi_hop_job_.wait(); wifi_hop_job_.get(); }
-    auto& session = monitor_session_for(model_.selected_adapter_id());
-    const auto tuned = session.tune(mhz);
-    if (tuned != "OK") { deauth_message_ = tuned; publish_wifi_scan(); return; }
-    wifi_tuned_frequency_ = mhz;
-    wifi_tune_failed_frequency_ = 0;
-    wifi_hop_tick_ = lv_tick_get();
-    unsigned sent{};
-    for (const auto& target : deauth_plan_.targets) {
-        const auto reply = session.deauthenticate(deauth_plan_.bssid, target, 3);
-        const auto expected = target == "ff:ff:ff:ff:ff:ff" ? 3u : 6u;
-        unsigned accepted{};
-        bool valid = reply.rfind("SENT ", 0) == 0;
-        if (valid) {
-            const auto value = reply.substr(5);
-            try {
-                std::size_t consumed{};
-                accepted = static_cast<unsigned>(std::stoul(value, &consumed));
-                valid = consumed == value.size() && accepted == expected;
-            } catch (const std::exception&) { valid = false; }
-        }
-        if (!valid) {
-            deauth_sent_ = true;
-            deauth_message_ = sent ? "Partial: kernel accepted " + std::to_string(sent) +
-                " frames before " + reply + "; reopen to retry" : reply + "; reopen to retry";
-            publish_wifi_scan(); return;
-        }
-        sent += accepted;
+    if (wifi_hop_job_.valid()) {
+        deauth_message_ = "Wait for channel change to finish";
+        publish_wifi_scan();
+        return;
     }
-    deauth_sent_ = true;
-    deauth_message_ = "Kernel accepted " + std::to_string(sent) + " frames; over-air delivery unverified";
+    attack_kind_ = AttackKind::Deauth;
+    attack_state_ = AttackState::Starting;
+    attack_terminal_state_ = AttackState::Stopped;
+    attack_adapter_id_ = model_.selected_adapter_id();
+    attack_interface_name_.clear();
+    for (const auto& adapter : adapters_)
+        if (adapter.stable_id == attack_adapter_id_) attack_interface_name_ = adapter.interface_name;
+    attack_monitor_app_owned_ = active_monitor_ids_.count(attack_adapter_id_) != 0;
+    attack_deauth_bssid_ = deauth_plan_.bssid;
+    attack_deauth_targets_ = deauth_plan_.targets;
+    attack_csa_targets_.clear();
+    attack_target_index_ = 0;
+    attack_accepted_ = 0;
+    attack_granted_seconds_ = 300;
+    attack_granted_frames_ = platform::kMaxAttackFrames;
+    attack_started_tick_ = lv_tick_get();
+    attack_last_burst_tick_ = attack_started_tick_;
+    attack_detail_.clear();
+    deauth_message_ = attack_progress();
+    launch_attack_start(mhz);
     publish_wifi_scan();
 }
-
 
 void BaseViewModel::show_csa_page() {
     deauth_entry_ = false;
@@ -469,7 +487,7 @@ void BaseViewModel::prepare_csa(bool all_observed) {
     if (!csa_plan_.error.empty()) { csa_message_ = csa_plan_.error; publish_wifi_scan(); return; }
     if (wifi_scan_running_) stop_wifi_capture();
     csa_cursor_ = 0;
-    csa_message_ = "Authorized networks only. Enter sends 3 bounded rounds; delivery is unverified.";
+    csa_message_ = "Authorized networks only. Enter starts bounded 3-round bursts; Esc stops.";
     wifi_view_ = 20;
     wifi_scan_details_expanded_ = true;
     publish_wifi_scan();
@@ -491,58 +509,299 @@ void BaseViewModel::prepare_csa_target() {
 
 void BaseViewModel::execute_csa() {
     if (csa_sent_) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
-    if (csa_plan_.targets.empty()) return;
+    if (attack_kind_ != AttackKind::None || csa_plan_.targets.empty()) return;
     const auto warning = collection_warning(model::RadioRequirement::Monitor);
     if (!warning.empty()) { csa_message_ = warning; publish_wifi_scan(); return; }
-    auto& session = monitor_session_for(model_.selected_adapter_id());
     const auto pinned = pcap_pinned_frequency();
     if (pinned && std::any_of(csa_plan_.targets.begin(), csa_plan_.targets.end(),
                               [&](const auto& target) { return target.frequency_mhz != pinned; })) {
         csa_message_ = "Stop target PCAP to change channel"; publish_wifi_scan(); return;
     }
-    unsigned sent{};
-    for (const auto& target : csa_plan_.targets) {
-        const auto tuned = session.tune(target.frequency_mhz);
-        if (tuned != "OK") {
-            if (sent) { csa_sent_ = true; csa_message_ = "Partial: kernel accepted " +
-                std::to_string(sent) + " frames before " + tuned + "; exit monitor session to retry"; }
-            else csa_message_ = tuned;
-            publish_wifi_scan(); return;
-        }
-        wifi_tuned_frequency_ = target.frequency_mhz;
-        const auto reply = session.channel_switch(target.bssid, target.ssid, target.frequency_mhz,
-                                                  target.target_frequency_mhz, target.beacon_interval,
-                                                  target.capability, 3);
-        unsigned accepted{};
-        const bool partial = reply.rfind("PARTIAL ", 0) == 0;
-        bool valid = partial || reply.rfind("SENT ", 0) == 0;
-        if (valid) {
-            const auto prefix = partial ? 8u : 5u;
-            try {
-                std::size_t consumed{};
-                accepted = static_cast<unsigned>(std::stoul(reply.substr(prefix), &consumed));
-                valid = consumed == reply.size() - prefix && accepted <= 6 && (partial ? accepted < 6 : accepted == 6);
-            } catch (const std::exception&) { valid = false; }
-        }
-        if (partial && valid) {
-            sent += accepted; csa_sent_ = true;
-            csa_message_ = "Partial: kernel accepted " + std::to_string(sent) +
-                " frames; exit monitor session to retry";
-            publish_wifi_scan(); return;
-        }
-        if (!valid) {
-            csa_sent_ = true;
-            csa_message_ = sent ? "Partial: kernel accepted " + std::to_string(sent) +
-                " frames before " + reply + "; exit monitor session to retry" :
-                reply + "; exit monitor session to retry";
-            publish_wifi_scan(); return;
-        }
-        sent += accepted;
-    }
-    csa_sent_ = true;
-    csa_message_ = "Kernel accepted " + std::to_string(sent) +
-                   " CSA beacons; over-air delivery unverified";
+    attack_kind_ = AttackKind::Csa;
+    attack_state_ = AttackState::Starting;
+    attack_terminal_state_ = AttackState::Stopped;
+    attack_adapter_id_ = model_.selected_adapter_id();
+    attack_interface_name_.clear();
+    for (const auto& adapter : adapters_)
+        if (adapter.stable_id == attack_adapter_id_) attack_interface_name_ = adapter.interface_name;
+    attack_monitor_app_owned_ = active_monitor_ids_.count(attack_adapter_id_) != 0;
+    attack_csa_targets_ = csa_plan_.targets;
+    attack_deauth_targets_.clear();
+    attack_deauth_bssid_.clear();
+    attack_target_index_ = 0;
+    attack_accepted_ = 0;
+    attack_granted_seconds_ = 300;
+    attack_granted_frames_ = platform::kMaxAttackFrames;
+    attack_started_tick_ = lv_tick_get();
+    attack_last_burst_tick_ = attack_started_tick_;
+    attack_detail_.clear();
+    csa_message_ = attack_progress();
+    launch_attack_start(0);
     publish_wifi_scan();
+}
+
+const char* BaseViewModel::attack_state_label() const {
+    switch (attack_state_) {
+        case AttackState::Starting: return "STARTING";
+        case AttackState::Running: return "RUNNING";
+        case AttackState::Stopping: return "STOPPING";
+        case AttackState::Stopped: return "STOPPED";
+        case AttackState::Timeout: return "TIMEOUT";
+        case AttackState::Error: return "ERROR";
+    }
+    return "ERROR";
+}
+
+std::string BaseViewModel::attack_progress() const {
+    const auto feature = attack_kind_ == AttackKind::Csa ? "CSA" : "DEAUTH";
+    const auto elapsed = std::min<unsigned>(attack_granted_seconds_, lv_tick_elaps(attack_started_tick_) / 1000);
+    const auto remaining = attack_granted_seconds_ > elapsed ? attack_granted_seconds_ - elapsed : 0;
+    auto text = std::string(feature) + " " + attack_state_label() + " • " + std::to_string(elapsed) +
+        "s elapsed • " + std::to_string(remaining) + "s remaining\nKernel accepted " +
+        std::to_string(attack_accepted_) + "/" + std::to_string(attack_granted_frames_) +
+        " frames; over-air delivery unverified";
+    if (!attack_detail_.empty()) text += "\n" + attack_detail_;
+    return text;
+}
+
+bool BaseViewModel::attack_reply_poisoned(const std::string& reply) const {
+    return reply == "Transmit helper timeout" || reply == "Monitor helper disconnected" ||
+           reply == "Monitor helper protocol error" || reply == "Monitor session unavailable";
+}
+
+void BaseViewModel::launch_attack_start(unsigned frequency_mhz) {
+    if (attack_job_.valid() || attack_kind_ == AttackKind::None) return;
+    auto* session = &monitor_session_for(attack_adapter_id_);
+    const auto kind = attack_kind_;
+    try {
+        attack_job_ = std::async(std::launch::async, [session, kind, frequency_mhz] {
+            AttackTaskResult result;
+            result.task = AttackTask::Start;
+            if (kind == AttackKind::Deauth) {
+                result.reply = session->tune(frequency_mhz);
+                if (result.reply != "OK") {
+                    result.cleanup_reply = session->end_attack();
+                    return result;
+                }
+            }
+            result.reply = session->begin_attack(300, platform::kMaxAttackFrames);
+            unsigned granted_seconds{}, granted_frames{};
+            if (!platform::parse_attack_grant(result.reply, granted_seconds, granted_frames))
+                result.cleanup_reply = session->end_attack();
+            return result;
+        });
+    } catch (const std::system_error&) {
+        finish_attack_session(AttackState::Error, "Attack worker unavailable");
+    }
+}
+
+void BaseViewModel::launch_attack_burst() {
+    if (attack_job_.valid() || attack_state_ != AttackState::Running ||
+        lv_tick_elaps(attack_last_burst_tick_) < 500) return;
+    auto* session = &monitor_session_for(attack_adapter_id_);
+    attack_last_burst_tick_ = lv_tick_get();
+    try {
+        if (attack_kind_ == AttackKind::Deauth) {
+            if (attack_deauth_targets_.empty()) { request_attack_stop("Target list unavailable"); return; }
+            const auto bssid = attack_deauth_bssid_;
+            const auto target = attack_deauth_targets_[attack_target_index_];
+            attack_target_index_ = (attack_target_index_ + 1) % attack_deauth_targets_.size();
+            attack_job_ = std::async(std::launch::async, [session, bssid, target] {
+                AttackTaskResult result;
+                result.task = AttackTask::Burst;
+                result.expected = target == "ff:ff:ff:ff:ff:ff" ? 3u : 6u;
+                result.reply = session->deauthenticate(bssid, target, 3);
+                return result;
+            });
+        } else {
+            if (attack_csa_targets_.empty()) { request_attack_stop("Target list unavailable"); return; }
+            const auto target = attack_csa_targets_[attack_target_index_];
+            attack_target_index_ = (attack_target_index_ + 1) % attack_csa_targets_.size();
+            attack_job_ = std::async(std::launch::async, [session, target] {
+                AttackTaskResult result;
+                result.task = AttackTask::Burst;
+                result.expected = 6;
+                result.reply = session->tune(target.frequency_mhz);
+                if (result.reply == "OK")
+                    result.reply = session->channel_switch(target.bssid, target.ssid,
+                        target.frequency_mhz, target.target_frequency_mhz, target.beacon_interval,
+                        target.capability, 3);
+                return result;
+            });
+        }
+    } catch (const std::system_error&) {
+        attack_state_ = AttackState::Stopping;
+        attack_terminal_state_ = AttackState::Error;
+        attack_detail_ = "Attack worker unavailable";
+    }
+}
+
+void BaseViewModel::launch_attack_end() {
+    if (attack_job_.valid() || attack_kind_ == AttackKind::None) return;
+    auto* session = &monitor_session_for(attack_adapter_id_);
+    try {
+        attack_job_ = std::async(std::launch::async, [session] {
+            AttackTaskResult result;
+            result.task = AttackTask::End;
+            result.reply = session->end_attack();
+            return result;
+        });
+    } catch (const std::system_error&) {
+        finish_attack_session(AttackState::Error, "Could not end attack session");
+    }
+}
+
+void BaseViewModel::launch_attack_recovery(const std::string& failure) {
+    if (attack_job_.valid() || attack_kind_ == AttackKind::None) return;
+    attack_state_ = AttackState::Stopping;
+    attack_terminal_state_ = AttackState::Error;
+    attack_detail_ = failure + "\nRecovering monitor helper";
+    auto* session = &monitor_session_for(attack_adapter_id_);
+    const auto restart = attack_monitor_app_owned_;
+    const auto interface_name = attack_interface_name_;
+    try {
+        attack_job_ = std::async(std::launch::async, [session, restart, interface_name] {
+            AttackTaskResult result;
+            result.task = AttackTask::Recover;
+            (void)session->end_attack();
+            const auto stopped = session->stop();
+            if (!restart) { result.reply = stopped; return result; }
+            if (interface_name.empty()) {
+                result.reply = "Recovery restart failed: adapter interface unavailable";
+                return result;
+            }
+            const auto started = session->start(interface_name);
+            result.monitor_restarted = started == "Monitor on";
+            result.reply = result.monitor_restarted ?
+                (stopped == "Monitor off" ? "Monitor helper restarted" :
+                 "Monitor helper restarted; reap warning: " + stopped) :
+                "Recovery restart failed: " + started + "; reap: " + stopped;
+            return result;
+        });
+    } catch (const std::system_error&) {
+        finish_attack_session(AttackState::Error, failure + "\nRecovery worker unavailable");
+    }
+}
+
+void BaseViewModel::request_attack_stop(const std::string& reason) {
+    if (attack_kind_ == AttackKind::None || attack_state_ == AttackState::Stopping) return;
+    attack_state_ = AttackState::Stopping;
+    attack_terminal_state_ = AttackState::Stopped;
+    attack_detail_ = reason;
+    if (!attack_job_.valid()) launch_attack_end();
+    if (attack_kind_ == AttackKind::Deauth) deauth_message_ = attack_progress();
+    else csa_message_ = attack_progress();
+    publish_wifi_scan();
+}
+
+void BaseViewModel::finish_attack_session(AttackState state, const std::string& detail) {
+    if (attack_kind_ == AttackKind::None) return;
+    attack_state_ = state;
+    attack_detail_ = detail;
+    const auto kind = attack_kind_;
+    const auto final = attack_progress();
+    if (kind == AttackKind::Deauth) { deauth_sent_ = true; deauth_message_ = final; }
+    else { csa_sent_ = true; csa_message_ = final; }
+    attack_kind_ = AttackKind::None;
+    attack_adapter_id_.clear();
+    attack_interface_name_.clear();
+    attack_deauth_targets_.clear();
+    attack_csa_targets_.clear();
+    publish_wifi_scan();
+}
+
+void BaseViewModel::update_attack_session() {
+    if (attack_kind_ == AttackKind::None) return;
+    const auto expected_view = attack_kind_ == AttackKind::Deauth ? 18 : 20;
+    if (attack_state_ != AttackState::Stopping &&
+        (model_.current_page() != model::AppPage::WifiScan || wifi_view_ != expected_view ||
+         model_.selected_adapter_id() != attack_adapter_id_))
+        request_attack_stop("Session context changed");
+    if ((attack_state_ == AttackState::Starting || attack_state_ == AttackState::Running) &&
+        lv_tick_elaps(attack_started_tick_) >= attack_granted_seconds_ * 1000u) {
+        request_attack_stop("Maximum runtime reached");
+        attack_terminal_state_ = AttackState::Timeout;
+    }
+    if (attack_job_.valid() && attack_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        AttackTaskResult result;
+        try { result = attack_job_.get(); }
+        catch (const std::exception&) { launch_attack_recovery("Attack task failed"); return; }
+        if (result.task == AttackTask::Start) {
+            unsigned seconds{}, frames{};
+            const bool valid = platform::parse_attack_grant(result.reply, seconds, frames);
+            if (!valid) {
+                const auto failure = (attack_kind_ == AttackKind::Csa ? "CSA start failed: " : "Deauth start failed: ") + result.reply;
+                if (attack_reply_poisoned(result.reply) || attack_reply_poisoned(result.cleanup_reply))
+                    launch_attack_recovery(failure);
+                else finish_attack_session(AttackState::Error, failure +
+                    (result.cleanup_reply.empty() || result.cleanup_reply == "ATTACK ENDED" ? "" :
+                     "\nCleanup failed: " + result.cleanup_reply));
+                return;
+            }
+            attack_granted_seconds_ = seconds;
+            attack_granted_frames_ = frames;
+            if (attack_state_ == AttackState::Stopping) launch_attack_end();
+            else {
+                attack_state_ = AttackState::Running;
+                attack_started_tick_ = lv_tick_get();
+                // Always honor a full app-side cadence interval after a new
+                // grant. The helper intentionally carries its last-burst time
+                // across END/BEGIN, so an immediate restart must not burst.
+                attack_last_burst_tick_ = attack_started_tick_;
+            }
+        } else if (result.task == AttackTask::Burst) {
+            unsigned accepted{};
+            bool partial{};
+            const bool valid = platform::parse_transmit_reply(result.reply, result.expected, accepted, partial);
+            if (valid) attack_accepted_ += accepted;
+            if (!valid) {
+                if (attack_reply_poisoned(result.reply)) launch_attack_recovery(result.reply);
+                else {
+                    attack_state_ = AttackState::Stopping;
+                    attack_terminal_state_ = AttackState::Error;
+                    attack_detail_ = result.reply;
+                    launch_attack_end();
+                }
+                return;
+            }
+            if (partial) {
+                attack_state_ = AttackState::Stopping;
+                attack_terminal_state_ = AttackState::Error;
+                attack_detail_ = "Partial kernel transmit " + std::to_string(accepted) + "/" +
+                                 std::to_string(result.expected) + "; stopping";
+                launch_attack_end();
+                return;
+            }
+            if (attack_state_ == AttackState::Stopping) launch_attack_end();
+        } else if (result.task == AttackTask::End) {
+            if (result.reply != "ATTACK ENDED" && attack_reply_poisoned(result.reply)) {
+                launch_attack_recovery("Attack stop failed: " + result.reply);
+                return;
+            }
+            const auto detail = result.reply == "ATTACK ENDED" ? attack_detail_ :
+                attack_detail_ + (attack_detail_.empty() ? "" : "\n") + "Stop failed: " + result.reply;
+            finish_attack_session(result.reply == "ATTACK ENDED" ? attack_terminal_state_ : AttackState::Error, detail);
+            return;
+        } else {
+            if (result.monitor_restarted) {
+                active_monitor_ids_.insert(attack_adapter_id_);
+                if (model_.selected_adapter_id() == attack_adapter_id_) monitor_owner_ = attack_adapter_id_;
+            } else if (attack_monitor_app_owned_) {
+                active_monitor_ids_.erase(attack_adapter_id_);
+                if (monitor_owner_ == attack_adapter_id_) monitor_owner_.clear();
+            }
+            finish_attack_session(AttackState::Error, attack_detail_ + "\n" + result.reply);
+            return;
+        }
+    }
+    if (attack_state_ == AttackState::Stopping && !attack_job_.valid()) launch_attack_end();
+    else if (attack_state_ == AttackState::Running && !attack_job_.valid()) launch_attack_burst();
+    if (attack_kind_ != AttackKind::None) {
+        const auto status = attack_progress();
+        if (attack_kind_ == AttackKind::Deauth) deauth_message_ = status;
+        else csa_message_ = status;
+        publish_wifi_scan();
+    }
 }
 
 void BaseViewModel::show_raw_capture_page() {
@@ -3447,6 +3706,12 @@ void BaseViewModel::publish_diagnostics() {
 }
 
 void BaseViewModel::toggle_monitor() {
+    if (attack_kind_ != AttackKind::None) {
+        request_attack_stop("Adapter mode change requested");
+        adapter_error_ = "Wait for attack to stop before changing adapter mode";
+        publish_adapter_detail();
+        return;
+    }
     if (monitor_busy() || highlighted_adapter_ >= adapters_.size()) return;
     const auto& adapter = adapters_[highlighted_adapter_];
     if (adapter.stable_id != model_.selected_adapter_id()) adapter_error_ = "Select adapter first";
@@ -3538,6 +3803,12 @@ void BaseViewModel::next_adapter() {
 void BaseViewModel::select_highlighted_adapter() {
     if (adapters_.empty()) return;
     const auto& adapter = adapters_[highlighted_adapter_];
+    if (attack_kind_ != AttackKind::None) {
+        request_attack_stop("Adapter change requested");
+        adapter_error_ = "Wait for attack to stop before changing adapter";
+        publish_adapter_detail();
+        return;
+    }
     const bool changed = model_.selected_adapter_id() != adapter.stable_id;
     if (!model_.set_selected_adapter_id(adapter.stable_id)) {
         adapter_error_ = "Could not save WiFi selection";
@@ -4346,9 +4617,11 @@ void BaseViewModel::wifi_back() {
     if (wifi_view_ == 23) { wifi_view_ = 22; publish_wifi_scan(); return; }
     if (wifi_view_ == 22) { station_global_action_ = false; wifi_view_ = 8; publish_wifi_scan(); return; }
     if (wifi_view_ == 19) { show_dashboard_page(); return; }
+    if (wifi_view_ == 20 && attack_kind_ == AttackKind::Csa) { request_attack_stop("Stopped by user"); return; }
     if (wifi_view_ == 20) { wifi_view_ = csa_from_operations_ ? 4 : 19; publish_wifi_scan(); return; }
     if (wifi_view_ == 16) { show_dashboard_page(); return; }
     if (wifi_view_ == 17) { wifi_view_ = deauth_entry_ ? 16 : 4; publish_wifi_scan(); return; }
+    if (wifi_view_ == 18 && attack_kind_ == AttackKind::Deauth) { request_attack_stop("Stopped by user"); return; }
     if (wifi_view_ == 18) { wifi_view_ = deauth_from_station_ ? 5 : 17; publish_wifi_scan(); return; }
     if (wifi_view_ == 11) { show_dashboard_page(); return; }
     if (wifi_view_ == 12) { wifi_view_ = 11; publish_wifi_scan(); return; }
@@ -4590,7 +4863,7 @@ void BaseViewModel::choose_upload_policy() {
     }
 }
 
-void BaseViewModel::request_quit() { quit_requested_subject_.set(true); }
+void BaseViewModel::request_quit() { request_attack_stop("Application shutdown"); quit_requested_subject_.set(true); }
 
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
@@ -4943,6 +5216,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
             }
         }
         self->update_gps_status();
+        self->update_attack_session();
         self->finish_wifi_scan_if_ready();
         const auto pcap_error = self->pcap_capture_.take_error();
         if (!pcap_error.empty()) {

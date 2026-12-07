@@ -8,28 +8,90 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
+#include <thread>
 
-#if defined(__linux__) && !USE_DESKTOP
+#if defined(__linux__)
 #include <cerrno>
 #include <cstring>
-#include <spawn.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if !USE_DESKTOP
+#include <spawn.h>
 extern char** environ;
+#endif
 #endif
 
 namespace platform {
+namespace {
+bool parse_canonical_unsigned(std::string_view digits, unsigned& value) noexcept {
+    if (digits.empty() || (digits.size() > 1 && digits.front() == '0')) return false;
+    unsigned parsed{};
+    for (const char digit : digits) {
+        if (digit < '0' || digit > '9') return false;
+        const auto part = static_cast<unsigned>(digit - '0');
+        if (parsed > (std::numeric_limits<unsigned>::max() - part) / 10) return false;
+        parsed = parsed * 10 + part;
+    }
+    value = parsed;
+    return true;
+}
+}
+
+bool parse_attack_grant(std::string_view reply, unsigned& seconds,
+                        unsigned& frames) noexcept {
+    constexpr std::string_view prefix{"ATTACK "};
+    if (reply.substr(0, prefix.size()) != prefix) return false;
+    reply.remove_prefix(prefix.size());
+    const auto separator = reply.find(' ');
+    if (separator == std::string_view::npos || reply.find(' ', separator + 1) != std::string_view::npos)
+        return false;
+    unsigned parsed_seconds{}, parsed_frames{};
+    if (!parse_canonical_unsigned(reply.substr(0, separator), parsed_seconds) ||
+        !parse_canonical_unsigned(reply.substr(separator + 1), parsed_frames) ||
+        parsed_seconds < 1 || parsed_seconds > kMaxAttackSeconds ||
+        parsed_frames < 1 || parsed_frames > kMaxAttackFrames)
+        return false;
+    seconds = parsed_seconds;
+    frames = parsed_frames;
+    return true;
+}
+
+bool parse_transmit_reply(std::string_view reply, unsigned expected,
+                          unsigned& accepted, bool& partial) noexcept {
+    if (expected == 0 || expected > kMaxAttackFrames) return false;
+
+    constexpr std::string_view sent_prefix{"SENT "};
+    constexpr std::string_view partial_prefix{"PARTIAL "};
+    bool parsed_partial{};
+    std::string_view digits;
+    if (reply.substr(0, sent_prefix.size()) == sent_prefix) {
+        digits = reply.substr(sent_prefix.size());
+    } else if (reply.substr(0, partial_prefix.size()) == partial_prefix) {
+        parsed_partial = true;
+        digits = reply.substr(partial_prefix.size());
+    } else {
+        return false;
+    }
+    unsigned value{};
+    if (!parse_canonical_unsigned(digits, value)) return false;
+    if (parsed_partial ? value >= expected : value != expected) return false;
+    accepted = value;
+    partial = parsed_partial;
+    return true;
+}
+
 MonitorSession::~MonitorSession() { stop(); }
 
 std::string MonitorSession::start(const std::string& name) {
     std::lock_guard<std::mutex> lock(mutex_);
 #if defined(__linux__) && !USE_DESKTOP
     int ends[2];
-    if (channel_ >= 0 || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0)
+    if (channel_ >= 0 || child_ > 0 || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0)
         return "Monitor session unavailable";
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
@@ -45,21 +107,31 @@ std::string MonitorSession::start(const std::string& name) {
     if (err) { close(ends[0]); return "Cannot open monitor helper"; }
     channel_ = ends[0];
     std::string line;
-    char c;
+    bool startup_timeout{};
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kMonitorStartupTimeoutMs);
     while (line.size() < 128) {
-        auto n = recv(channel_, &c, 1, 0);
-        if (n < 0 && errno == EINTR) continue;
-        if (n != 1 || c == '\n') break;
+        const auto remaining = deadline - std::chrono::steady_clock::now();
+        if (remaining <= std::chrono::steady_clock::duration::zero()) { startup_timeout = true; break; }
+        auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+        if (milliseconds <= 0) milliseconds = 1;
+        pollfd ready{channel_, POLLIN, 0};
+        const auto status = poll(&ready, 1, static_cast<int>(milliseconds));
+        if (status < 0 && errno == EINTR) continue;
+        if (status == 0) { startup_timeout = true; break; }
+        if (status < 0 || !(ready.revents & POLLIN)) break;
+        char c;
+        const auto n = recv(channel_, &c, 1, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n != 1) break;
+        if (c == '\n') break;
         line += c;
     }
     if (line != "Monitor on") {
-        shutdown(channel_, SHUT_WR);
-        int status{};
-        waitpid(child_, &status, 0);
-        close(channel_);
-        channel_ = child_ = -1;
+        (void)stop_locked();
     }
-    return line.empty() ? "Monitor permission unavailable" : line;
+    return line.empty() ? (startup_timeout ? "Monitor helper startup timeout" :
+                                             "Monitor permission unavailable") : line;
 #else
     return "Device control unavailable";
 #endif
@@ -67,26 +139,118 @@ std::string MonitorSession::start(const std::string& name) {
 
 std::string MonitorSession::tune(unsigned mhz) {
     std::lock_guard<std::mutex> lock(mutex_);
-#if defined(__linux__) && !USE_DESKTOP
-    const auto command = std::to_string(mhz) + "\n";
-    if (channel_ < 0 || send(channel_, command.data(), command.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(command.size()))
-        return "Monitor session unavailable";
-    std::string reply;
-    char c;
-    while (reply.size() < 64) {
-        const auto n = recv(channel_, &c, 1, 0);
-        if (n < 0 && errno == EINTR) continue;
-        if (n != 1) return "Monitor helper disconnected";
-        if (c == '\n') return reply;
-        reply += c;
+    return request_line(std::to_string(mhz) + "\n");
+}
+
+void MonitorSession::poison_channel() noexcept {
+#if defined(__linux__)
+    if (channel_ >= 0) {
+        shutdown(channel_, SHUT_RDWR);
+        close(channel_);
     }
 #endif
-    return "Channel tune unavailable";
+    channel_ = -1;
+}
+
+std::string MonitorSession::request_line(const std::string& command, int timeout_ms) {
+#if defined(__linux__)
+#if USE_DESKTOP
+    if (channel_ < 0) return "Monitor request unavailable";
+#endif
+    if (channel_ < 0 || command.empty() || command.back() != '\n')
+        return "Monitor session unavailable";
+
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(std::max(timeout_ms, 0));
+    const auto wait_for = [&](short events) {
+        for (;;) {
+            const auto remaining = deadline - std::chrono::steady_clock::now();
+            if (remaining <= std::chrono::steady_clock::duration::zero()) return 0;
+            auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+            if (milliseconds <= 0) milliseconds = 1;
+            if (milliseconds > std::numeric_limits<int>::max())
+                milliseconds = std::numeric_limits<int>::max();
+            pollfd ready{channel_, events, 0};
+            const auto status = poll(&ready, 1, static_cast<int>(milliseconds));
+            if (status < 0 && errno == EINTR) continue;
+            if (status <= 0) return status;
+            if (ready.revents & (POLLERR | POLLNVAL)) return -1;
+            if (ready.revents & events) return 1;
+            if (ready.revents & POLLHUP) return -1;
+        }
+    };
+
+    std::size_t offset{};
+    while (offset < command.size()) {
+        const auto ready = wait_for(POLLOUT);
+        if (ready == 0) {
+            poison_channel();
+            return "Transmit helper timeout";
+        }
+        if (ready < 0) {
+            poison_channel();
+            return "Monitor helper disconnected";
+        }
+        const auto count = send(channel_, command.data() + offset, command.size() - offset,
+                                MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (count > 0) {
+            offset += static_cast<std::size_t>(count);
+            continue;
+        }
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        poison_channel();
+        return "Monitor helper disconnected";
+    }
+
+    std::string reply;
+    for (;;) {
+        const auto ready = wait_for(POLLIN);
+        if (ready == 0) {
+            poison_channel();
+            return "Transmit helper timeout";
+        }
+        if (ready < 0) {
+            poison_channel();
+            return "Monitor helper disconnected";
+        }
+        char c;
+        const auto count = recv(channel_, &c, 1, MSG_DONTWAIT);
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (count != 1) {
+            poison_channel();
+            return "Monitor helper disconnected";
+        }
+        if (c == '\n') return reply;
+        if (reply.size() >= 64) {
+            poison_channel();
+            return "Monitor helper protocol error";
+        }
+        reply += c;
+    }
+#else
+    (void)command; (void)timeout_ms;
+#endif
+    return "Monitor request unavailable";
+}
+
+std::string MonitorSession::begin_attack(unsigned seconds, unsigned frame_budget) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (seconds < 1 || seconds > kMaxAttackSeconds ||
+        frame_budget < 1 || frame_budget > kMaxAttackFrames)
+        return "Invalid attack window";
+    return request_line("BEGIN_ATTACK " + std::to_string(seconds) + " " +
+                        std::to_string(frame_budget) + "\n");
+}
+
+std::string MonitorSession::end_attack() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return request_line("END_ATTACK\n");
 }
 
 std::string MonitorSession::deauthenticate(const std::string& bssid, const std::string& target, unsigned rounds) {
     std::lock_guard<std::mutex> lock(mutex_);
-#if defined(__linux__) && !USE_DESKTOP
     auto ap = bssid;
     auto station = target;
     const auto lower = [](std::string& value) {
@@ -99,32 +263,16 @@ std::string MonitorSession::deauthenticate(const std::string& bssid, const std::
         (station != "ff:ff:ff:ff:ff:ff" && !platform::wireless::valid_unicast_mac(station)) ||
         rounds < 1 || rounds > 3) return "Invalid deauth request";
     const auto command = "DEAUTH " + ap + " " + station + " " + std::to_string(rounds) + "\n";
-    if (channel_ < 0 || send(channel_, command.data(), command.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(command.size()))
-        return "Monitor session unavailable";
-    std::string reply;
-    char c;
-    while (reply.size() < 64) {
-        pollfd ready{channel_, POLLIN, 0};
-        const auto status = poll(&ready, 1, 3000);
-        if (status <= 0 || !(ready.revents & POLLIN)) {
-            shutdown(channel_, SHUT_RDWR);
-            return "Transmit helper timeout";
-        }
-        const auto n = recv(channel_, &c, 1, 0);
-        if (n < 0 && errno == EINTR) continue;
-        if (n != 1) return "Monitor helper disconnected";
-        if (c == '\n') return reply;
-        reply += c;
-    }
+#if USE_DESKTOP
+    if (channel_ < 0) return "Transmit request unavailable";
 #endif
-    return "Transmit request unavailable";
+    return request_line(command);
 }
 
 std::string MonitorSession::channel_switch(const std::string& bssid, const std::string& ssid,
                                                    unsigned source_frequency_mhz, unsigned target_frequency_mhz,
                                                    unsigned beacon_interval, unsigned capability, unsigned rounds) {
     std::lock_guard<std::mutex> lock(mutex_);
-#if defined(__linux__) && !USE_DESKTOP
     auto ap = bssid;
     std::transform(ap.begin(), ap.end(), ap.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
@@ -144,29 +292,12 @@ std::string MonitorSession::channel_switch(const std::string& bssid, const std::
     const auto command = "CSA " + ap + " " + std::to_string(source_frequency_mhz) + " " +
         std::to_string(target_frequency_mhz) + " " + std::to_string(beacon_interval) + " " +
         std::to_string(capability) + " " + encoded + " " + std::to_string(rounds) + "\n";
-    if (command.size() >= 128 || channel_ < 0 ||
-        send(channel_, command.data(), command.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(command.size()))
+    if (command.size() >= 128)
         return "Monitor session unavailable";
-    std::string reply;
-    char c;
-    while (reply.size() < 64) {
-        pollfd ready{channel_, POLLIN, 0};
-        const auto status = poll(&ready, 1, 3000);
-        if (status <= 0 || !(ready.revents & POLLIN)) {
-            shutdown(channel_, SHUT_RDWR);
-            return "Transmit helper timeout";
-        }
-        const auto n = recv(channel_, &c, 1, 0);
-        if (n < 0 && errno == EINTR) continue;
-        if (n != 1) return "Monitor helper disconnected";
-        if (c == '\n') return reply;
-        reply += c;
-    }
-#else
-    (void)bssid; (void)ssid; (void)source_frequency_mhz; (void)target_frequency_mhz;
-    (void)beacon_interval; (void)capability; (void)rounds;
+#if USE_DESKTOP
+    if (channel_ < 0) return "Transmit request unavailable";
 #endif
-    return "Transmit request unavailable";
+    return request_line(command);
 }
 
 int MonitorSession::capture_socket() {
@@ -199,15 +330,47 @@ int MonitorSession::capture_socket() {
 
 std::string MonitorSession::stop() {
     std::lock_guard<std::mutex> lock(mutex_);
-#if defined(__linux__) && !USE_DESKTOP
-    if (channel_ >= 0) {
-        shutdown(channel_, SHUT_WR);
+    return stop_locked();
+}
+
+bool MonitorSession::reap_child_bounded(int& status) noexcept {
+#if defined(__linux__)
+    if (child_ <= 0) return true;
+    const auto wait_until = [&](std::chrono::steady_clock::time_point deadline) {
+        while (std::chrono::steady_clock::now() < deadline) {
+            const auto rc = waitpid(child_, &status, WNOHANG);
+            if (rc == child_) return true;
+            if (rc < 0 && errno == ECHILD) return true;
+            if (rc < 0 && errno != EINTR) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return false;
+    };
+    if (wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(kMonitorReapGraceMs)))
+        return true;
+    (void)kill(child_, SIGTERM);
+    if (wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(kMonitorReapGraceMs)))
+        return true;
+    (void)kill(child_, SIGKILL);
+    return wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(kMonitorReapGraceMs));
+#else
+    (void)status;
+    return true;
+#endif
+}
+
+std::string MonitorSession::stop_locked() {
+#if defined(__linux__)
+    if (channel_ >= 0) shutdown(channel_, SHUT_WR);
+    if (channel_ >= 0 || child_ > 0) {
         int status{};
-        int rc;
-        do { rc = waitpid(child_, &status, 0); } while (rc < 0 && errno == EINTR);
-        close(channel_);
+        if (channel_ >= 0) close(channel_);
+        channel_ = -1;
+        const auto had_child = child_ > 0;
+        const auto reaped = reap_child_bounded(status);
         channel_ = child_ = -1;
-        if (rc < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return "Check adapter restore";
+        if (!reaped || (had_child && (!WIFEXITED(status) || WEXITSTATUS(status) != 0)))
+            return "Check adapter restore";
     }
 #endif
     return "Monitor off";

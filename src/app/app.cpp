@@ -779,6 +779,11 @@ private:
             }
             if (action == NavigationAction::Previous) { view_model_.previous_wifi_scan_page(); return true; }
             if (action == NavigationAction::Next) { view_model_.next_wifi_scan_page(); return true; }
+            // Attack review is deliberately stricter than the shared Primary
+            // abstraction: Right/C may navigate elsewhere, but cannot transmit.
+            // Do not swallow Back/Esc here; it still drives stop/result routing.
+            if ((wifi_view == 18 || wifi_view == 20) &&
+                action == NavigationAction::Primary && key != LV_KEY_ENTER) return true;
             if (action == NavigationAction::Primary && view_model_.pcap_action_selected()) {
                 const bool was_recording = view_model_.pcap_active();
                 const auto result = view_model_.toggle_selected_pcap_capture();

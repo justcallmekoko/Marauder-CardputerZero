@@ -69,6 +69,7 @@ real_socket = module.socket.socket
 module.socket.socket = PartialRadio
 try:
     assert module.transmit_csa("wlan1", bssid, b"Lab", 2437, 6, 11, 100, 0x31, 3) == 3
+    assert module.transmit_deauth("wlan1", bssid, station, 3) == 3
 finally:
     module.socket.socket = real_socket
 
@@ -80,12 +81,114 @@ assert module.parse_csa_request(
     b"CSA 02:13:37:12:34:56 2437 2462 100 0 - 1\n", 2
 )[1] == b""
 
+# Sustained sessions are helper-bounded by canonical protocol fields, wall time,
+# per-window budget, and a lifetime budget that cannot be reset by END/BEGIN.
+assert module.parse_attack_begin(b"BEGIN_ATTACK 300 4096\n") == (300, 4096)
+for invalid in (b"BEGIN_ATTACK 030 12\n", b"BEGIN_ATTACK 1 00\n",
+                b"BEGIN_ATTACK +1 2\n", b"BEGIN_ATTACK 1 2 extra\n"):
+    try:
+        module.parse_attack_begin(invalid)
+        raise AssertionError("non-canonical attack window accepted")
+    except ValueError:
+        pass
+
+clock = [100.0]
+limiter = module.AttackLimiter(lambda: clock[0])
+assert limiter.begin(300, 4096) == (300, 4096)
+try:
+    limiter.begin(300, 4096)
+    raise AssertionError("active attack window replaced")
+except ValueError as error:
+    assert str(error) == "Attack window already active"
+limiter.charge(6)
+try:
+    limiter.charge(6)
+    raise AssertionError("sub-500ms sustained burst accepted")
+except ValueError as error:
+    assert str(error) == "Attack cadence limited"
+clock[0] += 0.5
+limiter.charge(6)
+limiter.end()
+assert limiter.begin(300, 6) == (299, 6)
+try:
+    limiter.charge(6)
+    raise AssertionError("END/BEGIN reset the sustained burst cadence")
+except ValueError as error:
+    assert str(error) == "Attack cadence limited"
+clock[0] = 200.0
+limiter.end()
+assert limiter.begin(300, 6) == (200, 6)
+limiter.charge(6)
+assert limiter.lifetime_remaining == module.MAX_HELPER_ATTACK_FRAMES - 18
+try:
+    limiter.charge(1)
+    raise AssertionError("window budget reset accepted")
+except ValueError:
+    pass
+limiter.end()
+# Legacy one-shot requests retain their historical 96-frame total and do not
+# inherit the sustained-window cadence rule.
+limiter.charge(module.LEGACY_TRANSMIT_FRAMES)
+try:
+    limiter.charge(1)
+    raise AssertionError("legacy one-shot budget exceeded")
+except ValueError:
+    pass
+
+clock[0] = 500.0
+expiring = module.AttackLimiter(lambda: clock[0])
+expiring.begin(1, 6)
+clock[0] += 1.0
+try:
+    expiring.charge(1)
+    raise AssertionError("expired attack window accepted")
+except ValueError as error:
+    assert str(error) == "Attack window expired"
+
+clock[0] = 1000.0
+time_limited = module.AttackLimiter(lambda: clock[0])
+assert time_limited.begin(300, 1) == (300, 1)
+clock[0] += 125.0
+time_limited.end()
+assert time_limited.begin(300, 1) == (175, 1)
+clock[0] += 175.0
+try:
+    time_limited.begin(1, 1)
+    raise AssertionError("helper-lifetime time allowance reset by restart")
+except ValueError as error:
+    assert str(error) == "Attack time exhausted"
+
+clock[0] = 2000.0
+frame_limited = module.AttackLimiter(lambda: clock[0])
+assert frame_limited.begin(1, 4096) == (1, 4096)
+frame_limited.charge(4090)
+frame_limited.end()
+frame_limited.charge(module.LEGACY_TRANSMIT_FRAMES)
+assert frame_limited.begin(1, 4096) == (1, 4006)
+clock[0] += module.MIN_ATTACK_BURST_INTERVAL
+frame_limited.charge(4006)
+frame_limited.end()
+try:
+    frame_limited.begin(1, 1)
+    raise AssertionError("helper-lifetime frame allowance reset by restart")
+except ValueError as error:
+    assert str(error) == "Transmit budget exhausted"
+
+for seconds, frames in ((301, 1), (1, 4097), (0, 1), (1, 0)):
+    bounded = module.AttackLimiter(lambda: 0.0)
+    try:
+        bounded.begin(seconds, frames)
+        raise AssertionError("out-of-range attack window accepted")
+    except ValueError:
+        pass
+
 for invalid, budget in (
     (b"CSA 02:13:37:12:34:56 2437 2437 100 49 4c6162 3\n", 96),
     (b"CSA 02:13:37:12:34:56 2437 5180 100 49 4c6162 3\n", 96),
     (b"CSA 02:13:37:12:34:56 5955 5975 100 49 4c6162 3\n", 96),
     (b"CSA ff:ff:ff:ff:ff:ff 2437 2462 100 49 4c6162 3\n", 96),
     (b"CSA 02:13:37:12:34:56 2437 2462 100 49 4c6162 3\n", 5),
+    (b"CSA 02:13:37:12:34:56 2437 2462 100 049 4c6162 3\n", 96),
     (b"CSA malformed\n", 96),
     (b"DEAUTH 02:13:37:12:34:56 00:00:00:00:00:00 3\n", 96),
     (b"DEAUTH 02:13:37:12:34:56 02:13:37:12:34:56 3\n", 96),
