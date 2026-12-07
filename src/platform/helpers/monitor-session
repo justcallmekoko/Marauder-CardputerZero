@@ -256,22 +256,46 @@ def run(*args):
                             timeout=5, check=True)
     return result.stdout.strip()
 
-def lease(name):
+def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, recovery_only):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", name):
         raise ValueError("Invalid interface")
+    if not re.fullmatch(r"[1-9][0-9]*", expected_ifindex):
+        raise ValueError("Invalid expected ifindex")
+    if expected_mac != "-" and not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", expected_mac):
+        raise ValueError("Invalid expected MAC")
+    if recovery_only not in ("0", "1"):
+        raise ValueError("Invalid recovery policy")
+    if expected_mac == "-" and expected_device == "-":
+        raise ValueError("Physical identity required")
     link = Path("/sys/class/net") / name
     phy = (link / "phy80211").resolve(strict=True)
-    index = socket.if_nametoindex(name)
+    expected_phy_path = Path(expected_phy).resolve(strict=True)
+    expected_device_path = None if expected_device == "-" else Path(expected_device).resolve(strict=True)
+    index = int(expected_ifindex)
+
+    def validate_identity():
+        if socket.if_nametoindex(name) != index:
+            raise ValueError("Adapter ifindex changed")
+        if (link / "phy80211").resolve(strict=True) != expected_phy_path:
+            raise ValueError("Adapter PHY identity changed")
+        if expected_device_path is not None and (link / "device").resolve(strict=True) != expected_device_path:
+            raise ValueError("Adapter device identity changed")
+        if expected_mac != "-" and (link / "address").read_text().strip().lower() != expected_mac.lower():
+            raise ValueError("Adapter MAC identity changed")
+
     # A kernel-owned directory provides a common lock across callers on this PHY.
     lock = os.open(phy, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        modes = run(IW, "phy", phy.name, "info").partition("Supported interface modes:")[2]
-        if not re.search(r"^\s*\* monitor\s*$", modes.split("Band ")[0], re.M):
-            raise ValueError("Monitor unsupported")
+        validate_identity()
         current = re.search(r"^\s*type (managed|monitor)$", run(IW, "dev", name, "info"), re.M)
         if not current:
             raise ValueError("Requires managed or monitor mode")
+        if recovery_only == "1" and current[1] != "monitor":
+            raise ValueError("Recovery requires existing monitor mode")
+        modes = run(IW, "phy", phy.name, "info").partition("Supported interface modes:")[2]
+        if not re.search(r"^\s*\* monitor\s*$", modes.split("Band ")[0], re.M):
+            raise ValueError("Monitor unsupported")
         change_mode = current[1] == "managed"
         for sibling in link.parent.iterdir():
             if sibling != link and (sibling / "phy80211").resolve() == phy:
@@ -285,6 +309,7 @@ def lease(name):
         managed = change_mode and state == "30"
         was_up = bool(int((link / "flags").read_text(), 16) & 1)
         try:
+            validate_identity()
             if change_mode:
                 if managed:
                     run(NM, "dev", "set", name, "managed", "no")
@@ -299,7 +324,9 @@ def lease(name):
                        and (match := re.match(r"\s*\* (\d+)(?:\.0+)? MHz \[", line))}
             limiter = AttackLimiter()
             while request := sys.stdin.buffer.readline(128):
-                if socket.if_nametoindex(name) != index or (link / "phy80211").resolve() != phy:
+                try:
+                    validate_identity()
+                except (OSError, ValueError):
                     break
                 if request == b"CAPTURE\n":
                     try:
@@ -411,7 +438,14 @@ def lease(name):
                 except (ValueError, subprocess.SubprocessError):
                     print("Channel tune failed", flush=True)
         finally:
-            if change_mode and socket.if_nametoindex(name) == index:
+            restore_identity = False
+            if change_mode:
+                try:
+                    validate_identity()
+                    restore_identity = True
+                except (OSError, ValueError):
+                    pass
+            if restore_identity:
                 failures = []
                 for command in [(IP, "link", "set", "dev", name, "down"),
                                 (IW, "dev", name, "set", "type", "managed"),
@@ -429,9 +463,9 @@ def lease(name):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 2 or os.geteuid() != 0:
+        if len(sys.argv) != 7 or os.geteuid() != 0:
             raise ValueError("Monitor permission required")
-        lease(sys.argv[1])
+        lease(*sys.argv[1:])
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print(str(err) if isinstance(err, ValueError) else "Radio mode change failed", flush=True)
         sys.exit(1)

@@ -145,6 +145,43 @@ except ValueError as error:
     assert str(error) == "Attack window expired"
 
 clock[0] = 1000.0
+# Privileged entry rejects missing/invalid immutable identity before touching sysfs.
+for args, expected in [
+    (("wlan1", "0", "02:00:00:00:00:01", "-", "/sys/devices/phy0", "1"), "Invalid expected ifindex"),
+    (("wlan1", "4", "bad", "-", "/sys/devices/phy0", "1"), "Invalid expected MAC"),
+    (("wlan1", "4", "-", "-", "/sys/devices/phy0", "1"), "Physical identity required"),
+    (("wlan1", "4", "02:00:00:00:00:01", "-", "/sys/devices/phy0", "x"), "Invalid recovery policy"),
+]:
+    try:
+        module.lease(*args)
+        raise AssertionError("invalid privileged identity accepted")
+    except ValueError as error:
+        assert str(error) == expected
+
+# Recovery must preserve helper-lifetime time accounting across END/BEGIN.
+time_limited = module.AttackLimiter(lambda: clock[0])
+assert time_limited.begin(300, 1) == (300, 1)
+clock[0] += 125.0
+time_limited.end()
+assert time_limited.begin(300, 1) == (175, 1)
+clock[0] += 175.0
+try:
+    time_limited.begin(1, 1)
+    raise AssertionError("helper-lifetime time allowance reset by restart")
+except ValueError as error:
+    assert str(error) == "Attack time exhausted"
+
+# A legacy one-shot between bounded grants also consumes the same lifetime frame budget.
+clock[0] = 2000.0
+frame_limited = module.AttackLimiter(lambda: clock[0])
+assert frame_limited.begin(1, 4096) == (1, 4096)
+frame_limited.charge(4090)
+frame_limited.end()
+frame_limited.charge(module.LEGACY_TRANSMIT_FRAMES)
+assert frame_limited.begin(1, 4096) == (1, 4006)
+
+# Ordinary bounded grants remain renewable only until their full lifetime budget is spent.
+clock[0] = 3000.0
 ordinary = module.AttackLimiter(lambda: clock[0])
 assert ordinary.begin(300, 4096) == (300, 4096)
 ordinary.charge(4096)

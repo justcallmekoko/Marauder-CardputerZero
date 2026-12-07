@@ -443,8 +443,8 @@ private:
                     else show_confirmation(warning, "Enter BT Setup", DialogAction::OpenBluetoothAdapters);
                     return true;
                 }
-                const auto warning = cached ? std::string{} : view_model_.collection_warning(
-                    item.action == Action::OpenTraffic ? view_model_.traffic_requirement() : item.radio);
+                const auto warning = cached ? std::string{} : item.action == Action::OpenTraffic ?
+                    view_model_.traffic_warning() : view_model_.collection_warning(item.radio);
                 if (warning.empty()) view_model_.marauder_menu_activate();
                 else show_confirmation(warning, "Enter Adapters", DialogAction::OpenAdapters);
             }

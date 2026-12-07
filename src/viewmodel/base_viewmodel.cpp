@@ -131,6 +131,12 @@ std::string geofence_radius_text(unsigned feet) {
     std::snprintf(text, sizeof(text), "%.3f", feet / 5280.0);
     return text;
 }
+platform::MonitorIdentity monitor_identity(const platform::wireless::AdapterInfo& adapter,
+                                           bool recovery_only) {
+    return {adapter.stable_id, adapter.interface_name, adapter.ifindex,
+            adapter.permanent_mac ? adapter.mac_address : std::string{}, adapter.device_path,
+            adapter.phy_path, recovery_only};
+}
 }
 
 BaseViewModel::BaseViewModel()
@@ -159,29 +165,99 @@ BaseViewModel::BaseViewModel()
         set_light(std::max(1, static_cast<int>(model_.brightness()) * light_max_ / 100));
     refresh_diagnostics();
 #if defined(__linux__) && !USE_DESKTOP
-    std::vector<std::tuple<std::string, std::string, platform::MonitorSession*>> restore;
-    for (const auto& adapter : adapters_) {
-        if (!model_.monitor_preferences().count(adapter.stable_id) ||
-            adapter.monitor_mode != platform::wireless::CapabilityState::Supported) continue;
-        const auto use = platform::wireless::connection_use(adapter.interface_name);
-        if (use == platform::wireless::ConnectionUse::Connected ||
-            use == platform::wireless::ConnectionUse::Hotspot) continue;
-        restore.emplace_back(adapter.stable_id, adapter.interface_name,
-                             &monitor_session_for(adapter.stable_id));
-    }
+    std::vector<std::pair<std::string, platform::MonitorSession*>> restore;
+    for (const auto& id : model_.monitor_preferences())
+        restore.emplace_back(id, &monitor_session_for(id));
     if (!restore.empty()) {
         try {
-            monitor_restore_job_ = std::async(std::launch::async, [restore] {
-                std::vector<std::string> started;
-                for (const auto& [id, name, session] : restore)
-                    if (session->start(name) == "Monitor on") started.push_back(id);
-                return started;
+            const auto cached_adapters = adapters_;
+            monitor_restore_job_ = std::async(std::launch::async, [restore, cached_adapters] {
+                MonitorRestoreResult result;
+                std::unordered_map<std::string, platform::wireless::AdapterInfo> discovered;
+                std::unordered_map<std::string, std::string> discovery_errors;
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+                for (unsigned attempt = 0; attempt < 3 && result.started.size() < restore.size() &&
+                                           std::chrono::steady_clock::now() < deadline; ++attempt) {
+                    if (attempt) std::this_thread::sleep_for(std::chrono::milliseconds(250 * attempt));
+                    auto catalog = platform::wireless::enumerate_identity();
+                    for (const auto& [id, session] : restore) {
+                        if (std::chrono::steady_clock::now() >= deadline) break;
+                        if (std::find(result.started.begin(), result.started.end(), id) != result.started.end()) continue;
+                        auto live = std::find_if(catalog.adapters.begin(), catalog.adapters.end(),
+                            [&](const auto& adapter) { return adapter.stable_id == id; });
+                        if (live == catalog.adapters.end()) continue;
+                        const auto cached = std::find_if(cached_adapters.begin(), cached_adapters.end(),
+                            [&](const auto& adapter) { return adapter.stable_id == id; });
+                        if (cached == cached_adapters.end()) {
+                            // A USB adapter can appear after the constructor's initial
+                            // inventory. Probe it in this worker before creating an owner;
+                            // an identity-only record has no safe channel plan.
+                            const bool usable = platform::wireless::populate_monitor_capabilities(*live);
+                            if (!usable) {
+                                discovery_errors[id] =
+                                    live->monitor_mode == platform::wireless::CapabilityState::Supported ?
+                                    "Saved monitor restore failed: PHY query returned no usable frequencies" :
+                                    "Saved monitor restore failed: " + live->capability_note;
+                                continue;
+                            }
+                            discovered[id] = *live;
+                            discovery_errors.erase(id);
+                        } else {
+                            live->bands = cached->bands;
+                            live->frequencies = cached->frequencies;
+                            live->monitor_mode = cached->monitor_mode;
+                            live->capability_note = cached->capability_note;
+                        }
+                        const auto use = platform::wireless::connection_use(live->interface_name);
+                        if (use == platform::wireless::ConnectionUse::Connected ||
+                            use == platform::wireless::ConnectionUse::Hotspot) continue;
+                        auto identity = monitor_identity(*live, live->monitor_status == "On");
+                        if (session->start(identity) == "Monitor on") result.started.push_back(id);
+                    }
+                }
+                auto verified = platform::wireless::enumerate_identity();
+                for (auto it = result.started.begin(); it != result.started.end();) {
+                    const auto session = std::find_if(restore.begin(), restore.end(),
+                        [&](const auto& item) { return item.first == *it; });
+                    const auto health = session == restore.end() ? platform::MonitorHealth{} : session->second->health();
+                    const auto live = std::find_if(verified.adapters.begin(), verified.adapters.end(), [&](const auto& item) {
+                        return item.stable_id == *it && item.monitor_status == "On" &&
+                               monitor_identity(item, true) == health.identity;
+                    });
+                    if (!health.ready || live == verified.adapters.end()) {
+                        if (session != restore.end()) (void)session->second->stop();
+                        it = result.started.erase(it);
+                    } else ++it;
+                }
+                for (auto& live : verified.adapters) {
+                    const auto cached = std::find_if(cached_adapters.begin(), cached_adapters.end(), [&](const auto& item) {
+                        return item.stable_id == live.stable_id;
+                    });
+                    if (cached != cached_adapters.end()) {
+                        live.frequencies = cached->frequencies; live.bands = cached->bands;
+                        live.monitor_mode = cached->monitor_mode; live.capability_note = cached->capability_note;
+                    } else if (const auto found = discovered.find(live.stable_id); found != discovered.end()) {
+                        live.frequencies = found->second.frequencies; live.bands = found->second.bands;
+                        live.monitor_mode = found->second.monitor_mode;
+                        live.capability_note = found->second.capability_note;
+                    }
+                }
+                verified.adapters.erase(std::remove_if(verified.adapters.begin(), verified.adapters.end(),
+                    [&](const auto& live) {
+                        return discovery_errors.count(live.stable_id) != 0 &&
+                            std::any_of(restore.begin(), restore.end(), [&](const auto& saved) {
+                                return saved.first == live.stable_id;
+                            });
+                    }), verified.adapters.end());
+                result.adapters = std::move(verified.adapters);
+                if (!discovery_errors.empty()) result.message = discovery_errors.begin()->second;
+                else if (result.started.size() < restore.size()) result.message = "Some saved monitors were unavailable or busy";
+                return result;
             });
         } catch (const std::system_error&) {
             adapter_error_ = "Saved monitor restore unavailable";
         }
-    } else if (!model_.monitor_preferences().empty())
-        adapter_error_ = "Saved monitor adapters missing or busy";
+    }
 #endif
 }
 
@@ -263,9 +339,154 @@ lv_subject_t* BaseViewModel::adapter_detail_subject() { return adapter_detail_su
 lv_subject_t* BaseViewModel::wifi_scan_subject() { return wifi_scan_subject_.native(); }
 lv_subject_t* BaseViewModel::quit_requested_subject() { return quit_requested_subject_.native(); }
 platform::MonitorSession& BaseViewModel::monitor_session_for(const std::string& stable_id) {
+    std::lock_guard<std::mutex> lock(monitor_sessions_mutex_);
     auto& session = monitor_sessions_[stable_id];
     if (!session) session = std::make_unique<platform::MonitorSession>();
     return *session;
+}
+
+void BaseViewModel::queue_monitor_reconcile(const std::string& stable_id,
+                                            const platform::wireless::AdapterInfo* adapter,
+                                            bool active) {
+    std::lock_guard<std::mutex> lock(monitor_reconcile_mutex_);
+    pending_monitor_reconcile_ = MonitorReconcileResult{stable_id,
+        adapter ? *adapter : platform::wireless::AdapterInfo{}, adapter != nullptr, active};
+}
+
+void BaseViewModel::clear_stale_monitor_owner(const std::string& stable_id) {
+    queue_monitor_reconcile(stable_id, nullptr, false);
+}
+
+void BaseViewModel::apply_pending_monitor_reconcile() {
+    std::optional<MonitorReconcileResult> reconciled;
+    {
+        std::lock_guard<std::mutex> lock(monitor_reconcile_mutex_);
+        reconciled = std::move(pending_monitor_reconcile_);
+        pending_monitor_reconcile_.reset();
+    }
+    if (!reconciled) return;
+    if (reconciled->has_adapter) {
+        const auto cached = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& item) {
+            return item.stable_id == reconciled->stable_id;
+        });
+        if (cached != adapters_.end()) {
+            reconciled->adapter.frequencies = cached->frequencies;
+            reconciled->adapter.bands = cached->bands;
+            reconciled->adapter.monitor_mode = cached->monitor_mode;
+            reconciled->adapter.capability_note = cached->capability_note;
+            *cached = reconciled->adapter;
+        } else adapters_.push_back(reconciled->adapter);
+        if (model_.selected_adapter_id() == reconciled->stable_id) {
+            const auto updated = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& item) {
+                return item.stable_id == reconciled->stable_id;
+            });
+            if (updated != adapters_.end()) {
+                wifi_scan_interface_ = updated->interface_name;
+                wifi_frequencies_ = updated->frequencies;
+            }
+        }
+    }
+    if (reconciled->active) active_monitor_ids_.insert(reconciled->stable_id);
+    else active_monitor_ids_.erase(reconciled->stable_id);
+    if (model_.selected_adapter_id() == reconciled->stable_id)
+        monitor_owner_ = reconciled->active ? reconciled->stable_id : std::string{};
+}
+
+std::string BaseViewModel::reconcile_selected_monitor() {
+    const auto selected_id = model_.selected_adapter_id();
+    if (selected_id.empty()) return "Select a WiFi adapter first";
+    if (monitor_busy()) return "Radio mode is changing";
+    auto catalog = platform::wireless::enumerate_identity();
+    const auto found = std::find_if(catalog.adapters.begin(), catalog.adapters.end(), [&](const auto& adapter) {
+        return adapter.stable_id == selected_id;
+    });
+    if (found == catalog.adapters.end()) {
+        clear_stale_monitor_owner(selected_id);
+        return catalog.error.empty() ? "Selected adapter stable ID is unavailable" : catalog.error;
+    }
+    if (found->monitor_status != "On") {
+        clear_stale_monitor_owner(selected_id);
+        return "Monitor recovery refused: selected adapter is not in monitor mode";
+    }
+    auto live = *found;
+    auto identity = monitor_identity(live, true);
+    auto& session = monitor_session_for(selected_id);
+    const auto health = session.health();
+    const bool busy = attack_kind_ != AttackKind::None || wifi_scan_running_ ||
+                      pcap_capture_.active() || wifi_hop_job_.valid();
+    const auto gate = platform::monitor_recovery_gate(selected_id, live.stable_id, true, false,
+                                                       busy, health, identity);
+    if (gate == platform::MonitorRecoveryGate::Ready) {
+        queue_monitor_reconcile(selected_id, &live, true); return {};
+    }
+    if (gate == platform::MonitorRecoveryGate::Busy) {
+        clear_stale_monitor_owner(selected_id);
+        return "Monitor helper is stale; stop the active radio operation before recovery";
+    }
+    if (gate != platform::MonitorRecoveryGate::Restart) {
+        clear_stale_monitor_owner(selected_id);
+        return "Monitor recovery refused: adapter identity or mode changed";
+    }
+    clear_stale_monitor_owner(selected_id);
+    (void)session.stop();
+    const auto started = session.start(identity);
+    if (started != "Monitor on") { (void)session.stop(); return "Monitor helper recovery failed: " + started; }
+    auto verified = platform::wireless::enumerate_identity();
+    const auto current = std::find_if(verified.adapters.begin(), verified.adapters.end(), [&](const auto& adapter) {
+        return adapter.stable_id == selected_id && adapter.monitor_status == "On" &&
+               monitor_identity(adapter, true) == identity;
+    });
+    const auto ready = session.health();
+    if (current == verified.adapters.end() || !ready.ready || !(ready.identity == identity)) {
+        (void)session.stop(); clear_stale_monitor_owner(selected_id);
+        return "Monitor helper recovery rejected: adapter identity changed";
+    }
+    queue_monitor_reconcile(selected_id, &*current, true);
+    return {};
+}
+
+std::string BaseViewModel::tune_monitor_recoverable(unsigned mhz) {
+    auto reconciled = reconcile_selected_monitor();
+    if (!reconciled.empty()) return reconciled;
+    auto& session = monitor_session_for(model_.selected_adapter_id());
+    auto reply = session.tune(mhz);
+    if (!platform::MonitorSession::recoverable_control_failure(reply)) return reply;
+    reconciled = reconcile_selected_monitor();
+    if (!reconciled.empty()) return reconciled;
+    reply = session.tune(mhz);
+    if (platform::MonitorSession::recoverable_control_failure(reply)) {
+        clear_stale_monitor_owner(model_.selected_adapter_id());
+        return "Monitor recovery retry failed: " + reply;
+    }
+    return reply;
+}
+
+std::string BaseViewModel::traffic_warning() {
+    if (!model_.traffic_monitor_source()) return collection_warning(model::RadioRequirement::Selected);
+    return !monitor_owner_.empty() && monitor_owner_ == model_.selected_adapter_id() ? std::string{} :
+           collection_warning(model::RadioRequirement::Monitor);
+}
+std::string BaseViewModel::tune_traffic_channel(unsigned mhz) {
+    if (pcap_pinned_frequency()) return "Stop target PCAP to change channel";
+    return tune_monitor_recoverable(mhz);
+}
+platform::MonitorCaptureResult BaseViewModel::acquire_monitor_capture() {
+    auto reconciled = reconcile_selected_monitor();
+    if (!reconciled.empty()) return {-1, reconciled, false};
+    auto& session = monitor_session_for(model_.selected_adapter_id());
+    auto result = session.capture();
+    if (!result.recoverable) {
+        if (result.fd < 0) clear_stale_monitor_owner(model_.selected_adapter_id());
+        return result;
+    }
+    reconciled = reconcile_selected_monitor();
+    if (!reconciled.empty()) return {-1, reconciled, false};
+    result = session.capture();
+    if (result.fd < 0) {
+        clear_stale_monitor_owner(model_.selected_adapter_id());
+        if (result.recoverable) result.error = "Monitor recovery retry failed: " + result.error;
+    }
+    return result;
 }
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
@@ -435,8 +656,12 @@ void BaseViewModel::execute_deauth() {
     attack_terminal_state_ = AttackState::Stopped;
     attack_adapter_id_ = model_.selected_adapter_id();
     attack_interface_name_.clear();
+    attack_monitor_identity_ = {};
     for (const auto& adapter : adapters_)
-        if (adapter.stable_id == attack_adapter_id_) attack_interface_name_ = adapter.interface_name;
+        if (adapter.stable_id == attack_adapter_id_) {
+            attack_interface_name_ = adapter.interface_name;
+            attack_monitor_identity_ = monitor_identity(adapter, true);
+        }
     attack_monitor_app_owned_ = active_monitor_ids_.count(attack_adapter_id_) != 0;
     attack_deauth_bssid_ = deauth_plan_.bssid;
     attack_deauth_targets_ = deauth_plan_.targets;
@@ -528,8 +753,12 @@ void BaseViewModel::execute_handshake() {
     attack_terminal_state_ = AttackState::Stopped;
     attack_adapter_id_ = model_.selected_adapter_id();
     attack_interface_name_.clear();
+    attack_monitor_identity_ = {};
     for (const auto& adapter : adapters_)
-        if (adapter.stable_id == attack_adapter_id_) attack_interface_name_ = adapter.interface_name;
+        if (adapter.stable_id == attack_adapter_id_) {
+            attack_interface_name_ = adapter.interface_name;
+            attack_monitor_identity_ = monitor_identity(adapter, true);
+        }
     attack_monitor_app_owned_ = active_monitor_ids_.count(attack_adapter_id_) != 0;
     attack_deauth_bssid_ = handshake_ap_bssid_;
     attack_deauth_targets_ = {handshake_station_};
@@ -673,8 +902,12 @@ void BaseViewModel::execute_csa() {
     attack_terminal_state_ = AttackState::Stopped;
     attack_adapter_id_ = model_.selected_adapter_id();
     attack_interface_name_.clear();
+    attack_monitor_identity_ = {};
     for (const auto& adapter : adapters_)
-        if (adapter.stable_id == attack_adapter_id_) attack_interface_name_ = adapter.interface_name;
+        if (adapter.stable_id == attack_adapter_id_) {
+            attack_interface_name_ = adapter.interface_name;
+            attack_monitor_identity_ = monitor_identity(adapter, true);
+        }
     attack_monitor_app_owned_ = active_monitor_ids_.count(attack_adapter_id_) != 0;
     attack_csa_targets_ = csa_plan_.targets;
     attack_deauth_targets_.clear();
@@ -946,8 +1179,10 @@ void BaseViewModel::launch_attack_recovery(const std::string& failure) {
     const auto interface_name = attack_interface_name_;
     const auto kind = attack_kind_;
     const auto session_epoch = attack_session_epoch_;
+    const auto identity = attack_monitor_identity_;
     try {
-        attack_job_ = std::async(std::launch::async, [this, session, restart, interface_name, kind, session_epoch] {
+        attack_job_ = std::async(std::launch::async,
+            [this, session, restart, interface_name, identity, kind, session_epoch] {
             AttackTaskResult result;
             result.task = AttackTask::Recover;
             result.session_epoch = session_epoch;
@@ -963,7 +1198,7 @@ void BaseViewModel::launch_attack_recovery(const std::string& failure) {
                 result.reply = "Recovery restart failed: adapter interface unavailable";
                 return result;
             }
-            const auto started = session->start(interface_name);
+            const auto started = session->start(identity);
             result.monitor_restarted = started == "Monitor on";
             result.reply = result.monitor_restarted ?
                 (stopped == "Monitor off" ? "Monitor helper restarted" :
@@ -1016,6 +1251,7 @@ void BaseViewModel::finish_attack_session(AttackState state, const std::string& 
     attack_kind_ = AttackKind::None;
     attack_adapter_id_.clear();
     attack_interface_name_.clear();
+    attack_monitor_identity_ = {};
     attack_deauth_targets_.clear();
     attack_csa_targets_.clear();
     publish_wifi_scan();
@@ -2757,6 +2993,7 @@ bool BaseViewModel::prepare_evil_portal_radio(const platform::wireless::AdapterI
     if (!active_monitor_ids_.count(adapter.stable_id)) return true;
     evil_portal_restore_monitor_id_ = adapter.stable_id;
     evil_portal_restore_monitor_name_ = adapter.interface_name;
+    evil_portal_restore_monitor_identity_ = monitor_identity(adapter, false);
     const auto result = monitor_session_for(adapter.stable_id).stop();
     active_monitor_ids_.erase(adapter.stable_id);
     if (monitor_owner_ == adapter.stable_id) monitor_owner_.clear();
@@ -2770,8 +3007,9 @@ bool BaseViewModel::prepare_evil_portal_radio(const platform::wireless::AdapterI
 std::string BaseViewModel::restore_evil_portal_monitor() {
     if (evil_portal_restore_monitor_id_.empty()) return {};
     const auto id = std::exchange(evil_portal_restore_monitor_id_, {});
-    const auto name = std::exchange(evil_portal_restore_monitor_name_, {});
-    const auto result = monitor_session_for(id).start(name);
+    (void)std::exchange(evil_portal_restore_monitor_name_, {});
+    auto identity = std::exchange(evil_portal_restore_monitor_identity_, {});
+    const auto result = monitor_session_for(id).start(std::move(identity));
     if (result == "Monitor on") {
         active_monitor_ids_.insert(id);
         if (model_.selected_adapter_id() == id) monitor_owner_ = id;
@@ -3602,12 +3840,9 @@ std::string BaseViewModel::toggle_pcap_capture() {
 
 std::string BaseViewModel::start_pcap_capture(platform::pcap::Filter filter) {
     if (pcap_storage_busy()) return "Wait for PCAP USB operation to finish";
-    const auto warning = collection_warning(model::RadioRequirement::Monitor);
-    if (!warning.empty()) return warning;
-    if (monitor_job_.valid()) return "Radio mode is changing";
-    const int socket = monitor_session_for(model_.selected_adapter_id()).capture_socket();
-    if (socket < 0) return "Monitor capture unavailable";
-    const auto error = pcap_capture_.start(socket, model_.reserve_mib(), std::move(filter));
+    auto capture = acquire_monitor_capture();
+    if (capture.fd < 0) return capture.error.empty() ? "Monitor capture unavailable" : capture.error;
+    const auto error = pcap_capture_.start(capture.fd, model_.reserve_mib(), std::move(filter));
     if (!error.empty()) return error;
     const auto scope = pcap_capture_.filter().scope;
     pcap_status_.set(scope == platform::pcap::Scope::AccessPoint ? "REC AP" :
@@ -3641,7 +3876,7 @@ std::string BaseViewModel::toggle_selected_pcap_capture() {
     if (!mhz || std::find(wifi_frequencies_.begin(), wifi_frequencies_.end(), static_cast<unsigned>(mhz)) == wifi_frequencies_.end())
         return "AP channel not available";
     if (wifi_hop_job_.valid()) { wifi_hop_job_.wait(); wifi_hop_job_.get(); }
-    const auto tuned = monitor_session_for(model_.selected_adapter_id()).tune(static_cast<unsigned>(mhz));
+    const auto tuned = tune_monitor_recoverable(static_cast<unsigned>(mhz));
     if (tuned != "OK") return tuned;
     wifi_tuned_frequency_ = static_cast<unsigned>(mhz);
     wifi_tune_failed_frequency_ = 0;
@@ -4117,14 +4352,29 @@ void BaseViewModel::toggle_monitor() {
         const bool start = !active_monitor_ids_.count(adapter.stable_id);
         const auto name = adapter.interface_name;
         const auto id = adapter.stable_id;
+        auto identity = monitor_identity(adapter, false);
         auto* session = &monitor_session_for(id);
         monitor_owner_ = adapter.stable_id;
         try {
-            monitor_job_ = std::async(std::launch::async, [session, name, start] {
-                return start ? session->start(name) : session->stop();
+            monitor_job_ = std::async(std::launch::async, [session, identity, start] {
+                MonitorJobResult result;
+                result.message = start ? session->start(identity) : session->stop();
+                auto live = platform::wireless::enumerate_identity();
+                const auto adapter = std::find_if(live.adapters.begin(), live.adapters.end(), [&](const auto& item) {
+                    return item.stable_id == identity.stable_id && monitor_identity(item, start) == identity;
+                });
+                const auto health = session->health();
+                result.generation = health.generation;
+                result.confirmed = adapter != live.adapters.end() &&
+                    adapter->monitor_status == (start ? "On" : "Off") &&
+                    (!start || (health.ready && health.identity == identity));
+                if (adapter != live.adapters.end()) result.adapter = *adapter;
+                if (!result.confirmed && start) (void)session->stop();
+                return result;
             });
             monitor_pending_id_ = id;
             monitor_pending_name_ = name;
+            monitor_pending_ifindex_ = adapter.ifindex;
             monitor_target_on_ = start;
             monitor_started_tick_ = lv_tick_get();
             monitor_status_tick_ = 0;
@@ -4132,6 +4382,7 @@ void BaseViewModel::toggle_monitor() {
         } catch (const std::system_error&) {
             if (start) monitor_owner_.clear();
             monitor_pending_name_.clear();
+            monitor_pending_ifindex_.clear();
             adapter_error_ = "Cannot switch mode now";
         }
     }
@@ -4314,13 +4565,15 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             radio.session = active->second;
         else {
             radio.lease = std::make_unique<platform::MonitorSession>();
-            if (radio.lease->start(adapter.interface_name) != "Monitor on") continue;
+            auto identity = monitor_identity(adapter, adapter.monitor_status == "On");
+            if (radio.lease->start(identity) != "Monitor on") continue;
             radio.session = radio.lease.get();
         }
         radio.capture = radio.session->capture_socket();
         if (radio.capture < 0 && !radio.lease) {
             radio.lease = std::make_unique<platform::MonitorSession>();
-            if (radio.lease->start(adapter.interface_name) == "Monitor on") {
+            auto identity = monitor_identity(adapter, adapter.monitor_status == "On");
+            if (radio.lease->start(identity) == "Monitor on") {
                 radio.session = radio.lease.get();
                 radio.capture = radio.session->capture_socket();
             }
@@ -4426,6 +4679,9 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
     }
     stop_wifi_capture();
     if (remote_session_) { remote_view_ = 0; remote_detail_tab_ = 0; }
+    const auto recovered = reconcile_selected_monitor();
+    if (!recovered.empty()) { wifi_scan_error_ = recovered; publish_wifi_scan(); return; }
+    apply_pending_monitor_reconcile();
     const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
         return adapter.stable_id == model_.selected_adapter_id();
     });
@@ -4450,9 +4706,10 @@ void BaseViewModel::start_wifi_scan(bool clear_results) {
         publish_wifi_scan();
         return;
     }
-    const int capture = monitor_session_for(model_.selected_adapter_id()).capture_socket();
+    const auto acquired = acquire_monitor_capture();
+    const int capture = acquired.fd;
     if (capture < 0) {
-        wifi_scan_error_ = "Monitor capture unavailable";
+        wifi_scan_error_ = acquired.error.empty() ? "Monitor capture unavailable" : acquired.error;
         publish_wifi_scan();
         return;
     }
@@ -5285,6 +5542,7 @@ void BaseViewModel::request_quit() {
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        self->apply_pending_monitor_reconcile();
         if (self->evil_portal_session_.active()) {
             const auto events = self->evil_portal_session_.poll();
             for (const auto& event : events) {
@@ -5591,41 +5849,54 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
         self->idle_display();
         if (self->monitor_restore_job_.valid() &&
             self->monitor_restore_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            for (const auto& id : self->monitor_restore_job_.get())
-                self->active_monitor_ids_.insert(id);
+            auto restored = self->monitor_restore_job_.get();
+            for (const auto& id : restored.started) self->active_monitor_ids_.insert(id);
+            if (!restored.adapters.empty()) self->adapters_ = std::move(restored.adapters);
             const auto& selected_id = self->model_.selected_adapter_id();
             self->monitor_owner_ = self->active_monitor_ids_.count(selected_id) ? selected_id : "";
-            self->refresh_adapters();
-            if (self->active_monitor_ids_.size() < self->model_.monitor_preferences().size()) {
-                self->adapter_error_ = "Some saved monitors were unavailable or busy";
-                self->publish_adapter_detail();
-            }
+            if (!restored.message.empty()) self->adapter_error_ = std::move(restored.message);
+            self->publish_adapter_detail();
         }
         if (self->monitor_job_.valid()) {
             if (self->monitor_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                const auto message = self->monitor_job_.get();
-                self->refresh_pending_monitor_status();
-                const auto selected = std::find_if(self->adapters_.begin(), self->adapters_.end(), [&](const auto& adapter) {
-                    return adapter.interface_name == self->monitor_pending_name_;
-                });
-                const bool confirmed = selected != self->adapters_.end() &&
-                    selected->monitor_status == (message == "Monitor on" ? "On" : "Off");
-                if (message == "Monitor on") {
+                auto completed = self->monitor_job_.get();
+                const auto health = self->monitor_session_for(self->monitor_pending_id_).health();
+                const bool confirmed = completed.confirmed &&
+                    platform::monitor_generation_current(completed.generation, health.generation);
+                if (confirmed && !completed.adapter.stable_id.empty()) {
+                    const auto cached = std::find_if(self->adapters_.begin(), self->adapters_.end(), [&](const auto& item) {
+                        return item.stable_id == completed.adapter.stable_id;
+                    });
+                    if (cached != self->adapters_.end()) {
+                        completed.adapter.frequencies = cached->frequencies;
+                        completed.adapter.bands = cached->bands;
+                        completed.adapter.monitor_mode = cached->monitor_mode;
+                        completed.adapter.capability_note = cached->capability_note;
+                        *cached = completed.adapter;
+                    }
+                }
+                if (completed.message == "Monitor on" && confirmed) {
                     self->active_monitor_ids_.insert(self->monitor_pending_id_);
                     if (!self->model_.set_monitor_preference(self->monitor_pending_id_, true))
                         self->adapter_error_ = "Monitor on; preference not saved";
-                } else if (message == "Monitor off") {
+                } else if (completed.message == "Monitor off" && confirmed) {
                     self->active_monitor_ids_.erase(self->monitor_pending_id_);
                     if (!self->model_.set_monitor_preference(self->monitor_pending_id_, false))
                         self->adapter_error_ = "Monitor off; preference not saved";
+                } else if (!confirmed) {
+                    self->active_monitor_ids_.erase(self->monitor_pending_id_);
+                    if (self->monitor_owner_ == self->monitor_pending_id_) self->monitor_owner_.clear();
                 }
                 self->monitor_owner_ = self->active_monitor_ids_.count(self->model_.selected_adapter_id()) ?
                     self->model_.selected_adapter_id() : "";
                 self->monitor_pending_name_.clear();
+                self->monitor_pending_ifindex_.clear();
                 self->monitor_pending_id_.clear();
                 if (self->adapter_error_.find("preference not saved") == std::string::npos)
-                    self->adapter_error_ = message == "Monitor on" && !confirmed ? "Monitor mode unconfirmed" :
-                        message == "Monitor off" && !confirmed ? "Check adapter restore" : message;
+                    self->adapter_error_ = completed.message == "Monitor on" && !confirmed ?
+                        "Monitor start discarded: adapter identity changed or helper died" :
+                        completed.message == "Monitor off" && !confirmed ?
+                        "Monitor stop unconfirmed after adapter recreation" : completed.message;
                 self->publish_adapter_detail();
             } else if (!self->monitor_status_tick_ || lv_tick_elaps(self->monitor_status_tick_) >= 500) {
                 self->monitor_status_tick_ = lv_tick_get();

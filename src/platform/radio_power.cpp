@@ -88,8 +88,16 @@ bool parse_transmit_reply(std::string_view reply, unsigned expected,
 MonitorSession::~MonitorSession() { stop(); }
 
 std::string MonitorSession::start(const std::string& name) {
+    return start({{}, name, {}});
+}
+
+std::string MonitorSession::start(MonitorIdentity identity) {
     std::lock_guard<std::mutex> lock(mutex_);
 #if defined(__linux__) && !USE_DESKTOP
+    const auto& name = identity.interface_name;
+    if (name.empty() || identity.ifindex.empty() || identity.phy_path.empty() ||
+        (identity.permanent_mac.empty() && identity.device_path.empty()))
+        return "Monitor identity unavailable";
     int ends[2];
     if (channel_ >= 0 || child_ > 0 || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0)
         return "Monitor session unavailable";
@@ -99,7 +107,13 @@ std::string MonitorSession::start(const std::string& name) {
         err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
         char sudo[] = "/usr/bin/sudo", noninteractive[] = "-n", helper[] = "/usr/lib/marauder/monitor-session";
-        char* args[] = {sudo, noninteractive, helper, const_cast<char*>(name.c_str()), nullptr};
+        std::string mac = identity.permanent_mac.empty() ? "-" : identity.permanent_mac;
+        std::string device = identity.device_path.empty() ? "-" : identity.device_path;
+        std::string recovery = identity.recovery_only ? "1" : "0";
+        char* args[] = {sudo, noninteractive, helper, const_cast<char*>(name.c_str()),
+                        const_cast<char*>(identity.ifindex.c_str()), const_cast<char*>(mac.c_str()),
+                        const_cast<char*>(device.c_str()), const_cast<char*>(identity.phy_path.c_str()),
+                        const_cast<char*>(recovery.c_str()), nullptr};
         if (!err) err = posix_spawn(&child_, sudo, &actions, nullptr, args, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
@@ -129,12 +143,70 @@ std::string MonitorSession::start(const std::string& name) {
     }
     if (line != "Monitor on") {
         (void)stop_locked();
+    } else {
+        identity_ = std::move(identity);
+        ++generation_;
     }
     return line.empty() ? (startup_timeout ? "Monitor helper startup timeout" :
                                              "Monitor permission unavailable") : line;
 #else
     return "Device control unavailable";
 #endif
+}
+
+MonitorHealth MonitorSession::health() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    bool child_alive = child_ > 0;
+#if defined(__linux__)
+    if (child_alive) {
+        int status{};
+        const auto waited = waitpid(child_, &status, WNOHANG);
+        if (waited == child_ || (waited < 0 && errno == ECHILD)) {
+            child_ = -1;
+            child_alive = false;
+            poison_channel();
+            ++generation_;
+        }
+    }
+    bool control_ready = channel_ >= 0;
+    if (control_ready) {
+        pollfd state{channel_, POLLOUT, 0};
+        const auto polled = poll(&state, 1, 0);
+        if (polled < 0 || (polled > 0 && (state.revents & (POLLERR | POLLHUP | POLLNVAL)))) {
+            poison_channel();
+            control_ready = false;
+            ++generation_;
+        }
+    }
+#else
+    const bool control_ready = false;
+#endif
+#if USE_DESKTOP
+    child_alive = control_ready;
+#endif
+    return {child_alive && control_ready, child_alive, control_ready, identity_, generation_};
+}
+
+bool MonitorSession::recoverable_control_failure(std::string_view error) noexcept {
+    return error == "Monitor session unavailable" || error == "Monitor request unavailable" ||
+           error == "Monitor helper disconnected" || error == "Transmit helper timeout" ||
+           error == "Monitor capture unavailable" || error == "Monitor control channel unavailable";
+}
+
+MonitorRecoveryGate monitor_recovery_gate(std::string_view selected_stable_id,
+                                          std::string_view live_stable_id, bool monitor_on,
+                                          bool connected, bool busy, const MonitorHealth& health,
+                                          const MonitorIdentity& expected) noexcept {
+    if (selected_stable_id.empty() || selected_stable_id != live_stable_id)
+        return MonitorRecoveryGate::StableMismatch;
+    if (!monitor_on || connected) return MonitorRecoveryGate::ManagedOrConnected;
+    if (health.ready && health.identity == expected) return MonitorRecoveryGate::Ready;
+    if (busy) return MonitorRecoveryGate::Busy;
+    return MonitorRecoveryGate::Restart;
+}
+
+bool monitor_generation_current(std::uint64_t completed, std::uint64_t current) noexcept {
+    return completed == current;
 }
 
 std::string MonitorSession::tune(unsigned mhz) {
@@ -337,32 +409,88 @@ std::string MonitorSession::channel_switch(const std::string& bssid, const std::
     return request_line(command);
 }
 
-int MonitorSession::capture_socket() {
+MonitorCaptureResult MonitorSession::capture() {
     std::lock_guard<std::mutex> lock(mutex_);
-#if defined(__linux__) && !USE_DESKTOP
+#if defined(__linux__)
     constexpr char command[] = "CAPTURE\n";
-    if (channel_ < 0 || send(channel_, command, sizeof(command) - 1, MSG_NOSIGNAL) != static_cast<ssize_t>(sizeof(command) - 1))
-        return -1;
+    if (channel_ < 0) return {-1, "Monitor session unavailable", true};
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kMonitorRequestTimeoutMs);
+    const auto wait_for = [&](short events) {
+        for (;;) {
+            const auto remaining = deadline - std::chrono::steady_clock::now();
+            if (remaining <= std::chrono::steady_clock::duration::zero()) return 0;
+            auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+            if (milliseconds <= 0) milliseconds = 1;
+            pollfd ready{channel_, events, 0};
+            const auto status = poll(&ready, 1, static_cast<int>(milliseconds));
+            if (status < 0 && errno == EINTR) continue;
+            if (status <= 0 || (ready.revents & (POLLERR | POLLHUP | POLLNVAL)))
+                return status == 0 ? 0 : -1;
+            return ready.revents & events ? 1 : -1;
+        }
+    };
+    std::size_t sent{};
+    while (sent < sizeof(command) - 1) {
+        const auto ready = wait_for(POLLOUT);
+        if (ready <= 0) {
+            poison_channel();
+            return {-1, ready == 0 ? "Transmit helper timeout" : "Monitor helper disconnected", true};
+        }
+        const auto count = send(channel_, command + sent, sizeof(command) - 1 - sent,
+                                MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (count > 0) { sent += static_cast<std::size_t>(count); continue; }
+        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        poison_channel();
+        return {-1, "Monitor helper disconnected", true};
+    }
+    const auto ready = wait_for(POLLIN);
+    if (ready <= 0) {
+        poison_channel();
+        return {-1, ready == 0 ? "Transmit helper timeout" : "Monitor helper disconnected", true};
+    }
     char reply[64]{};
-    char control[CMSG_SPACE(sizeof(int))]{};
+    constexpr std::size_t kMaxReceivedFds = 16;
+    char control[CMSG_SPACE(sizeof(int) * kMaxReceivedFds)]{};
     iovec payload{reply, sizeof(reply)};
     msghdr message{};
     message.msg_iov = &payload;
     message.msg_iovlen = 1;
     message.msg_control = control;
     message.msg_controllen = sizeof(control);
-    const auto count = recvmsg(channel_, &message, MSG_CMSG_CLOEXEC);
-    if (count < 3 || std::strncmp(reply, "FD\n", 3) != 0) return -1;
+    const auto count = recvmsg(channel_, &message, MSG_CMSG_CLOEXEC | MSG_DONTWAIT);
+    if (count <= 0) { poison_channel(); return {-1, "Monitor helper disconnected", true}; }
+    std::vector<int> received;
+    bool malformed_control{};
     for (auto* item = CMSG_FIRSTHDR(&message); item; item = CMSG_NXTHDR(&message, item)) {
-        if (item->cmsg_level == SOL_SOCKET && item->cmsg_type == SCM_RIGHTS &&
-            item->cmsg_len >= CMSG_LEN(sizeof(int))) {
-            int fd;
-            std::memcpy(&fd, CMSG_DATA(item), sizeof(fd));
-            return fd;
-        }
+        if (item->cmsg_level != SOL_SOCKET || item->cmsg_type != SCM_RIGHTS) continue;
+        if (item->cmsg_len < CMSG_LEN(sizeof(int))) { malformed_control = true; continue; }
+        const auto bytes = item->cmsg_len - CMSG_LEN(0);
+        if (bytes % sizeof(int)) { malformed_control = true; continue; }
+        const auto descriptors = bytes / sizeof(int);
+        const auto begin = reinterpret_cast<const int*>(CMSG_DATA(item));
+        received.insert(received.end(), begin, begin + descriptors);
     }
+    const auto reject = [&](const char* error) {
+        for (const auto fd : received) if (fd >= 0) close(fd);
+        poison_channel();
+        return MonitorCaptureResult{-1, error, false};
+    };
+    if ((message.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) || malformed_control)
+        return reject("Monitor capture control truncated");
+    if (count != 3 || std::memcmp(reply, "FD\n", 3) != 0)
+        return reject("Monitor capture protocol error");
+    if (received.size() != 1)
+        return reject(received.empty() ? "Monitor capture descriptor missing" :
+                                       "Monitor capture descriptor count invalid");
+    return {received.front(), {}, false};
+#else
+    return {-1, "Monitor capture unavailable", true};
 #endif
-    return -1;
+}
+
+int MonitorSession::capture_socket() {
+    return capture().fd;
 }
 
 std::string MonitorSession::stop() {
@@ -406,6 +534,8 @@ std::string MonitorSession::stop_locked() {
         const auto had_child = child_ > 0;
         const auto reaped = reap_child_bounded(status);
         channel_ = child_ = -1;
+        identity_ = {};
+        ++generation_;
         if (!reaped || (had_child && (!WIFEXITED(status) || WEXITSTATUS(status) != 0)))
             return "Check adapter restore";
     }
