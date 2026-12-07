@@ -148,6 +148,19 @@ except ValueError as error:
 clock[0] = 1000.0
 time_limited = module.AttackLimiter(lambda: clock[0])
 assert time_limited.begin(300, 1) == (300, 1)
+# Privileged entry rejects missing/invalid immutable identity before touching sysfs.
+for args, expected in [
+    (("wlan1", "0", "02:00:00:00:00:01", "-", "/sys/devices/phy0", "1"), "Invalid expected ifindex"),
+    (("wlan1", "4", "bad", "-", "/sys/devices/phy0", "1"), "Invalid expected MAC"),
+    (("wlan1", "4", "-", "-", "/sys/devices/phy0", "1"), "Physical identity required"),
+    (("wlan1", "4", "02:00:00:00:00:01", "-", "/sys/devices/phy0", "x"), "Invalid recovery policy"),
+]:
+    try:
+        module.lease(*args)
+        raise AssertionError("invalid privileged identity accepted")
+    except ValueError as error:
+        assert str(error) == expected
+
 clock[0] += 125.0
 time_limited.end()
 assert time_limited.begin(300, 1) == (175, 1)

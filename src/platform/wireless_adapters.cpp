@@ -91,9 +91,9 @@ void refresh_link_state(AdapterInfo& adapter) {
     adapter.operstate = read_value(link / "operstate");
 }
 
-Catalog enumerate() {
+namespace {
+Catalog enumerate_impl(bool capabilities, const fs::path& root) {
     Catalog catalog;
-    const fs::path root("/sys/class/net");
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
         catalog.error = "Network interface sysfs is unavailable";
@@ -112,12 +112,16 @@ Catalog enumerate() {
         AdapterInfo adapter;
         adapter.interface_name = entry.path().filename().string();
         adapter.ifindex = read_value(entry.path() / "ifindex");
-        refresh_link_state(adapter);
+        const auto type = read_value(entry.path() / "type");
+        adapter.monitor_status = type == "801" || type == "802" || type == "803" ? "On" :
+                                 type == "1" ? "Off" : "Unknown";
+        adapter.operstate = read_value(entry.path() / "operstate");
         adapter.mac_address = read_value(entry.path() / "address");
         adapter.permanent_mac = read_value(entry.path() / "addr_assign_type") == "0";
         adapter.device_path = canonical_path(entry.path() / "device");
         adapter.driver = basename_of(canonical_path(entry.path() / "device/driver"));
-        adapter.phy_name = basename_of(canonical_path(entry.path() / "phy80211"));
+        adapter.phy_path = canonical_path(entry.path() / "phy80211");
+        adapter.phy_name = basename_of(adapter.phy_path);
         adapter.bus_type = "ONBOARD";
 
         const auto usb_parent = find_usb_parent(fs::path(adapter.device_path));
@@ -131,12 +135,8 @@ Catalog enumerate() {
         }
 
         adapter.stable_id = stable_identity(adapter);
-        const auto monitor_probe = probe_monitor_mode(adapter.phy_name);
-        adapter.bands = monitor_probe.bands;
-        adapter.frequencies = monitor_probe.frequencies;
-        adapter.monitor_mode = monitor_probe.state;
+        if (capabilities) (void)populate_monitor_capabilities(adapter);
         adapter.injection = CapabilityState::Unverified;
-        adapter.capability_note = monitor_probe.note;
         catalog.adapters.push_back(std::move(adapter));
     }
 
@@ -147,6 +147,29 @@ Catalog enumerate() {
         return lhs.interface_name < rhs.interface_name;
     });
     return catalog;
+}
+} // namespace
+
+Catalog enumerate() { return enumerate_impl(true, "/sys/class/net"); }
+Catalog enumerate_identity() { return enumerate_impl(false, "/sys/class/net"); }
+Catalog enumerate_identity(const std::string& sysfs_root) { return enumerate_impl(false, sysfs_root); }
+
+namespace {
+bool apply_monitor_probe(AdapterInfo& adapter, const MonitorModeProbe& probe) {
+    adapter.bands = probe.bands;
+    adapter.frequencies = probe.frequencies;
+    adapter.monitor_mode = probe.state;
+    adapter.capability_note = probe.note;
+    return probe.state == CapabilityState::Supported && !probe.frequencies.empty();
+}
+}
+
+bool populate_monitor_capabilities(AdapterInfo& adapter) {
+    return apply_monitor_probe(adapter, probe_monitor_mode(adapter.phy_name));
+}
+
+bool populate_monitor_capabilities_with_binary(AdapterInfo& adapter, const std::string& binary) {
+    return apply_monitor_probe(adapter, probe_monitor_mode_with_binary(adapter.phy_name, binary));
 }
 
 const char* capability_label(CapabilityState state) {

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 namespace platform {
 inline constexpr unsigned kMaxAttackSeconds = 300;
@@ -33,6 +34,39 @@ struct RadioInventory {
     std::string message;
     std::vector<RadioDevice> devices;
 };
+struct MonitorIdentity {
+    std::string stable_id;
+    std::string interface_name;
+    std::string ifindex;
+    std::string permanent_mac;
+    std::string device_path;
+    std::string phy_path;
+    bool recovery_only{};
+
+    bool operator==(const MonitorIdentity& other) const noexcept {
+        return stable_id == other.stable_id && interface_name == other.interface_name &&
+               ifindex == other.ifindex && permanent_mac == other.permanent_mac &&
+               device_path == other.device_path && phy_path == other.phy_path;
+    }
+};
+struct MonitorHealth {
+    bool ready{};
+    bool child_alive{};
+    bool control_ready{};
+    MonitorIdentity identity;
+    std::uint64_t generation{};
+};
+struct MonitorCaptureResult {
+    int fd{-1};
+    std::string error;
+    bool recoverable{};
+};
+enum class MonitorRecoveryGate { Ready, Restart, StableMismatch, ManagedOrConnected, Busy };
+MonitorRecoveryGate monitor_recovery_gate(std::string_view selected_stable_id,
+                                          std::string_view live_stable_id, bool monitor_on,
+                                          bool connected, bool busy, const MonitorHealth& health,
+                                          const MonitorIdentity& expected) noexcept;
+bool monitor_generation_current(std::uint64_t completed, std::uint64_t current) noexcept;
 class MonitorSession {
 public:
     MonitorSession() = default;
@@ -40,7 +74,9 @@ public:
     MonitorSession& operator=(const MonitorSession&) = delete;
     ~MonitorSession();
     std::string start(const std::string& name);
+    std::string start(MonitorIdentity identity);
     std::string stop();
+    MonitorHealth health();
     std::string tune(unsigned mhz);
     std::string begin_attack(unsigned seconds, unsigned frame_budget);
     std::string end_attack();
@@ -49,6 +85,8 @@ public:
                                unsigned source_frequency_mhz, unsigned target_frequency_mhz,
                                unsigned beacon_interval, unsigned capability, unsigned rounds = 3);
     int capture_socket();
+    MonitorCaptureResult capture();
+    static bool recoverable_control_failure(std::string_view error) noexcept;
 private:
     friend struct MonitorSessionTestPeer;
     std::string request_line(const std::string& command, int timeout_ms = kMonitorRequestTimeoutMs);
@@ -56,6 +94,8 @@ private:
     std::string stop_locked();
     bool reap_child_bounded(int& status) noexcept;
     int channel_{-1}, child_{-1};
+    MonitorIdentity identity_;
+    std::uint64_t generation_{};
     std::mutex mutex_;
 };
 

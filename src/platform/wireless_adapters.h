@@ -19,6 +19,7 @@ struct AdapterInfo {
     bool permanent_mac{false};
     std::string driver;
     std::string phy_name;
+    std::string phy_path;
     std::string bus_type;
     std::string device_path;
     std::string vendor_id;
@@ -42,6 +43,11 @@ struct Catalog {
 };
 
 Catalog enumerate();
+// Sysfs-only identity/type enumeration: no iw process or capability probe.
+Catalog enumerate_identity();
+Catalog enumerate_identity(const std::string& sysfs_root);
+bool populate_monitor_capabilities(AdapterInfo& adapter);
+bool populate_monitor_capabilities_with_binary(AdapterInfo& adapter, const std::string& binary);
 // Refresh only the live link state without repeating capability probes.
 void refresh_link_state(AdapterInfo& adapter);
 const char* capability_label(CapabilityState state);

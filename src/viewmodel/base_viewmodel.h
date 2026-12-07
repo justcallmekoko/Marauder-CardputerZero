@@ -51,6 +51,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 #include <deque>
@@ -519,22 +520,20 @@ public:
     model::RadioRequirement traffic_requirement() const {
         return model_.traffic_monitor_source() ? model::RadioRequirement::Monitor : model::RadioRequirement::Selected;
     }
+    std::string traffic_warning();
     bool traffic_monitor_source() const { return model_.traffic_monitor_source(); }
     bool traffic_can_tune() const {
+        // The action performs a live stable-ID reconciliation. Do not let a stale
+        // cached ifindex suppress the recovery path before the tune is attempted.
         return !pcap_pinned_frequency() && !monitor_job_.valid() && !monitor_owner_.empty() &&
-               monitor_owner_ == model_.selected_adapter_id() &&
-               collection_warning(model::RadioRequirement::Monitor).empty();
+               monitor_owner_ == model_.selected_adapter_id();
     }
     unsigned pcap_pinned_frequency() const {
         const auto& filter = pcap_capture_.filter();
         return pcap_capture_.active() && filter.scope != platform::pcap::Scope::All ?
             static_cast<unsigned>(filter.frequency_mhz) : 0;
     }
-    std::string tune_traffic_channel(unsigned mhz) {
-        const auto warning = collection_warning(model::RadioRequirement::Monitor);
-        if (!warning.empty()) return warning;
-        return monitor_session_for(model_.selected_adapter_id()).tune(mhz);
-    }
+    std::string tune_traffic_channel(unsigned mhz);
     int take_traffic_step() { int step = traffic_step_; traffic_step_ = 0; return step; }
     bool scanning() const { return wifi_scan_running_; }
     lv_subject_t* inventory_subject() { return inventory_generation_.native(); }
@@ -718,13 +717,41 @@ private:
     void sync_gps_rows();
     reactive::StringSubject<16> gps_status_{"Off"};
     platform::MonitorSession& monitor_session_for(const std::string& stable_id);
+    std::string reconcile_selected_monitor();
+    std::string tune_monitor_recoverable(unsigned mhz);
+    platform::MonitorCaptureResult acquire_monitor_capture();
+    void clear_stale_monitor_owner(const std::string& stable_id);
+    void queue_monitor_reconcile(const std::string& stable_id,
+                                 const platform::wireless::AdapterInfo* adapter, bool active);
+    void apply_pending_monitor_reconcile();
+    struct MonitorReconcileResult {
+        std::string stable_id;
+        platform::wireless::AdapterInfo adapter;
+        bool has_adapter{};
+        bool active{};
+    };
+    std::mutex monitor_reconcile_mutex_;
+    std::optional<MonitorReconcileResult> pending_monitor_reconcile_;
+    std::mutex monitor_sessions_mutex_;
+    struct MonitorRestoreResult {
+        std::vector<std::string> started;
+        std::vector<platform::wireless::AdapterInfo> adapters;
+        std::string message;
+    };
     std::unordered_map<std::string, std::unique_ptr<platform::MonitorSession>> monitor_sessions_;
     std::set<std::string> active_monitor_ids_;
-    std::future<std::vector<std::string>> monitor_restore_job_;
-    std::future<std::string> monitor_job_;
+    struct MonitorJobResult {
+        std::string message;
+        platform::wireless::AdapterInfo adapter;
+        std::uint64_t generation{};
+        bool confirmed{};
+    };
+    std::future<MonitorRestoreResult> monitor_restore_job_;
+    std::future<MonitorJobResult> monitor_job_;
     std::string monitor_owner_;
     std::string monitor_pending_id_;
     std::string monitor_pending_name_;
+    std::string monitor_pending_ifindex_;
     bool monitor_target_on_{};
     uint32_t monitor_started_tick_{};
     uint32_t monitor_status_tick_{};
@@ -932,6 +959,7 @@ private:
     std::size_t evil_portal_detail_page_{};
     bool evil_portal_live_follow_{true};
     std::string evil_portal_restore_monitor_id_, evil_portal_restore_monitor_name_;
+    platform::MonitorIdentity evil_portal_restore_monitor_identity_;
     reactive::IntSubject portal_credentials_generation_{0};
     PortalCredentialView portal_credentials_view_{PortalCredentialView::Files};
     std::vector<platform::portal::CredentialCaptureFile> portal_credential_files_;
@@ -1016,6 +1044,7 @@ private:
     AttackState attack_terminal_state_{AttackState::Stopped};
     std::future<AttackTaskResult> attack_job_;
     std::string attack_adapter_id_, attack_interface_name_, attack_detail_;
+    platform::MonitorIdentity attack_monitor_identity_;
     std::string attack_deauth_bssid_;
     std::vector<std::string> attack_deauth_targets_;
     std::vector<platform::wireless::CsaTarget> attack_csa_targets_;
