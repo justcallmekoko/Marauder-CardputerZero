@@ -35,7 +35,18 @@ assert 'handshake_.station_node = badge(138, 34, 174, 20, 10)' in screen
 assert 'handshake_.message_nodes[i] = badge(8 + static_cast<int>(i) * 40, 59, 36, 20, 10)' in screen
 assert 'handshake_.pmkid = badge(174, 59, 138, 20, 10)' in screen
 assert 'handshake_.status = dashboard_label(handshake_.root, 8, 107, 304, 13, 10)' in screen
-assert 'LV_LABEL_LONG_DOT' in screen and 'LV_SYMBOL_WIFI' in screen
+assert 'LV_LABEL_LONG_DOT' in screen
+# Dashboard labels use the loaded standard font; private-use LVGL symbols can
+# deadlock the FreeType render worker on the physical ARM64 stack.
+render_dashboard_source = screen[screen.index('void WifiScanScreen::render_handshake_dashboard()'):
+                                 screen.index('void WifiScanScreen::render()')]
+assert 'LV_SYMBOL_' not in render_dashboard_source
+assert 'std::string(pmkid_seen ? "YES" : "--")' in render_dashboard_source
+assert 'vm.screen_ssid(vm.handshake_ap_ssid())' in render_dashboard_source
+assert 'viewmodel::format::escape_bytes_for_display(vm.handshake_message())' in render_dashboard_source
+assert 'viewmodel::format::escape_bytes_for_display(vm.screen_name(vm.handshake_ap_security()))' in render_dashboard_source
+assert 'vm.screen_name(vm.handshake_station_vendor()))' in render_dashboard_source
+assert 'viewmodel::format::escape_bytes_for_display(vm.handshake_pcap_name())' in render_dashboard_source
 
 # State, palette, evidence and count bindings visibly drive the dashboard.
 for state in ('REVIEW', 'CAPTURING', 'PAUSED', 'COMPLETE', 'SAVED', 'ERROR'):

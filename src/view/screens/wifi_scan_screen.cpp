@@ -129,13 +129,13 @@ void WifiScanScreen::render_handshake_dashboard() {
     const auto mask = summary.seen_mask;
     const auto station = summary.station.empty() ? vm.handshake_station() : summary.station;
 
-    const std::string identity = vm.screen_name(vm.handshake_ap_ssid()) + "  >  " + vm.screen_mac(station);
+    const std::string identity = vm.screen_ssid(vm.handshake_ap_ssid()) + "  >  " + vm.screen_mac(station);
     lv_label_set_text(handshake_.identity, identity.c_str());
     lv_obj_set_style_text_color(handshake_.identity, colors.text, 0);
 
     std::string state = "REVIEW";
     lv_color_t state_color = colors.warning;
-    auto status = one_line(vm.handshake_message());
+    auto status = one_line(viewmodel::format::escape_bytes_for_display(vm.handshake_message()));
     auto status_lower = status;
     std::transform(status_lower.begin(), status_lower.end(), status_lower.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -158,14 +158,16 @@ void WifiScanScreen::render_handshake_dashboard() {
     lv_obj_set_style_bg_color(handshake_.state_box, state_color, 0);
     lv_obj_set_style_bg_opa(handshake_.state_box, LV_OPA_20, 0);
 
-    const std::string ap_meta = std::string(LV_SYMBOL_WIFI) + " AP " + vm.screen_mac(vm.handshake_ap_bssid()) +
-        "  CH " + std::to_string(vm.handshake_channel()) + "  " + vm.screen_name(vm.handshake_ap_security());
+    const std::string ap_meta = "AP  " + vm.screen_mac(vm.handshake_ap_bssid()) +
+        "  CH " + std::to_string(vm.handshake_channel()) + "  " +
+        viewmodel::format::escape_bytes_for_display(vm.screen_name(vm.handshake_ap_security()));
     lv_label_set_text(handshake_.ap_meta, ap_meta.c_str());
     lv_obj_set_style_text_color(handshake_.ap_meta, colors.text, 0);
     lv_label_set_text(handshake_.ap_node,
-        (std::string(LV_SYMBOL_WIFI) + "  " + vm.screen_mac(vm.handshake_ap_bssid())).c_str());
-    lv_label_set_text(handshake_.route, LV_SYMBOL_RIGHT);
-    const auto vendor = vm.screen_name(vm.handshake_station_vendor());
+        (std::string("AP  ") + vm.screen_mac(vm.handshake_ap_bssid())).c_str());
+    lv_label_set_text(handshake_.route, ">");
+    const auto vendor = viewmodel::format::escape_bytes_for_display(
+        vm.screen_name(vm.handshake_station_vendor()));
     const std::string station_text = "STA  " + vm.screen_mac(station) + (vendor.empty() ? "" : "  " + vendor);
     lv_label_set_text(handshake_.station_node, station_text.c_str());
     for (auto* node : {handshake_.ap_node, handshake_.station_node}) {
@@ -178,7 +180,7 @@ void WifiScanScreen::render_handshake_dashboard() {
     for (std::size_t i = 0; i < handshake_.message_nodes.size(); ++i) {
         auto* node = handshake_.message_nodes[i];
         const bool seen = (mask & (1u << i)) != 0;
-        const std::string text = "M" + std::to_string(i + 1) + (seen ? std::string(" ") + LV_SYMBOL_OK : "");
+        const std::string text = "M" + std::to_string(i + 1) + (seen ? " +" : "");
         lv_label_set_text(node, text.c_str());
         lv_obj_set_style_border_color(node, seen ? colors.success : colors.border, 0);
         lv_obj_set_style_bg_color(node, seen ? colors.success : colors.surface, 0);
@@ -189,7 +191,7 @@ void WifiScanScreen::render_handshake_dashboard() {
 
     const auto pmkid_frames = summary.pmkid_frames;
     const bool pmkid_seen = summary.pmkid_seen;
-    const std::string pmkid = "PMKID  " + (pmkid_seen ? std::string(LV_SYMBOL_OK) : "--") +
+    const std::string pmkid = "PMKID  " + std::string(pmkid_seen ? "YES" : "--") +
         (pmkid_frames ? "  TOTAL " + std::to_string(pmkid_frames) : "");
     lv_label_set_text(handshake_.pmkid, pmkid.c_str());
     lv_obj_set_style_border_color(handshake_.pmkid_box, pmkid_seen ? colors.success : colors.border, 0);
@@ -211,7 +213,8 @@ void WifiScanScreen::render_handshake_dashboard() {
         lv_obj_set_style_bg_color(handshake_.counter_boxes[i], colors.surface, 0);
     }
 
-    const auto pcap_name = vm.handshake_pcap_name().empty() ? std::string("PCAP pending") : vm.handshake_pcap_name();
+    const auto pcap_name = vm.handshake_pcap_name().empty() ? std::string("PCAP pending") :
+        viewmodel::format::escape_bytes_for_display(vm.handshake_pcap_name());
     if (status.empty()) status = state == "REVIEW" ? "Enter starts capture" :
                                  state == "PAUSED" ? "Enter re-arms; Esc stops" :
                                  state == "CAPTURING" ? "Listening for handshake frames" : state;

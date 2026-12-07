@@ -183,10 +183,18 @@ bool clipping_is_utf8_safe_and_conservative() {
 bool raw_bytes_are_escaped_without_loss() {
     const std::string raw{"A\0B\n\\\xff", 6};
     const auto escaped = viewmodel::format::escape_bytes_for_display(raw);
+    const std::string hostile = std::string("SSID-") +
+        static_cast<char>(0xef) + static_cast<char>(0x80) + static_cast<char>(0x80) +
+        static_cast<char>(0xc0) + static_cast<char>(0xaf) + static_cast<char>(0xff);
+    const auto safe = viewmodel::format::escape_bytes_for_display(hostile);
+    const bool ascii_only = std::all_of(safe.begin(), safe.end(),
+        [](unsigned char byte) { return byte >= 0x20 && byte <= 0x7e; });
     return expect(escaped == "A\\x00B\\x0A\\\\\\xFF",
                   "raw byte display did not escape controls exactly") &&
            expect(escaped.find('\0') == std::string::npos,
-                  "raw byte display retained an embedded NUL");
+                  "raw byte display retained an embedded NUL") &&
+           expect(safe == "SSID-\\xEF\\x80\\x80\\xC0\\xAF\\xFF" && ascii_only,
+                  "PUA or malformed UTF-8 reached the display glyph path");
 }
 
 } // namespace
