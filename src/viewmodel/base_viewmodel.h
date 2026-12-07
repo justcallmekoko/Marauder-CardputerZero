@@ -60,6 +60,8 @@ namespace viewmodel {
 class BaseViewModel {
 public:
     enum class FoxTarget { None, AccessPoint, Station, Aircraft, Pineapple };
+    enum class AttackKind { None, Deauth, Csa };
+    enum class AttackState { Starting, Running, Stopping, Stopped, Timeout, Error };
     struct WardriveSighting {
         bool bluetooth{};
         std::string name, address;
@@ -608,6 +610,7 @@ public:
     const auto& deauth_message() const { return deauth_message_; }
     const auto& deauth_plan() const { return deauth_plan_; }
     bool deauth_sent() const { return deauth_sent_; }
+    bool deauth_running() const { return attack_kind_ == AttackKind::Deauth && attack_active(); }
     size_t csa_cursor() const { return csa_cursor_; }
     const auto& csa_selected() const { return csa_selected_; }
     size_t csa_selected_count() const {
@@ -616,6 +619,12 @@ public:
     const auto& csa_plan() const { return csa_plan_; }
     const auto& csa_message() const { return csa_message_; }
     bool csa_sent() const { return csa_sent_; }
+    bool csa_running() const { return attack_kind_ == AttackKind::Csa && attack_active(); }
+    bool attack_active() const {
+        return attack_state_ == AttackState::Starting || attack_state_ == AttackState::Running ||
+               attack_state_ == AttackState::Stopping;
+    }
+    const char* attack_state_label() const;
     const auto& wifi_feed_frames() const { return wifi_feed_frames_; }
     size_t wifi_feed_offset() const { return wifi_feed_offset_; }
     uint64_t wifi_feed_count() const { return wifi_feed_count_; }
@@ -678,6 +687,15 @@ private:
     void prepare_csa(bool all_observed);
     void prepare_csa_target();
     void execute_csa();
+    void launch_attack_start(unsigned frequency_mhz);
+    void launch_attack_burst();
+    void launch_attack_end();
+    void launch_attack_recovery(const std::string& failure);
+    void update_attack_session();
+    void request_attack_stop(const std::string& reason);
+    void finish_attack_session(AttackState state, const std::string& detail = {});
+    std::string attack_progress() const;
+    bool attack_reply_poisoned(const std::string& reply) const;
     void finish_remote_observations(std::vector<platform::remote_id::Packet>& incoming);
     void finish_pineapple_observations(std::vector<platform::wireless::PineappleObservation>& incoming);
     void finish_wifi_scan_if_ready();
@@ -983,6 +1001,29 @@ private:
     bool csa_sent_{};
     bool csa_entry_{};
     bool csa_from_operations_{};
+    enum class AttackTask { Start, Burst, End, Recover };
+    struct AttackTaskResult {
+        AttackTask task{AttackTask::Burst};
+        std::string reply;
+        std::string cleanup_reply;
+        unsigned expected{};
+        unsigned granted_seconds{};
+        unsigned granted_frames{};
+        bool monitor_restarted{};
+    };
+    AttackKind attack_kind_{AttackKind::None};
+    AttackState attack_state_{AttackState::Stopped};
+    AttackState attack_terminal_state_{AttackState::Stopped};
+    std::future<AttackTaskResult> attack_job_;
+    std::string attack_adapter_id_, attack_interface_name_, attack_detail_;
+    std::string attack_deauth_bssid_;
+    std::vector<std::string> attack_deauth_targets_;
+    std::vector<platform::wireless::CsaTarget> attack_csa_targets_;
+    std::size_t attack_target_index_{};
+    uint64_t attack_accepted_{};
+    unsigned attack_granted_seconds_{300}, attack_granted_frames_{platform::kMaxAttackFrames};
+    uint32_t attack_started_tick_{}, attack_last_burst_tick_{};
+    bool attack_monitor_app_owned_{};
     std::string wifi_feed_target_;
     int wifi_feed_frequency_{};
     bool wifi_feed_station_{};

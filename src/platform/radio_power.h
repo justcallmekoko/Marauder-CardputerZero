@@ -5,8 +5,27 @@
 #include <mutex>
 #include <chrono>
 #include <cstdint>
+#include <string_view>
 
 namespace platform {
+inline constexpr unsigned kMaxAttackSeconds = 300;
+inline constexpr unsigned kMaxAttackFrames = 4096;
+inline constexpr int kMonitorRequestTimeoutMs = 3000;
+inline constexpr int kMonitorStartupTimeoutMs = 3000;
+inline constexpr int kMonitorReapGraceMs = 500;
+// Longest attack worker path is tune + begin + cleanup (3 requests).
+inline constexpr int kMonitorTaskMaxMs = 10000;
+inline constexpr int kAttackShutdownMaxMs = 14000;
+
+// Accepts only canonical `SENT <n>` or `PARTIAL <n>` replies. The count must
+// be ASCII decimal without leading zeroes, fit in unsigned, and agree with
+// expected (`SENT == expected`, `PARTIAL < expected`).
+bool parse_transmit_reply(std::string_view reply, unsigned expected,
+                          unsigned& accepted, bool& partial) noexcept;
+// Accepts only canonical `ATTACK <seconds> <frames>` helper grants.
+bool parse_attack_grant(std::string_view reply, unsigned& seconds,
+                        unsigned& frames) noexcept;
+
 struct RadioDevice {
     std::string id, kind, name, location, product, driver, detail, state, bands;
 };
@@ -23,12 +42,19 @@ public:
     std::string start(const std::string& name);
     std::string stop();
     std::string tune(unsigned mhz);
+    std::string begin_attack(unsigned seconds, unsigned frame_budget);
+    std::string end_attack();
     std::string deauthenticate(const std::string& bssid, const std::string& target, unsigned rounds = 3);
     std::string channel_switch(const std::string& bssid, const std::string& ssid,
                                unsigned source_frequency_mhz, unsigned target_frequency_mhz,
                                unsigned beacon_interval, unsigned capability, unsigned rounds = 3);
     int capture_socket();
 private:
+    friend struct MonitorSessionTestPeer;
+    std::string request_line(const std::string& command, int timeout_ms = kMonitorRequestTimeoutMs);
+    void poison_channel() noexcept;
+    std::string stop_locked();
+    bool reap_child_bounded(int& status) noexcept;
     int channel_{-1}, child_{-1};
     std::mutex mutex_;
 };

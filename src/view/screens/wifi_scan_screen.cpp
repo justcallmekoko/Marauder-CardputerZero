@@ -121,9 +121,11 @@ void WifiScanScreen::render() {
                       pine_info ? "Candidate info" : pine_feed ? "Device traffic" :
                       probe_list ? "Probe requests" :
                       csa_targets ? "Channel switch" :
-                      csa_confirm ? (vm.csa_sent() ? "CSA result" : "Confirm CSA") :
+                      csa_confirm ? (vm.csa_sent() ? "CSA Result" : vm.csa_running() ?
+                          (std::string("CSA " ) + vm.attack_state_label()).c_str() : "Review CSA") :
                       deauth_ap ? "Choose AP" : deauth_targets ? "Deauth targets" :
-                      deauth_confirm ? (vm.deauth_sent() ? "Deauth result" : "Confirm deauth") : raw_feed ? "Raw frames" : filter_list ? "Frame filters" : station_list ? "Stations" :
+                      deauth_confirm ? (vm.deauth_sent() ? "Deauth Result" : vm.deauth_running() ?
+                          (std::string("Deauth " ) + vm.attack_state_label()).c_str() : "Review Deauth") : raw_feed ? "Raw frames" : filter_list ? "Frame filters" : station_list ? "Stations" :
                       station_ops ? "Station actions" : station_info ? "Station info" :
                       feed ? (vm.wifi_feed_station() ? "Station traffic" : "AP traffic") :
                       mode == 5 ? "Station operations" : mode == 4 ? "AP operations" :
@@ -142,8 +144,8 @@ void WifiScanScreen::render() {
         (vm.list_builder_active() ? "BUILD" : "B OFF") : "");
     lv_obj_set_style_text_color(builder_, vm.list_builder_active() ? colors.success : colors.text_disabled, 0);
     const auto count = fox ? std::to_string(vm.fox_hunt().frames()) + " frames" :
-        csa_confirm ? (vm.csa_sent() ? "RESULT" : "CONFIRM") :
-        deauth_confirm ? (vm.deauth_sent() ? "RESULT" : "CONFIRM") : raw_feed ? std::to_string(vm.raw_displayed_count()) + "/" +
+        csa_confirm ? (vm.csa_sent() ? "RESULT" : vm.csa_running() ? vm.attack_state_label() : "REVIEW") :
+        deauth_confirm ? (vm.deauth_sent() ? "RESULT" : vm.deauth_running() ? vm.attack_state_label() : "REVIEW") : raw_feed ? std::to_string(vm.raw_displayed_count()) + "/" +
                                     std::to_string(vm.raw_feed_count()) :
         (mode == 6 || pine_feed) ? std::to_string(vm.wifi_feed_count()) + " frames" :
         !vm.wifi_error().empty() ? "Needs attention" :
@@ -304,7 +306,7 @@ void WifiScanScreen::render() {
         const auto target_index = std::min(vm.csa_cursor(), vm.csa_plan().targets.size() - 1);
         const auto& first = vm.csa_plan().targets[target_index];
         message = "Target " + std::to_string(target_index + 1) + "/" +
-                std::to_string(vm.csa_plan().targets.size()) + "  •  3 rounds" +
+                std::to_string(vm.csa_plan().targets.size()) + "  •  sustained 3-round bursts" +
             "\n" + vm.screen_name(first.ssid.empty() ? "[hidden]" : first.ssid) + "  " +
                 vm.screen_mac(first.bssid) +
             "\nCH " + std::to_string(first.channel) + " > " + std::to_string(first.target_channel) +
@@ -321,7 +323,7 @@ void WifiScanScreen::render() {
             vm.deauth_plan().targets.size() == 1 ? vm.screen_mac(vm.deauth_plan().targets.front()) :
             std::to_string(vm.deauth_plan().targets.size()) + " selected";
         message = vm.screen_name(ap.ssid) + "  CH " + std::to_string(ap.channel) +
-            "\nScope  " + scope + "  •  3 rounds" +
+            "\nScope  " + scope + "  •  sustained 3-round bursts" +
             "\nPMF  " + (ap.security_info.pmf.empty() ? "Unknown" : ap.security_info.pmf) +
             "\n" + vm.deauth_message();
     } else if (deauth_targets && cursor < items.size()) {
@@ -461,10 +463,14 @@ void WifiScanScreen::render() {
     set_key_guide(mode == 0 && vm.wifi_search_editing() ? "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
                   probe_list ? "F/X Browse  Enter Karma  D Scan  Esc Back" :
                   csa_targets ? "F/X Browse  Enter Choose  D Restart  Esc Back" :
-                  csa_confirm ? (vm.csa_sent() ? "Enter Back  Esc Targets" : "F/X Targets  Enter Send  Esc Cancel") :
+                  csa_confirm ? (vm.csa_sent() ? "Enter Back  Esc Targets" : vm.csa_running() ?
+                      (std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" : "Esc Stop") :
+                      "F/X Targets  Enter Start  Esc Cancel") :
                   deauth_ap ? "F/X Browse  Enter Targets  Esc Back" :
                   deauth_targets ? "F/X Browse  Enter Toggle/Choose  Esc AP" :
-                  deauth_confirm ? (vm.deauth_sent() ? "Enter Back  Esc Targets" : "Enter Send  Esc Cancel") :
+                  deauth_confirm ? (vm.deauth_sent() ? "Enter Back  Esc Targets" : vm.deauth_running() ?
+                      (std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" : "Esc Stop") :
+                      "Enter Start  Esc Cancel") :
                   pine_list ? "F/X Browse  Enter Actions  D Scan  I Keys" :
                   pine_ops ? "F/X Browse  Enter Open  Esc List" :
                   pine_info ? "Esc Actions  P PCAP" :
