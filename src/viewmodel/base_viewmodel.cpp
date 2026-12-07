@@ -683,6 +683,7 @@ void BaseViewModel::open_handshake_targets() {
     if (wifi_scan_running_) stop_wifi_capture();
     if (wifi_scan_detail_index_ >= wifi_networks_.size()) return;
     const auto& ap = wifi_networks_[wifi_scan_detail_index_];
+    handshake_security_eligible_ = ap.security_info.handshake_capture_eligible;
     auto frozen_bssid = ap.bssid;
     std::transform(frozen_bssid.begin(), frozen_bssid.end(), frozen_bssid.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -705,7 +706,10 @@ void BaseViewModel::open_handshake_targets() {
     handshake_finished_ = false;
     handshake_switch_pending_ = false;
     handshake_completed_station_.clear();
-    handshake_message_ = handshake_targets_.empty() ?
+    if (!handshake_security_eligible_) {
+        handshake_targets_.clear();
+        handshake_message_ = "Handshake capture requires valid WPA/RSN security";
+    } else handshake_message_ = handshake_targets_.empty() ?
         "No station observed for this AP; capture requires a unicast target" :
         "Choose one observed station";
     wifi_view_ = 24;
@@ -736,6 +740,11 @@ void BaseViewModel::execute_handshake() {
     if (handshake_finished_) { wifi_view_ = 4; publish_wifi_scan(); return; }
     if (attack_kind_ == AttackKind::Handshake) {
         if (attack_state_ == AttackState::WaitingRearm && !attack_job_.valid()) launch_handshake_rearm();
+        return;
+    }
+    if (!handshake_security_eligible_) {
+        handshake_message_ = "Handshake capture requires valid WPA/RSN security";
+        publish_wifi_scan();
         return;
     }
     if (attack_kind_ != AttackKind::None || handshake_ap_bssid_.empty() || handshake_station_.empty()) return;

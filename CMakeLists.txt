@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.91 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.92 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -777,6 +777,17 @@ if(BUILD_TESTING AND USE_DESKTOP)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/model"
     )
     add_test(NAME marauder_menu_test COMMAND marauder_menu_test)
+
+    add_executable(dashboard_menu_layout_test
+        tests/dashboard_menu_layout_test.cpp
+        src/model/marauder_menu.cpp
+    )
+    target_include_directories(dashboard_menu_layout_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/model"
+    )
+    add_test(NAME dashboard_menu_layout_test COMMAND dashboard_menu_layout_test)
+    add_test(NAME dashboard_menu_render_contract_test
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_menu_render_contract_test.py)
 
     add_executable(shortcut_policy_test
         tests/shortcut_policy_test.cpp

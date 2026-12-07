@@ -1070,6 +1070,7 @@ private:
     std::string handshake_completed_station_;
     int handshake_frequency_mhz_{}, handshake_channel_{};
     bool handshake_finished_{};
+    bool handshake_security_eligible_{};
     bool handshake_switch_pending_{};
     std::size_t handshake_active_index_{}, handshake_pending_index_{};
     std::size_t csa_cursor_{};
