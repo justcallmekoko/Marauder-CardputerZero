@@ -321,7 +321,8 @@ void WifiScanScreen::render() {
     }
     std::string message;
     if (handshake_confirm) {
-        const auto mask = vm.handshake_seen_mask();
+        const auto target_summary = vm.handshake_target_summary();
+        const auto mask = target_summary.seen_mask;
         const auto mark = [&](unsigned bit) { return mask & (1u << bit) ? "Y" : "-"; };
         const auto bounded = [](std::string text, std::size_t limit) {
             if (text.size() > limit) text = text.substr(0, limit - 1) + "…";
@@ -331,13 +332,16 @@ void WifiScanScreen::render() {
         std::replace(status.begin(), status.end(), '\n', ' ');
         message = bounded(vm.screen_name(vm.handshake_ap_ssid()), 22) + "  CH " + std::to_string(vm.handshake_channel()) +
             "  " + vm.screen_mac(vm.handshake_ap_bssid()) +
-            "\nSTA " + vm.screen_mac(vm.handshake_station()) + "  " + bounded(vm.screen_name(vm.handshake_station_vendor()), 14) +
+            "\nTARGET " + std::to_string(vm.handshake_target_ordinal()) + "/" +
+            std::to_string(vm.handshake_target_total()) + "  " +
+            vm.screen_mac(target_summary.station.empty() ? vm.handshake_station() : target_summary.station) +
+            "  " + bounded(vm.screen_name(vm.handshake_station_vendor()), 14) +
             "\n" + bounded(vm.handshake_station_evidence(), 24) + "  •  " + bounded(vm.handshake_ap_security(), 18) +
             "\nM1 " + mark(0) + "  M2 " + mark(1) + "  M3 " + mark(2) + "  M4 " + mark(3) +
-            (vm.handshake_complete() ? "  COMPLETE" : "") +
+            (target_summary.complete ? "  COMPLETE " + vm.screen_mac(target_summary.completion_station) : "") +
             "\nPCAP " + bounded(vm.handshake_pcap_name().empty() ? "pending" : vm.handshake_pcap_name(), 25) +
-            "  " + std::to_string(vm.handshake_beacons()) + " beacon  " +
-            std::to_string(vm.handshake_eapol_frames()) + " EAPOL\n" + bounded(status, 90);
+            "  " + std::to_string(target_summary.beacons) + " beacon  " +
+            std::to_string(target_summary.eapol_frames) + " EAPOL\n" + bounded(status, 90);
     } else if (handshake_targets) {
         message = handshake_stations.empty() ? vm.handshake_message() :
             "Select one frozen station; broadcast is not permitted";
@@ -503,7 +507,9 @@ void WifiScanScreen::render() {
                   probe_list ? "F/X Browse  Enter Karma  D Scan  Esc Back" :
                   handshake_targets ? "F/X Browse  Enter Review  Esc AP" :
                   handshake_confirm ? (vm.handshake_finished() ? "Enter Back  Esc AP" : vm.handshake_running() ?
-                      (std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" : "Esc Stop") :
+                      (std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" :
+                       std::string(vm.attack_state_label()) == "RUNNING" || std::string(vm.attack_state_label()) == "SWITCHING" ?
+                           (vm.handshake_target_total() > 1 ? "F/X Station  Esc Stop" : "Esc Stop") : "Esc Stop") :
                       "Enter Start  Esc Target") :
                   csa_targets ? "F/X Browse  Enter Choose  D Restart  Esc Back" :
                   csa_confirm ? (vm.csa_sent() ? "Enter Back  Esc Targets" : vm.csa_running() ?

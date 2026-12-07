@@ -623,6 +623,12 @@ public:
     const auto& handshake_station() const { return handshake_station_; }
     const auto& handshake_station_vendor() const { return handshake_station_vendor_; }
     const auto& handshake_station_evidence() const { return handshake_station_evidence_; }
+    std::size_t handshake_target_ordinal() const { return handshake_active_index_ + 1; }
+    std::size_t handshake_target_total() const { return handshake_targets_.size(); }
+    const auto& handshake_completed_station() const { return handshake_completed_station_; }
+    platform::pcap::HandshakeTargetSummary handshake_target_summary() const {
+        return pcap_capture_.handshake_target_summary();
+    }
     int handshake_frequency() const { return handshake_frequency_mhz_; }
     int handshake_channel() const { return handshake_channel_; }
     bool handshake_finished() const { return handshake_finished_; }
@@ -710,6 +716,8 @@ private:
     void open_handshake_targets();
     void prepare_handshake(std::size_t station);
     void execute_handshake();
+    void request_handshake_switch(int direction);
+    void apply_handshake_switch();
     void show_csa_page();
     void prepare_csa(bool all_observed);
     void prepare_csa_target();
@@ -1026,8 +1034,11 @@ private:
     std::size_t handshake_cursor_{};
     std::string handshake_message_, handshake_ap_ssid_, handshake_ap_bssid_, handshake_ap_security_;
     std::string handshake_station_, handshake_station_vendor_, handshake_station_evidence_;
+    std::string handshake_completed_station_;
     int handshake_frequency_mhz_{}, handshake_channel_{};
     bool handshake_finished_{};
+    bool handshake_switch_pending_{};
+    std::size_t handshake_active_index_{}, handshake_pending_index_{};
     std::size_t csa_cursor_{};
     std::vector<bool> csa_selected_;
     platform::wireless::CsaPlan csa_plan_;

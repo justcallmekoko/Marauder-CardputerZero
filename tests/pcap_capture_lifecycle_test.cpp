@@ -1,12 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "pcap_capture.h"
 #include <cassert>
+#include <array>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
+#include <thread>
 #include <sys/socket.h>
 #include <unistd.h>
+
+namespace {
+std::vector<uint8_t> key_frame(const std::array<uint8_t, 6>& ap,
+                               const std::array<uint8_t, 6>& station,
+                               unsigned info, bool from_ap, unsigned replay) {
+    std::vector<uint8_t> frame{0, 0, 13, 0, 0x28, 0, 0, 0, 0x6c, 0x09, 0, 0, 0xd0};
+    frame.resize(13 + 24, 0);
+    frame[13] = 0x08;
+    frame[14] = from_ap ? 0x02 : 0x01;
+    for (int i = 0; i < 6; ++i) {
+        frame[13 + 4 + i] = from_ap ? station[i] : ap[i];
+        frame[13 + 10 + i] = from_ap ? ap[i] : station[i];
+        frame[13 + 16 + i] = ap[i];
+    }
+    frame.insert(frame.end(), {0xAA, 0xAA, 0x03, 0, 0, 0, 0x88, 0x8E});
+    frame.resize(13 + 24 + 8 + 99, 0);
+    const auto key = 13 + 24 + 8;
+    frame[key] = 2; frame[key + 1] = 3; frame[key + 3] = 95; frame[key + 4] = 2;
+    frame[key + 5] = static_cast<uint8_t>(info >> 8);
+    frame[key + 6] = static_cast<uint8_t>(info);
+    frame[key + 16] = static_cast<uint8_t>(replay);
+    for (int i = 0; i < 32; ++i) frame[key + 17 + i] = static_cast<uint8_t>(i + 1);
+    return frame;
+}
+}
 
 int main() {
     char root_template[] = "/tmp/marauder-pcap-life-XXXXXX";
@@ -52,6 +81,79 @@ int main() {
         }
     };
     run(nullptr);
+    {
+        int sockets[2]{};
+        assert(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        const std::array<uint8_t, 6> ap{{0x10,0x20,0x30,0x40,0x50,0x60}};
+        const std::array<uint8_t, 6> first{{0x22,0x33,0x44,0x55,0x66,0x77}};
+        const std::array<uint8_t, 6> second{{0x32,0x43,0x54,0x65,0x76,0x87}};
+        platform::pcap::Capture capture;
+        assert(capture.start(sockets[1], 0, {platform::pcap::Scope::Handshake,
+            "10:20:30:40:50:60", 2412, "22:33:44:55:66:77"}).empty());
+        const auto path = capture.path();
+        const auto first_epoch = capture.target_epoch();
+        const auto m1_first = key_frame(ap, first, 0x008A, true, 5);
+        assert(write(sockets[0], m1_first.data(), m1_first.size()) == static_cast<ssize_t>(m1_first.size()));
+        usleep(200000);
+        assert(capture.frames() == 1 && capture.handshake_seen_mask() == 1);
+        assert(capture.switch_handshake_target("32:43:54:65:76:87"));
+        assert(capture.path() == path && capture.target_epoch() == first_epoch + 1);
+        assert(capture.frames() == 1 && capture.handshake_seen_mask() == 0);
+        const auto switched = capture.handshake_target_summary();
+        assert(switched.station == "32:43:54:65:76:87" && switched.epoch == first_epoch + 1);
+        assert(switched.seen_mask == 0 && !switched.complete && switched.frames == 1);
+        const auto inactive_m2 = key_frame(ap, first, 0x010A, false, 5);
+        assert(write(sockets[0], inactive_m2.data(), inactive_m2.size()) == static_cast<ssize_t>(inactive_m2.size()));
+        const auto m1_second = key_frame(ap, second, 0x008A, true, 8);
+        assert(write(sockets[0], m1_second.data(), m1_second.size()) == static_cast<ssize_t>(m1_second.size()));
+        usleep(250000);
+        assert(capture.frames() == 2 && capture.handshake_seen_mask() == 1);
+        assert(capture.filter().station == "32:43:54:65:76:87");
+        for (const auto& packet : {key_frame(ap, second, 0x010A, false, 8),
+                                   key_frame(ap, second, 0x03CA, true, 9),
+                                   key_frame(ap, second, 0x030A, false, 9)})
+            assert(write(sockets[0], packet.data(), packet.size()) == static_cast<ssize_t>(packet.size()));
+        usleep(250000);
+        assert(capture.handshake_complete() && capture.handshake_seen_mask() == 0x0f);
+        assert(capture.handshake_completion_target() == "32:43:54:65:76:87");
+        const auto completed = capture.handshake_target_summary();
+        assert(completed.complete && completed.completion_station == completed.station);
+        assert(completed.completion_epoch == completed.epoch && completed.frames == 5);
+        const auto completion_epoch = capture.target_epoch();
+        assert(!capture.switch_handshake_target("22:33:44:55:66:77"));
+        assert(capture.target_epoch() == completion_epoch);
+        const auto result = capture.finalize();
+        assert(result.ok && result.path == path && result.frames == 5);
+        std::filesystem::remove(result.path); close(sockets[0]);
+    }
+    {
+        int sockets[2]{};
+        assert(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        const std::array<uint8_t, 6> ap{{0x10,0x20,0x30,0x40,0x50,0x60}};
+        const std::array<uint8_t, 6> first{{0x22,0x33,0x44,0x55,0x66,0x77}};
+        const auto old_station_m1 = key_frame(ap, first, 0x008A, true, 5);
+        platform::pcap::Capture capture;
+        assert(capture.start(sockets[1], 0, {platform::pcap::Scope::Handshake,
+            "10:20:30:40:50:60", 2412, "22:33:44:55:66:77"}).empty());
+        std::atomic<bool> sending{true};
+        std::thread sender([&] {
+            while (sending) {
+                (void)write(sockets[0], old_station_m1.data(), old_station_m1.size());
+                usleep(1000);
+            }
+        });
+        usleep(20000);
+        assert(capture.switch_handshake_target("32:43:54:65:76:87"));
+        const auto committed_before_return = capture.frames();
+        usleep(30000);
+        sending = false;
+        sender.join();
+        usleep(200000);
+        assert(capture.frames() == committed_before_return);
+        const auto result = capture.finalize();
+        assert(result.ok && result.frames == committed_before_return);
+        std::filesystem::remove(result.path); close(sockets[0]);
+    }
     {
         int sockets[2]{};
         assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);

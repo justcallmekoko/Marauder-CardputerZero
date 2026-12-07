@@ -277,6 +277,41 @@ Filter Capture::filter() const {
     return filter_;
 }
 
+bool Capture::switch_handshake_target(const std::string& station) {
+    std::lock_guard<std::mutex> lifecycle(lifecycle_mutex_);
+    if (!active_ || station.empty()) return false;
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    if (filter_.scope != Scope::Handshake) return false;
+    if (handshake_target_.complete) return false;
+    if (filter_.station == station) return true;
+    filter_.station = station;
+    handshake_target_.station = station;
+    ++handshake_target_.epoch;
+    handshake_target_.seen_mask = 0;
+    handshake_target_.coherence = {};
+    handshake_target_.complete = false;
+    handshake_target_.completion_station.clear();
+    handshake_target_.completion_epoch = 0;
+    return true;
+}
+
+std::uint64_t Capture::target_epoch() const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return handshake_target_.epoch;
+}
+
+std::string Capture::handshake_completion_target() const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return handshake_target_.completion_station;
+}
+
+HandshakeTargetSummary Capture::handshake_target_summary() const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return {handshake_target_.station, handshake_target_.epoch, handshake_target_.seen_mask,
+            handshake_target_.complete, handshake_target_.completion_station,
+            handshake_target_.completion_epoch, frames_.load(), beacons_.load(), eapol_frames_.load()};
+}
+
 std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
 #if defined(__linux__) && !USE_DESKTOP
     std::lock_guard<std::mutex> lifecycle(lifecycle_mutex_);
@@ -317,21 +352,23 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
         path_ = file.string();
         temporary_path_ = temporary.string();
         filter_ = std::move(filter);
+        handshake_target_ = {};
+        if (filter_.scope == Scope::Handshake) {
+            handshake_target_.station = filter_.station;
+            handshake_target_.epoch = 1;
+        }
         stop_result_ = {};
     }
     frames_ = 0;
     beacons_ = eapol_frames_ = 0;
-    handshake_seen_mask_ = 0;
-    handshake_complete_ = false;
     failed_ = false;
     error_.clear();
     stop_ = false;
     active_ = true;
     try {
         thread_ = std::thread([this, socket, reserve_mib, writer = std::move(writer), root,
-                               final_path = file, temporary, filter = this->filter()]() mutable {
+                               final_path = file, temporary]() mutable {
             std::array<uint8_t, 65535> buffer{};
-            HandshakeCoherence handshake;
             const auto fail = [this](const char* message) {
                 std::lock_guard<std::mutex> lock(data_mutex_);
                 error_ = message;
@@ -350,22 +387,29 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                 if (!(ready.revents & POLLIN)) continue;
                 const auto count = read(socket, buffer.data(), buffer.size());
                 if (count <= 0) { fail("PCAP read failed"); break; }
-                HandshakeObservation handshake_frame;
-                if (filter.scope == Scope::Handshake) {
-                    handshake_frame = inspect_handshake_packet(buffer.data(), static_cast<std::size_t>(count), filter);
-                    if (handshake_frame.kind == HandshakePacket::Ignore) continue;
-                } else if (!matches_packet(buffer.data(), static_cast<std::size_t>(count), filter)) continue;
-                const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count();
-                if (forced("write") || !writer.append(buffer.data(), static_cast<std::size_t>(count), static_cast<std::uint64_t>(stamp)))
-                    { fail("PCAP write failed"); break; }
-                ++frames_;
-                if (handshake_frame.kind == HandshakePacket::Beacon) ++beacons_;
-                else if (handshake_frame.kind == HandshakePacket::Eapol) {
-                    ++eapol_frames_;
-                    handshake_seen_mask_.fetch_or(1u << (handshake_frame.evidence.message - 1));
-                    handshake.observe(handshake_frame);
-                    if (handshake.complete()) handshake_complete_ = true;
+                {
+                    std::lock_guard<std::mutex> lock(data_mutex_);
+                    HandshakeObservation handshake_frame;
+                    if (filter_.scope == Scope::Handshake) {
+                        handshake_frame = inspect_handshake_packet(buffer.data(), static_cast<std::size_t>(count), filter_);
+                        if (handshake_frame.kind == HandshakePacket::Ignore) continue;
+                    } else if (!matches_packet(buffer.data(), static_cast<std::size_t>(count), filter_)) continue;
+                    const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    if (forced("write") || !writer.append(buffer.data(), static_cast<std::size_t>(count), static_cast<std::uint64_t>(stamp)))
+                        { error_ = "PCAP write failed"; break; }
+                    ++frames_;
+                    if (handshake_frame.kind == HandshakePacket::Beacon) ++beacons_;
+                    else if (handshake_frame.kind == HandshakePacket::Eapol) {
+                        ++eapol_frames_;
+                        handshake_target_.seen_mask |= 1u << (handshake_frame.evidence.message - 1);
+                        handshake_target_.coherence.observe(handshake_frame);
+                        if (handshake_target_.coherence.complete()) {
+                            handshake_target_.complete = true;
+                            handshake_target_.completion_station = handshake_target_.station;
+                            handshake_target_.completion_epoch = handshake_target_.epoch;
+                        }
+                    }
                 }
                 if (++check >= 64) {
                     check = 0;
@@ -462,9 +506,8 @@ void Capture::reset_summary() {
     if (active_ || thread_.joinable() || failed_) return;
     std::lock_guard<std::mutex> lock(data_mutex_);
     path_.clear(); temporary_path_.clear(); filter_ = {}; stop_result_ = {};
+    handshake_target_ = {};
     frames_ = beacons_ = eapol_frames_ = 0;
-    handshake_seen_mask_ = 0;
-    handshake_complete_ = false;
     error_.clear();
     failed_ = false;
 }

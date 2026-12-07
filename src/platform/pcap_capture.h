@@ -75,6 +75,16 @@ struct StopResult {
     std::uint64_t frames{};
 };
 
+struct HandshakeTargetSummary {
+    std::string station;
+    std::uint64_t epoch{};
+    unsigned seen_mask{};
+    bool complete{};
+    std::string completion_station;
+    std::uint64_t completion_epoch{};
+    std::uint64_t frames{}, beacons{}, eapol_frames{};
+};
+
 class Capture {
 public:
     ~Capture();
@@ -88,8 +98,12 @@ public:
     std::uint64_t frames() const { return frames_; }
     std::string path() const;
     Filter filter() const;
-    unsigned handshake_seen_mask() const { return handshake_seen_mask_; }
-    bool handshake_complete() const { return handshake_complete_; }
+    bool switch_handshake_target(const std::string& station);
+    std::uint64_t target_epoch() const;
+    std::string handshake_completion_target() const;
+    HandshakeTargetSummary handshake_target_summary() const;
+    unsigned handshake_seen_mask() const { return handshake_target_summary().seen_mask; }
+    bool handshake_complete() const { return handshake_target_summary().complete; }
     bool failed() const { return failed_; }
     std::uint64_t beacons() const { return beacons_; }
     std::uint64_t eapol_frames() const { return eapol_frames_; }
@@ -99,12 +113,19 @@ private:
     std::atomic<bool> stop_{false}, active_{false}, failed_{false};
     std::atomic<std::uint64_t> frames_{0};
     std::atomic<std::uint64_t> beacons_{0}, eapol_frames_{0};
-    std::atomic<unsigned> handshake_seen_mask_{0};
-    std::atomic<bool> handshake_complete_{false};
     std::thread thread_;
     std::string path_, temporary_path_, error_;
     StopResult stop_result_;
     Filter filter_;
+    struct HandshakeTargetState {
+        std::string station;
+        std::uint64_t epoch{};
+        unsigned seen_mask{};
+        HandshakeCoherence coherence;
+        bool complete{};
+        std::string completion_station;
+        std::uint64_t completion_epoch{};
+    } handshake_target_;
     mutable std::mutex lifecycle_mutex_, data_mutex_;
 };
 
