@@ -32,6 +32,7 @@ struct HandshakeObservation {
     HandshakePacket kind{HandshakePacket::Ignore};
     platform::wireless::EapolEvidence evidence;
     bool client_transmitted{};
+    bool pmkid{};
 };
 struct HandshakeCoherence {
     void observe(const HandshakeObservation& observation);
@@ -89,6 +90,8 @@ struct HandshakeTargetSummary {
     std::string completion_station;
     std::uint64_t completion_epoch{};
     std::uint64_t frames{}, beacons{}, eapol_frames{};
+    bool pmkid_seen{};
+    std::uint64_t pmkid_frames{};
 };
 
 class Capture {
@@ -113,12 +116,13 @@ public:
     bool failed() const { return failed_; }
     std::uint64_t beacons() const { return beacons_; }
     std::uint64_t eapol_frames() const { return eapol_frames_; }
+    std::uint64_t pmkid_frames() const { return pmkid_frames_; }
     std::string take_error();
     void reset_summary();
 private:
     std::atomic<bool> stop_{false}, active_{false}, failed_{false};
     std::atomic<std::uint64_t> frames_{0};
-    std::atomic<std::uint64_t> beacons_{0}, eapol_frames_{0};
+    std::atomic<std::uint64_t> beacons_{0}, eapol_frames_{0}, pmkid_frames_{0};
     std::thread thread_;
     std::string path_, temporary_path_, error_;
     StopResult stop_result_;
@@ -127,6 +131,7 @@ private:
         std::string station;
         std::uint64_t epoch{};
         unsigned seen_mask{};
+        bool pmkid_seen{};
         HandshakeCoherence coherence;
         bool complete{};
         std::string completion_station;

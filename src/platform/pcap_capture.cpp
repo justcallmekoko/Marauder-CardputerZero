@@ -52,16 +52,21 @@ bool radiotap_frame(const uint8_t* data, std::size_t size, const uint8_t*& frame
     const auto first = le32(data + 4);
     std::size_t cursor = bitmap_end;
     bool trailing_fcs = false;
+    bool bad_fcs = false;
     constexpr unsigned widths[] = {8, 1, 1, 4, 2, 1};
     constexpr unsigned aligns[] = {8, 1, 1, 2, 2, 1};
     for (unsigned bit = 0; bit <= 5; ++bit) {
         if (!(first & (1u << bit))) continue;
         cursor = align_to(cursor, aligns[bit]);
         if (cursor + widths[bit] > header) return false;
-        if (bit == 1) trailing_fcs = (data[cursor] & 0x10) != 0;
+        if (bit == 1) {
+            trailing_fcs = (data[cursor] & 0x10) != 0;
+            bad_fcs = (data[cursor] & 0x40) != 0;
+        }
         if (bit == 3) frequency = static_cast<int>(le16(data + cursor));
         cursor += widths[bit];
     }
+    if (bad_fcs) return false;
     frame = data + header; length = size - header;
     if (trailing_fcs) { if (length < 4) return false; length -= 4; }
     return true;
@@ -70,6 +75,25 @@ bool exact_tlvs(const uint8_t* data, std::size_t length) {
     for (std::size_t pos = 0; pos < length;) {
         if (pos + 2 > length || pos + 2 + data[pos + 1] > length) return false;
         pos += 2 + data[pos + 1];
+    }
+    return true;
+}
+bool parse_key_data(const uint8_t* data, std::size_t length, bool& pmkid) {
+    pmkid = false;
+    for (std::size_t pos = 0; pos < length;) {
+        if (pos + 2 > length) return false;
+        const auto body_length = static_cast<std::size_t>(data[pos + 1]);
+        if (body_length > length - pos - 2) return false;
+        const auto* body = data + pos + 2;
+        if (data[pos] == 0xdd && body_length >= 3 &&
+            body[0] == 0x00 && body[1] == 0x0f && body[2] == 0xac) {
+            if (body_length < 4) return false;
+            if (body[3] == 4) {
+                if (body_length != 20) return false;
+                pmkid = true;
+            }
+        }
+        pos += 2 + body_length;
     }
     return true;
 }
@@ -142,19 +166,32 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
         result.kind = HandshakePacket::Beacon;
         return result;
     }
-    // Only non-QoS data is accepted. This rejects unsupported QoS/A-MSDU and WDS layouts.
-    if (type != 2 || subtype != 0 || (control & 0x0300) == 0 || (control & 0x0300) == 0x0300)
+    if (type != 2 || (subtype != 0 && subtype != 8) ||
+        (control & 0x0300) == 0 || (control & 0x0300) == 0x0300)
         return result;
     const bool from_client = (control & 0x0300) == 0x0100;
     if (from_client ? (!mac_is(frame + 4, filter.mac) || !mac_is(frame + 10, filter.station) ||
                        !mac_is(frame + 16, filter.mac)) :
                       (!mac_is(frame + 4, filter.station) || !mac_is(frame + 10, filter.mac) ||
                        !mac_is(frame + 16, filter.mac))) return result;
-    if (frame_length < 24 + 8 + 99) return result;
+    std::size_t payload_offset = 24;
+    if (subtype == 8) {
+        if (frame_length < payload_offset + 2) return result;
+        const auto qos = le16(frame + payload_offset);
+        if (qos & 0x0080) return result;
+        payload_offset += 2;
+        if (control & 0x8000) {
+            if (frame_length < payload_offset + 4) return result;
+            payload_offset += 4;
+        }
+    } else if (control & 0x8000) {
+        return result;
+    }
+    if (frame_length < payload_offset + 8 + 99) return result;
     static constexpr uint8_t llc[8]{0xaa,0xaa,0x03,0,0,0,0x88,0x8e};
-    if (!std::equal(frame + 24, frame + 32, llc)) return result;
-    const auto* key = frame + 32;
-    const auto available = frame_length - 32;
+    if (!std::equal(frame + payload_offset, frame + payload_offset + 8, llc)) return result;
+    const auto* key = frame + payload_offset + 8;
+    const auto available = frame_length - payload_offset - 8;
     if (key[0] < 1 || key[0] > 3 || key[1] != 3) return result;
     const auto declared = static_cast<std::size_t>(be16(key + 2));
     if (declared + 4 != available || declared < 95 || (key[4] != 2 && key[4] != 254)) return result;
@@ -172,13 +209,15 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
     else if (from_client && !ack && mic && !install && secure && !encrypted && key_data_length == 0) message = 4;
     else return result;
     if ((message == 1 || message == 2 || message == 3) && !nonzero(key + 17, 32)) return result;
-    if (!encrypted && !exact_tlvs(key + 99, key_data_length)) return result;
+    bool pmkid = false;
+    if (!encrypted && !parse_key_data(key + 99, key_data_length, pmkid)) return result;
     result.kind = HandshakePacket::Eapol;
     result.evidence.message = message;
     for (unsigned i = 0; i < 8; ++i) result.evidence.replay =
         (result.evidence.replay << 8) | key[9 + i];
     std::copy_n(key + 17, 32, result.evidence.nonce.begin());
     result.client_transmitted = from_client;
+    result.pmkid = pmkid;
     return result;
 }
 
@@ -304,6 +343,7 @@ bool Capture::switch_handshake_target(const std::string& station) {
     handshake_target_.station = station;
     ++handshake_target_.epoch;
     handshake_target_.seen_mask = 0;
+    handshake_target_.pmkid_seen = false;
     handshake_target_.coherence = {};
     handshake_target_.complete = false;
     handshake_target_.completion_station.clear();
@@ -325,7 +365,8 @@ HandshakeTargetSummary Capture::handshake_target_summary() const {
     std::lock_guard<std::mutex> lock(data_mutex_);
     return {handshake_target_.station, handshake_target_.epoch, handshake_target_.seen_mask,
             handshake_target_.complete, handshake_target_.completion_station,
-            handshake_target_.completion_epoch, frames_.load(), beacons_.load(), eapol_frames_.load()};
+            handshake_target_.completion_epoch, frames_.load(), beacons_.load(), eapol_frames_.load(),
+            handshake_target_.pmkid_seen, pmkid_frames_.load()};
 }
 
 std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
@@ -376,7 +417,7 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
         stop_result_ = {};
     }
     frames_ = 0;
-    beacons_ = eapol_frames_ = 0;
+    beacons_ = eapol_frames_ = pmkid_frames_ = 0;
     failed_ = false;
     error_.clear();
     stop_ = false;
@@ -418,6 +459,10 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                     if (handshake_frame.kind == HandshakePacket::Beacon) ++beacons_;
                     else if (handshake_frame.kind == HandshakePacket::Eapol) {
                         ++eapol_frames_;
+                        if (handshake_frame.pmkid) {
+                            handshake_target_.pmkid_seen = true;
+                            ++pmkid_frames_;
+                        }
                         handshake_target_.seen_mask |= 1u << (handshake_frame.evidence.message - 1);
                         handshake_target_.coherence.observe(handshake_frame);
                         if (handshake_target_.coherence.complete()) {
@@ -523,7 +568,7 @@ void Capture::reset_summary() {
     std::lock_guard<std::mutex> lock(data_mutex_);
     path_.clear(); temporary_path_.clear(); filter_ = {}; stop_result_ = {};
     handshake_target_ = {};
-    frames_ = beacons_ = eapol_frames_ = 0;
+    frames_ = beacons_ = eapol_frames_ = pmkid_frames_ = 0;
     error_.clear();
     failed_ = false;
 }

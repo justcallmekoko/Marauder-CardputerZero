@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 vm = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text()
 header = (ROOT / "src/viewmodel/base_viewmodel.h").read_text()
 screen = (ROOT / "src/view/screens/wifi_scan_screen.cpp").read_text()
+screen_header = (ROOT / "src/view/screens/wifi_scan_screen.h").read_text()
 app = (ROOT / "src/app/app.cpp").read_text()
 pcap = (ROOT / "src/platform/pcap_capture.cpp").read_text()
 
@@ -23,6 +24,49 @@ assert 'if (wifi_scan_running_) stop_wifi_capture()' in vm
 assert 'pcap_capture_.handshake_complete()' in vm
 assert 'Coherent M1-M4 handshake captured' in vm
 assert 'M1 ' in screen and 'M2 ' in screen and 'M3 ' in screen and 'M4 ' in screen
+
+# Mode 25 is a dedicated, bounded dashboard rather than the generic multiline message.
+assert 'struct HandshakeDashboard' in screen_header and 'render_handshake_dashboard' in screen_header
+assert 'lv_obj_set_size(handshake_.root, 320, 124)' in screen
+assert 'handshake_.identity = dashboard_label(handshake_.root, 8, 2, 220, 17, 14)' in screen
+assert 'handshake_.state = badge(236, 2, 76, 18, 10)' in screen
+assert 'handshake_.ap_node = badge(8, 34, 106, 20, 10)' in screen
+assert 'handshake_.station_node = badge(138, 34, 174, 20, 10)' in screen
+assert 'handshake_.message_nodes[i] = badge(8 + static_cast<int>(i) * 40, 59, 36, 20, 10)' in screen
+assert 'handshake_.pmkid = badge(174, 59, 138, 20, 10)' in screen
+assert 'handshake_.status = dashboard_label(handshake_.root, 8, 107, 304, 13, 10)' in screen
+assert 'LV_LABEL_LONG_DOT' in screen and 'LV_SYMBOL_WIFI' in screen
+
+# State, palette, evidence and count bindings visibly drive the dashboard.
+for state in ('REVIEW', 'CAPTURING', 'PAUSED', 'COMPLETE', 'SAVED', 'ERROR'):
+    assert f'"{state}"' in screen
+assert 'view::palette(vm.is_dark_mode())' in screen
+assert 'frame_color(platform::wireless::FrameKind::Eapol)' in screen
+assert 'frame_color(platform::wireless::FrameKind::Beacon)' in screen
+assert 'const bool seen = (mask & (1u << i)) != 0' in screen
+assert 'summary.complete && seen ? LV_OPA_COVER' in screen
+render_dashboard = screen[screen.index('void WifiScanScreen::render_handshake_dashboard()'):
+                          screen.index('void WifiScanScreen::render()')]
+assert render_dashboard.index('else if (vm.handshake_running())') < render_dashboard.index('else if (summary.complete)')
+assert 'lv_obj_set_style_text_color(handshake_.state, colors.text' in render_dashboard
+assert 'lv_obj_set_style_text_color(handshake_.pmkid, colors.text' in render_dashboard
+assert 'lv_obj_set_style_text_color(handshake_.counters[i], colors.text' in render_dashboard
+assert 'vm.is_dark_mode() ? colors.background : colors.text' in render_dashboard
+assert 'const bool pmkid_seen = summary.pmkid_seen' in screen
+assert 'const auto pmkid_frames = summary.pmkid_frames' in screen
+assert '"EAPOL  " + std::to_string(summary.eapol_frames)' in screen
+assert '"BEACON  " + std::to_string(summary.beacons)' in screen
+assert '"PCAP  " + std::to_string(summary.frames)' in screen
+
+# Dedicated mode hides all generic widgets and retains the established fixed footer guide.
+mode25_start = screen.index('if (handshake_confirm) {', screen.index('void WifiScanScreen::render()'))
+mode25 = screen[mode25_start:screen.index('lv_obj_add_flag(handshake_.root, LV_OBJ_FLAG_HIDDEN)', mode25_start)]
+assert '{title_, channel_, builder_, count_, message_}' in mode25
+assert 'for (auto& row : rows_) lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN)' in mode25
+assert 'render_handshake_dashboard()' in mode25 and 'return;' in mode25
+for guide in ('Enter Back  Esc AP', 'Press Enter to re-arm • Esc Stop',
+              'F/X Station  Esc Stop', 'Enter Start  Esc Target'):
+    assert guide in mode25
 assert 'accepted total ' in vm and 'over-air delivery unverified' in vm
 assert 'DEAUTH PAUSED • CAPTURING' in vm
 assert 'Press Enter to re-arm • Esc Stop' in vm and 'Press Enter to re-arm • Esc Stop' in screen
@@ -30,7 +74,9 @@ assert 'AttackState::WaitingRearm' in vm and 'AttackState::Rearming' in vm
 assert 'broadcast is not permitted' in screen
 assert 'handshake_' in pcap and 'HandshakePacket::Beacon' in pcap and 'HandshakePacket::Eapol' in pcap
 assert 'static constexpr uint8_t llc[8]{0xaa,0xaa,0x03,0,0,0,0x88,0x8e}' in pcap
-assert 'type != 2 || subtype != 0' in pcap and 'HandshakeCoherence::observe' in pcap
+assert 'subtype != 0 && subtype != 8' in pcap and 'payload_offset += 2' in pcap
+assert 'qos & 0x0080' in pcap and 'HandshakeCoherence::observe' in pcap
+assert 'parse_key_data' in pcap and 'handshake_frame.pmkid' in pcap
 assert 'wifi_view_ == 25 && attack_kind_ == AttackKind::Handshake' in vm
 assert 'wifi_view_ = handshake_finished_ ? 4 : 24' in vm
 assert 'for (auto target : ap.clients)' in vm

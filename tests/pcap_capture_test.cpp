@@ -132,6 +132,101 @@ int main() {
     }
     if (seen != 0x0f || !coherent.complete()) return 8;
     const auto valid_m2 = key_frame(0x010A, false, 5);
+    const auto with_radiotap_flags = [](const std::vector<uint8_t>& original, uint8_t flags,
+                                         bool append_fcs) {
+        std::vector<uint8_t> framed{0, 0, 15, 0, 0x2a, 0, 0, 0, flags, 0,
+                                    0x6c, 0x09, 0, 0, 0xd0};
+        framed.insert(framed.end(), original.begin() + 13, original.end());
+        if (append_fcs) framed.insert(framed.end(), {0xde, 0xad, 0xbe, 0xef});
+        return framed;
+    };
+    const auto trailing_fcs = with_radiotap_flags(valid_m2, 0x10, true);
+    if (platform::pcap::inspect_handshake_packet(trailing_fcs.data(), trailing_fcs.size(),
+                                                  handshake_filter).kind !=
+        platform::pcap::HandshakePacket::Eapol) return 16;
+    const auto bad_fcs = with_radiotap_flags(valid_m2, 0x40, false);
+    if (platform::pcap::inspect_handshake_packet(bad_fcs.data(), bad_fcs.size(),
+                                                  handshake_filter).kind !=
+        platform::pcap::HandshakePacket::Ignore) return 16;
+    const auto bad_trailing_fcs = with_radiotap_flags(valid_m2, 0x50, true);
+    if (platform::pcap::matches_packet(bad_trailing_fcs.data(), bad_trailing_fcs.size(),
+                                       handshake_filter)) return 16;
+
+    auto qos_m2 = valid_m2;
+    qos_m2[13] = 0x88;
+    qos_m2.insert(qos_m2.begin() + 13 + 24, {0x00, 0x00});
+    auto qos_observation = platform::pcap::inspect_handshake_packet(
+        qos_m2.data(), qos_m2.size(), handshake_filter);
+    if (qos_observation.kind != platform::pcap::HandshakePacket::Eapol ||
+        qos_observation.evidence.message != 2) return 16;
+    auto qos_ht_m2 = valid_m2;
+    qos_ht_m2[13] = 0x88;
+    qos_ht_m2[14] |= 0x80;
+    qos_ht_m2.insert(qos_ht_m2.begin() + 13 + 24, {0x00, 0x00, 0x11, 0x22, 0x33, 0x44});
+    qos_observation = platform::pcap::inspect_handshake_packet(
+        qos_ht_m2.data(), qos_ht_m2.size(), handshake_filter);
+    if (qos_observation.kind != platform::pcap::HandshakePacket::Eapol ||
+        qos_observation.evidence.message != 2) return 16;
+    auto amsdu = qos_m2;
+    amsdu[13 + 24] = 0x80;
+    if (platform::pcap::matches_packet(amsdu.data(), amsdu.size(), handshake_filter)) return 16;
+    auto short_qos = valid_m2;
+    short_qos[13] = 0x88;
+    short_qos.resize(13 + 25);
+    if (platform::pcap::matches_packet(short_qos.data(), short_qos.size(), handshake_filter)) return 16;
+    auto short_ht = qos_m2;
+    short_ht[14] |= 0x80;
+    short_ht.resize(13 + 29);
+    if (platform::pcap::matches_packet(short_ht.data(), short_ht.size(), handshake_filter)) return 16;
+
+    auto pmkid = key_frame(0x008A, true, 7);
+    const auto pmkid_key = 13 + 24 + 8;
+    pmkid.insert(pmkid.end(), {0xdd, 20, 0x00, 0x0f, 0xac, 4,
+                               1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16});
+    pmkid[pmkid_key + 2] = 0;
+    pmkid[pmkid_key + 3] = 117;
+    pmkid[pmkid_key + 97] = 0;
+    pmkid[pmkid_key + 98] = 22;
+    const auto pmkid_observation = platform::pcap::inspect_handshake_packet(
+        pmkid.data(), pmkid.size(), handshake_filter);
+    if (pmkid_observation.kind != platform::pcap::HandshakePacket::Eapol ||
+        pmkid_observation.evidence.message != 1 || !pmkid_observation.pmkid) return 17;
+    for (const auto oversized : {21u, 255u}) {
+        auto invalid = pmkid;
+        invalid[pmkid_key + 100] = static_cast<uint8_t>(oversized);
+        invalid.insert(invalid.end(), oversized - 20, 0x42);
+        const auto key_data = oversized + 2;
+        const auto declared = 95 + key_data;
+        invalid[pmkid_key + 2] = static_cast<uint8_t>(declared >> 8);
+        invalid[pmkid_key + 3] = static_cast<uint8_t>(declared);
+        invalid[pmkid_key + 97] = static_cast<uint8_t>(key_data >> 8);
+        invalid[pmkid_key + 98] = static_cast<uint8_t>(key_data);
+        if (platform::pcap::matches_packet(invalid.data(), invalid.size(), handshake_filter)) return 18;
+    }
+    for (const auto mutation : {0, 1, 2, 3, 4}) {
+        auto invalid = pmkid;
+        if (mutation == 0) invalid[pmkid_key + 101] = 0x01; // Wrong OUI: valid vendor IE, not PMKID.
+        if (mutation == 1) invalid[pmkid_key + 104] = 3;    // Wrong KDE type: not PMKID.
+        if (mutation == 2) invalid[pmkid_key + 100] = 19;   // KDE too short and trailing byte.
+        if (mutation == 3) invalid[pmkid_key + 100] = 30;   // KDE overruns key data.
+        if (mutation == 4) {
+            invalid.resize(pmkid_key + 99 + 5);
+            invalid[pmkid_key + 2] = 0; invalid[pmkid_key + 3] = 100;
+            invalid[pmkid_key + 97] = 0; invalid[pmkid_key + 98] = 5;
+            invalid[pmkid_key + 100] = 3; // RSN OUI without a KDE data type.
+        }
+        const auto observed = platform::pcap::inspect_handshake_packet(
+            invalid.data(), invalid.size(), handshake_filter);
+        if (mutation < 2) {
+            if (observed.kind != platform::pcap::HandshakePacket::Eapol || observed.pmkid) return 18;
+        } else if (observed.kind != platform::pcap::HandshakePacket::Ignore) return 18;
+    }
+    auto wrong_frequency = valid_m2;
+    wrong_frequency[8] = 0x85; wrong_frequency[9] = 0x09;
+    if (platform::pcap::matches_packet(wrong_frequency.data(), wrong_frequency.size(), handshake_filter)) return 19;
+    auto wrong_ap = valid_m2;
+    wrong_ap[13 + 4] ^= 0x01;
+    if (platform::pcap::matches_packet(wrong_ap.data(), wrong_ap.size(), handshake_filter)) return 19;
     for (const auto mutation : {0,1,2,3,4,5,6,7,8,9,10,11}) {
         auto invalid = valid_m2;
         const auto key_offset = 13 + 24 + 8;

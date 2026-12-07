@@ -15,7 +15,7 @@
 namespace {
 std::vector<uint8_t> key_frame(const std::array<uint8_t, 6>& ap,
                                const std::array<uint8_t, 6>& station,
-                               unsigned info, bool from_ap, unsigned replay) {
+                               unsigned info, bool from_ap, unsigned replay, bool pmkid = false) {
     std::vector<uint8_t> frame{0, 0, 13, 0, 0x28, 0, 0, 0, 0x6c, 0x09, 0, 0, 0xd0};
     frame.resize(13 + 24, 0);
     frame[13] = 0x08;
@@ -33,6 +33,12 @@ std::vector<uint8_t> key_frame(const std::array<uint8_t, 6>& ap,
     frame[key + 6] = static_cast<uint8_t>(info);
     frame[key + 16] = static_cast<uint8_t>(replay);
     for (int i = 0; i < 32; ++i) frame[key + 17 + i] = static_cast<uint8_t>(i + 1);
+    if (pmkid) {
+        frame.insert(frame.end(), {0xdd, 20, 0x00, 0x0f, 0xac, 4,
+                                   1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16});
+        frame[key + 2] = 0; frame[key + 3] = 117;
+        frame[key + 97] = 0; frame[key + 98] = 22;
+    }
     return frame;
 }
 }
@@ -92,16 +98,19 @@ int main() {
             "10:20:30:40:50:60", 2412, "22:33:44:55:66:77"}).empty());
         const auto path = capture.path();
         const auto first_epoch = capture.target_epoch();
-        const auto m1_first = key_frame(ap, first, 0x008A, true, 5);
+        const auto m1_first = key_frame(ap, first, 0x008A, true, 5, true);
         assert(write(sockets[0], m1_first.data(), m1_first.size()) == static_cast<ssize_t>(m1_first.size()));
         usleep(200000);
         assert(capture.frames() == 1 && capture.handshake_seen_mask() == 1);
+        auto initial = capture.handshake_target_summary();
+        assert(initial.pmkid_seen && initial.pmkid_frames == 1 && capture.pmkid_frames() == 1);
         assert(capture.switch_handshake_target("32:43:54:65:76:87"));
         assert(capture.path() == path && capture.target_epoch() == first_epoch + 1);
         assert(capture.frames() == 1 && capture.handshake_seen_mask() == 0);
         const auto switched = capture.handshake_target_summary();
         assert(switched.station == "32:43:54:65:76:87" && switched.epoch == first_epoch + 1);
         assert(switched.seen_mask == 0 && !switched.complete && switched.frames == 1);
+        assert(!switched.pmkid_seen && switched.pmkid_frames == 1);
         const auto inactive_m2 = key_frame(ap, first, 0x010A, false, 5);
         assert(write(sockets[0], inactive_m2.data(), inactive_m2.size()) == static_cast<ssize_t>(inactive_m2.size()));
         const auto m1_second = key_frame(ap, second, 0x008A, true, 8);
@@ -119,6 +128,7 @@ int main() {
         const auto completed = capture.handshake_target_summary();
         assert(completed.complete && completed.completion_station == completed.station);
         assert(completed.completion_epoch == completed.epoch && completed.frames == 5);
+        assert(!completed.pmkid_seen && completed.pmkid_frames == 1);
         const auto completion_epoch = capture.target_epoch();
         assert(!capture.switch_handshake_target("22:33:44:55:66:77"));
         assert(capture.target_epoch() == completion_epoch);
