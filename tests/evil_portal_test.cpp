@@ -43,6 +43,9 @@ int main() {
     std::string error;
     assert(config.ifindex != 0);
     assert(validate_config(config, error));
+    config.max_runtime_seconds = 300;
+    assert(validate_config(config, error));
+    config.max_runtime_seconds = 0;
     assert(supported_channel(1) && supported_channel(14));
     assert(supported_channel(36) && supported_channel(177));
     assert(!supported_channel(0) && !supported_channel(15) && !supported_channel(200));
@@ -67,6 +70,11 @@ int main() {
     assert(!validate_config(invalid, error));
     invalid = config;
     invalid.channel = 15;
+    assert(!validate_config(invalid, error));
+    invalid = config;
+    invalid.max_runtime_seconds = 29;
+    assert(!validate_config(invalid, error));
+    invalid.max_runtime_seconds = 301;
     assert(!validate_config(invalid, error));
 
     const auto outside = scratch / "outside.html";
@@ -99,6 +107,7 @@ int main() {
                   "printf 'EVENT\\t1\\t0\\t1\\t6c6f67696e2e68746d6c\\t31302e37372e312e32\\t757365726e616d65\\t616c696365\\n'\n"
                   "IFS= read -r command || exit 93\n"
                   "[ \"$command\" = STOP ] || exit 94\n"
+                  "printf 'STATUS\\tSTOPPING\\t4d6178696d756d20706f7274616c2072756e74696d652072656163686564\\n'\n"
                   "printf 'STOPPED\\n'\n";
     }
     chmod(helper.c_str(), 0700);
@@ -127,6 +136,43 @@ int main() {
            session.connected_clients() == 2);
     session.stop();
     assert(!session.active() && session.state() == State::Stopped && session.connected_clients() == 0);
+    assert(session.status() == "Maximum portal runtime reached");
+
+    const auto failing_helper = scratch / "failing-portal-helper";
+    {
+        std::ofstream output(failing_helper);
+        output << "#!/bin/sh\n"
+                  "IFS= read -r request || exit 91\n"
+                  "printf 'STOPPED\\n'\n"
+                  "exit 7\n";
+    }
+    chmod(failing_helper.c_str(), 0700);
+    Session failing({{}, failing_helper, false});
+    assert(failing.start(config, error));
+    for (unsigned attempt = 0; attempt < 100 && failing.active(); ++attempt) {
+        (void)failing.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(!failing.active() && failing.state() == State::Error);
+    assert(failing.status() == "Portal helper failed during cleanup");
+
+    const auto specific_helper = scratch / "specific-portal-helper";
+    {
+        std::ofstream output(specific_helper);
+        output << "#!/bin/sh\n"
+                  "IFS= read -r request || exit 91\n"
+                  "printf 'STATUS\\tERROR\\t436f6e66696775726174696f6e2072656a6563746564\\n'\n"
+                  "exit 8\n";
+    }
+    chmod(specific_helper.c_str(), 0700);
+    Session specific({{}, specific_helper, false});
+    assert(specific.start(config, error));
+    for (unsigned attempt = 0; attempt < 100 && specific.active(); ++attempt) {
+        (void)specific.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(!specific.active() && specific.state() == State::Error);
+    assert(specific.status() == "Configuration rejected");
 
     fs::remove_all(scratch);
     return 0;

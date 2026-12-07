@@ -76,6 +76,7 @@ class Config:
     ssid: bytes
     password: bytes
     html_path: str
+    max_runtime_seconds: int = 0
 
 
 def supported_channel(channel):
@@ -97,6 +98,14 @@ def deterministic_network(ifindex):
     return f"10.77.{third}", f"10.77.{third}.1"
 
 
+def portal_deadline(max_runtime_seconds, now=None):
+    if max_runtime_seconds == 0:
+        return None
+    if not 30 <= max_runtime_seconds <= 300:
+        raise ValueError("Invalid maximum runtime")
+    return (time.monotonic() if now is None else now) + max_runtime_seconds
+
+
 def _unhex(value, maximum, field):
     if len(value) > maximum * 2 or len(value) % 2:
         raise ValueError(f"Invalid {field}")
@@ -110,24 +119,35 @@ def parse_start_line(line):
     if not line.endswith(b"\n") or len(line) > MAX_PROTOCOL_LINE or b"\r" in line:
         raise ValueError("Invalid portal request")
     fields = line[:-1].split(b"\t")
-    if len(fields) != 7 or fields[0] != b"START":
+    if len(fields) not in (7, 8) or fields[0] != b"START":
         raise ValueError("Invalid portal request")
     interface_bytes = _unhex(fields[1], 15, "interface")
     ssid = _unhex(fields[4], 32, "SSID")
     password = _unhex(fields[5], 63, "password")
-    path_bytes = _unhex(fields[6], 4096, "portal path")
+    runtime_field = fields[6] if len(fields) == 8 else b"0"
+    path_bytes = _unhex(fields[7] if len(fields) == 8 else fields[6], 4096,
+                        "portal path")
     try:
         interface = interface_bytes.decode("ascii")
+        if not re.fullmatch(rb"[1-9][0-9]{0,9}", fields[2]):
+            raise ValueError
+        if not re.fullmatch(rb"(?:0|[1-9][0-9]{0,2})", fields[3]):
+            raise ValueError
+        if not re.fullmatch(rb"(?:0|[1-9][0-9]{0,2})", runtime_field):
+            raise ValueError
         ifindex = int(fields[2].decode("ascii"), 10)
         channel = int(fields[3].decode("ascii"), 10)
+        max_runtime_seconds = int(runtime_field.decode("ascii"), 10)
         html_path = os.fsdecode(path_bytes)
     except (UnicodeDecodeError, ValueError):
         raise ValueError("Invalid portal request") from None
     if (not INTERFACE.fullmatch(interface) or not 1 <= ifindex <= 0x7FFFFFFF or
             not supported_channel(channel) or not 1 <= len(ssid) <= 32 or
-            (password and not 8 <= len(password) <= 63) or "\0" in html_path):
+            (password and not 8 <= len(password) <= 63) or
+            (max_runtime_seconds != 0 and not 30 <= max_runtime_seconds <= 300) or
+            "\0" in html_path):
         raise ValueError("Invalid portal configuration")
-    return Config(interface, ifindex, channel, ssid, password, html_path)
+    return Config(interface, ifindex, channel, ssid, password, html_path, max_runtime_seconds)
 
 
 def emit_status(state, message):
@@ -327,6 +347,8 @@ def hostapd_config(config):
         "ignore_broadcast_ssid=0",
         "wmm_enabled=1",
     ]
+    if config.max_runtime_seconds:
+        lines.append("max_num_sta=8")
     if config.password:
         psk = hashlib.pbkdf2_hmac("sha1", config.password, config.ssid, 4096, 32).hex()
         lines.extend(("wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", f"wpa_psk={psk}"))
@@ -1258,6 +1280,7 @@ def run_session(config, uid, gid, home, html, credentials, runner=None):
         emit_status("STARTING", "Preparing captive portal")
         runtime.start()
         emit_status("RUNNING", "Portal active; captures are stored securely")
+        deadline = portal_deadline(config.max_runtime_seconds)
         selector = selectors.DefaultSelector()
         selector.register(0, selectors.EVENT_READ)
         connected_clients = None
@@ -1266,13 +1289,17 @@ def run_session(config, uid, gid, home, html, credentials, runner=None):
             if not runtime.healthy():
                 raise ValueError("Portal service stopped unexpectedly")
             now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                emit_status("STOPPING", "Maximum portal runtime reached")
+                break
             if now >= next_client_check:
                 current_clients = runtime.connected_client_count()
                 if current_clients is not None and current_clients != connected_clients:
                     emit_connected_clients(current_clients)
                     connected_clients = current_clients
                 next_client_check = now + 1.0
-            ready = selector.select(0.5)
+            timeout = 0.5 if deadline is None else max(0.0, min(0.5, deadline - now))
+            ready = selector.select(timeout)
             if ready:
                 line = sys.stdin.buffer.readline(17)
                 if not line or line == b"STOP\n":

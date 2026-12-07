@@ -20,6 +20,7 @@ struct Config {
     std::string password; // Empty selects an open network.
     int channel{};
     std::filesystem::path html_path;
+    unsigned max_runtime_seconds{}; // 0 preserves unlimited Evil Portal sessions.
 };
 
 struct Paths {
@@ -28,7 +29,7 @@ struct Paths {
     bool use_sudo{true};
 };
 
-enum class State { Stopped, Starting, Running, Error };
+enum class State { Stopped, Starting, Running, Stopping, Error };
 
 enum class EventKind { Status, ClientCount, CapturedSubmission };
 

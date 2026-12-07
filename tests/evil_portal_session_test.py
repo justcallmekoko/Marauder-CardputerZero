@@ -29,16 +29,18 @@ def expect_invalid(call):
         pass
 
 
-def request_line(interface, ifindex, channel, ssid, password, path):
-    fields = (
+def request_line(interface, ifindex, channel, ssid, password, path, max_runtime=None):
+    fields = [
         b"START",
         interface.encode().hex().encode(),
         str(ifindex).encode(),
         str(channel).encode(),
         ssid.hex().encode(),
         password.hex().encode(),
-        os.fsencode(path).hex().encode(),
-    )
+    ]
+    if max_runtime is not None:
+        fields.append(str(max_runtime).encode())
+    fields.append(os.fsencode(path).hex().encode())
     return b"\t".join(fields) + b"\n"
 
 
@@ -56,11 +58,51 @@ try:
     config = module.parse_start_line(line)
     assert config.interface == "wlan9" and config.ifindex == 17 and config.channel == 36
     assert config.ssid == b"Lab Portal" and config.password == b"secretpass"
+    assert config.max_runtime_seconds == 0
+    assert module.parse_start_line(request_line(
+        "wlan9", 17, 36, b"Karma", b"", html_path, 300)).max_runtime_seconds == 300
+    for invalid_runtime in (-1, 1, 29, 301):
+        expect_invalid(lambda value=invalid_runtime: module.parse_start_line(request_line(
+            "wlan9", 17, 36, b"Karma", b"", html_path, value)))
+    valid_bounded = request_line("wlan9", 17, 36, b"Karma", b"", html_path, 300)
+    for noncanonical in (b"+300", b"0300", b" 300", b"300 "):
+        expect_invalid(lambda value=noncanonical: module.parse_start_line(
+            valid_bounded.replace(b"\t300\t", b"\t" + value + b"\t", 1)))
+
+    timeout_calls = []
+    class TimeoutRuntime:
+        def __init__(self, *_args, **_kwargs): pass
+        def start(self): timeout_calls.append("start")
+        def healthy(self): return True
+        def connected_client_count(self): return 0
+        def stop(self): timeout_calls.append("stop"); return []
+    real_runtime = module.Runtime
+    real_monotonic = module.time.monotonic
+    real_emit_status = module.emit_status
+    real_write = module.os.write
+    clock = iter((10.0, 40.0))
+    module.Runtime = TimeoutRuntime
+    module.time.monotonic = lambda: next(clock)
+    module.emit_status = lambda state, message: timeout_calls.append(state)
+    module.os.write = lambda descriptor, payload: len(payload)
+    try:
+        bounded = module.Config("wlan9", 17, 6, b"Karma", b"", str(html_path), 30)
+        assert module.run_session(bounded, uid, os.getgid(), str(home), html, io.StringIO()) == 0
+    finally:
+        module.Runtime = real_runtime
+        module.time.monotonic = real_monotonic
+        module.emit_status = real_emit_status
+        module.os.write = real_write
+    assert timeout_calls == ["STARTING", "start", "RUNNING", "STOPPING", "stop"]
     assert module.channel_frequency(1) == 2412
     assert module.channel_frequency(14) == 2484
     assert module.channel_frequency(36) == 5180
     assert module.channel_frequency(15) == 0
     assert module.deterministic_network(17) == ("10.77.18", "10.77.18.1")
+    assert module.portal_deadline(0, 10.0) is None
+    assert module.portal_deadline(300, 10.0) == 310.0
+    expect_invalid(lambda: module.portal_deadline(29, 10.0))
+    expect_invalid(lambda: module.portal_deadline(301, 10.0))
 
     expect_invalid(lambda: module.parse_start_line(line.rstrip(b"\n")))
     expect_invalid(lambda: module.parse_start_line(request_line(
@@ -149,8 +191,12 @@ try:
     assert "ssid2=4c616220506f7274616c" in secure
     assert "wpa=2" in secure and "wpa_psk=" in secure
     assert "secretpass" not in secure
+    assert "max_num_sta=8" not in secure
     open_config = module.hostapd_config(module.Config("wlan9", 17, 6, b"Open", b"", str(html_path)))
     assert "wpa=0" in open_config and "wpa_psk" not in open_config
+    bounded_config = module.hostapd_config(
+        module.Config("wlan9", 17, 6, b"Karma", b"", str(html_path), 300))
+    assert "max_num_sta=8" in bounded_config
     dns = module.dnsmasq_config(config, "10.77.18", "10.77.18.1")
     assert "address=/#/10.77.18.1" in dns and "dhcp-range=10.77.18.10,10.77.18.200" in dns
     assert "dhcp-authoritative" in dns

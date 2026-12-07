@@ -2172,6 +2172,12 @@ void BaseViewModel::show_evil_portal_page(std::size_t target) {
     evil_portal_cursor_ = 0;
     evil_portal_message_.clear();
     evil_portal_from_ap_ = target < evil_portal_networks_.size();
+    evil_portal_karma_ = false;
+    evil_portal_from_probe_ = false;
+    evil_portal_runtime_started_ = false;
+    evil_portal_started_tick_ = 0;
+    karma_sources_.clear();
+    karma_plan_ = {};
     if (evil_portal_from_ap_) {
         const auto& ap = evil_portal_networks_[target];
         evil_portal_ssid_ = ap.raw_ssid;
@@ -2193,6 +2199,54 @@ void BaseViewModel::show_evil_portal_page(std::size_t target) {
     model_.set_current_page(model::AppPage::EvilPortal);
     publish_navigation();
     evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::show_karma_page() {
+    show_evil_portal_page();
+    evil_portal_karma_ = true;
+    evil_portal_from_probe_ = false;
+    karma_sources_.clear();
+    for (const auto& request : probe_requests_)
+        if (!request.wildcard && !request.raw_ssid.empty() && request.raw_ssid.size() <= 32)
+            karma_sources_.push_back(request);
+    evil_portal_view_ = EvilPortalView::Source;
+    evil_portal_cursor_ = 0;
+    evil_portal_message_ = karma_sources_.empty() ?
+        "Collect named probe requests, then refresh this stable snapshot" :
+        "Select exactly one retained named probe-request SSID";
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+void BaseViewModel::show_karma_probe_target(std::size_t target) {
+    if (target >= probe_requests_.size()) return;
+    const auto selected = probe_requests_[target];
+    show_karma_page();
+    evil_portal_from_probe_ = true;
+    platform::wireless::KarmaEvidence evidence{selected.raw_ssid, selected.ssid,
+        selected.last_station, selected.requests, selected.frequency_mhz, selected.wildcard};
+    karma_plan_ = platform::wireless::build_karma_plan(evidence, evil_portal_channels_);
+    if (!karma_plan_.error.empty()) {
+        evil_portal_message_ = karma_plan_.error;
+        evil_portal_view_ = EvilPortalView::Source;
+    } else {
+        evil_portal_ssid_ = karma_plan_.evidence.raw_ssid;
+        evil_portal_password_.clear();
+        evil_portal_channel_ = karma_plan_.channel;
+        evil_portal_view_ = EvilPortalView::Channel;
+        const auto channel = std::find(evil_portal_channels_.begin(), evil_portal_channels_.end(),
+                                       evil_portal_channel_);
+        evil_portal_cursor_ = channel == evil_portal_channels_.end() ? 0 :
+            static_cast<std::size_t>(std::distance(evil_portal_channels_.begin(), channel));
+        evil_portal_message_ = "Karma forces Open security; choose the AP channel";
+    }
+    evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+}
+
+unsigned BaseViewModel::evil_portal_seconds_remaining() const {
+    if (!evil_portal_karma_) return 0;
+    if (!evil_portal_runtime_started_) return 300;
+    const auto elapsed = lv_tick_elaps(evil_portal_started_tick_) / 1000U;
+    return elapsed >= 300U ? 0U : 300U - elapsed;
 }
 
 void BaseViewModel::evil_portal_move(int direction) {
@@ -2218,7 +2272,8 @@ void BaseViewModel::evil_portal_move(int direction) {
     }
     std::size_t count = 0;
     switch (evil_portal_view_) {
-        case EvilPortalView::Source: count = evil_portal_networks_.size() + 1; break;
+        case EvilPortalView::Source: count = evil_portal_karma_ ? karma_sources_.size() + 1 :
+                                                          evil_portal_networks_.size() + 1; break;
         case EvilPortalView::Security: count = 2; break;
         case EvilPortalView::Channel: count = evil_portal_channels_.size(); break;
         case EvilPortalView::Html: count = evil_portal_html_.size(); break;
@@ -2266,7 +2321,28 @@ void BaseViewModel::evil_portal_activate() {
     if (evil_portal_editing_) return;
     switch (evil_portal_view_) {
         case EvilPortalView::Source:
-            if (evil_portal_cursor_ == 0) {
+            if (evil_portal_karma_) {
+                if (evil_portal_cursor_ == 0) {
+                    show_probe_requests_page(true);
+                    return;
+                }
+                if (evil_portal_cursor_ - 1 < karma_sources_.size()) {
+                    const auto& selected = karma_sources_[evil_portal_cursor_ - 1];
+                    platform::wireless::KarmaEvidence evidence{selected.raw_ssid, selected.ssid,
+                        selected.last_station, selected.requests, selected.frequency_mhz, selected.wildcard};
+                    karma_plan_ = platform::wireless::build_karma_plan(evidence, evil_portal_channels_);
+                    if (!karma_plan_.error.empty()) { evil_portal_message_ = karma_plan_.error; break; }
+                    evil_portal_ssid_ = karma_plan_.evidence.raw_ssid;
+                    evil_portal_password_.clear();
+                    evil_portal_channel_ = karma_plan_.channel;
+                    evil_portal_view_ = EvilPortalView::Channel;
+                    const auto channel = std::find(evil_portal_channels_.begin(), evil_portal_channels_.end(),
+                                                   evil_portal_channel_);
+                    evil_portal_cursor_ = channel == evil_portal_channels_.end() ? 0 :
+                        static_cast<std::size_t>(std::distance(evil_portal_channels_.begin(), channel));
+                    evil_portal_message_ = "Karma forces Open security; choose the AP channel";
+                }
+            } else if (evil_portal_cursor_ == 0) {
                 evil_portal_ssid_.clear(); evil_portal_view_ = EvilPortalView::Ssid;
                 evil_portal_editing_ = true; evil_portal_message_ = "Type custom SSID; Enter accepts";
             } else if (evil_portal_cursor_ - 1 < evil_portal_networks_.size()) {
@@ -2329,8 +2405,12 @@ void BaseViewModel::evil_portal_activate() {
             }
             platform::evil_portal::Config config{selected->interface_name, ifindex, evil_portal_ssid_,
                 evil_portal_password_, evil_portal_channel_, evil_portal_html_path_};
+            config.max_runtime_seconds = evil_portal_karma_ ? 300U : 0U;
             std::string error;
             if (evil_portal_session_.start(config, error)) {
+                evil_portal_started_tick_ = 0;
+                evil_portal_runtime_started_ = false;
+                evil_portal_last_remaining_ = 301;
                 evil_portal_view_ = EvilPortalView::Live;
                 evil_portal_events_.clear(); evil_portal_capture_count_ = 0;
                 evil_portal_connected_clients_ = 0;
@@ -2365,6 +2445,13 @@ void BaseViewModel::evil_portal_back() {
         return;
     }
     if (evil_portal_view_ == EvilPortalView::Live) {
+        evil_portal_message_ = evil_portal_karma_ ?
+            "Exiting Karma...\nStopping services and restoring WiFi" :
+            "Exiting Evil Portal...\nStopping services and restoring WiFi";
+        evil_portal_generation_.set(evil_portal_generation_.value() + 1);
+        // Cleanup can take several seconds while the helper tears down services and
+        // restores the adapter. Render the progress message before waiting for it.
+        lv_refr_now(nullptr);
         evil_portal_message_ = stop_evil_portal_and_restore_monitor();
         evil_portal_view_ = EvilPortalView::Review;
         evil_portal_generation_.set(evil_portal_generation_.value() + 1); return;
@@ -2377,10 +2464,20 @@ void BaseViewModel::evil_portal_back() {
     switch (evil_portal_view_) {
         case EvilPortalView::Ssid: evil_portal_view_ = EvilPortalView::Source; break;
         case EvilPortalView::Security: evil_portal_view_ = EvilPortalView::Ssid; break;
-        case EvilPortalView::Channel: evil_portal_view_ = EvilPortalView::Security; break;
+        case EvilPortalView::Channel:
+            if (evil_portal_karma_ && evil_portal_from_probe_) {
+                probe_requests_from_karma_ = true;
+                model_.set_current_page(model::AppPage::WifiScan);
+                wifi_view_ = 21; wifi_scan_details_expanded_ = true;
+                publish_navigation(); publish_wifi_scan();
+                return;
+            }
+            evil_portal_view_ = evil_portal_karma_ ? EvilPortalView::Source : EvilPortalView::Security;
+            break;
         case EvilPortalView::Html: evil_portal_view_ = EvilPortalView::Channel; break;
         case EvilPortalView::Review: evil_portal_view_ = EvilPortalView::Html; break;
         case EvilPortalView::Source:
+            if (evil_portal_karma_) { show_dashboard_page(); return; }
             if (evil_portal_from_ap_ && wifi_scan_detail_index_ < wifi_networks_.size()) {
                 stop_evil_portal_and_restore_monitor();
                 wifi_view_ = 4; wifi_operation_index_ = 7; wifi_scan_details_expanded_ = true;
@@ -3088,7 +3185,7 @@ void BaseViewModel::marauder_menu_activate() {
             show_station_inventory_page();
             break;
         case model::MarauderMenuAction::OpenProbeRequests:
-            show_probe_requests_page();
+            show_probe_requests_page(false);
             break;
         case model::MarauderMenuAction::OpenReconSessions:
             show_recon_sessions_page();
@@ -3098,6 +3195,9 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case model::MarauderMenuAction::OpenChannelSwitch:
             show_csa_page();
+            break;
+        case model::MarauderMenuAction::OpenKarma:
+            show_karma_page();
             break;
         case model::MarauderMenuAction::OpenEvilPortal:
             show_evil_portal_page();
@@ -4075,6 +4175,17 @@ bool BaseViewModel::resume_wifi_capture_for_target(int return_view) {
 }
 
 void BaseViewModel::toggle_wifi_scan_details() {
+    if (wifi_view_ == 21) {
+        if (probe_request_cursor_ >= probe_requests_.size()) return;
+        const auto& request = probe_requests_[probe_request_cursor_];
+        if (request.wildcard || request.raw_ssid.empty() || request.raw_ssid.size() > 32) {
+            wifi_scan_error_ = "Select a named probe request (1 to 32 bytes)";
+            publish_wifi_scan();
+            return;
+        }
+        show_karma_probe_target(probe_request_cursor_);
+        return;
+    }
     if (wifi_view_ == 19) {
         if (csa_selected_.size() < wifi_networks_.size()) csa_selected_.resize(wifi_networks_.size(), false);
         if (csa_cursor_ == 0) prepare_csa(false);
@@ -4226,7 +4337,12 @@ void BaseViewModel::toggle_wifi_scan_details() {
 }
 
 void BaseViewModel::wifi_back() {
-    if (wifi_view_ == 21 || (wifi_view_ == 8 && station_inventory_entry_)) { show_dashboard_page(); return; }
+    if (wifi_view_ == 21) {
+        if (probe_requests_from_karma_) show_karma_page();
+        else show_dashboard_page();
+        return;
+    }
+    if (wifi_view_ == 8 && station_inventory_entry_) { show_dashboard_page(); return; }
     if (wifi_view_ == 23) { wifi_view_ = 22; publish_wifi_scan(); return; }
     if (wifi_view_ == 22) { station_global_action_ = false; wifi_view_ = 8; publish_wifi_scan(); return; }
     if (wifi_view_ == 19) { show_dashboard_page(); return; }
@@ -4401,11 +4517,12 @@ void BaseViewModel::show_station_inventory_page() {
     } else wifi_scan_error_.clear();
     publish_wifi_scan();
 }
-void BaseViewModel::show_probe_requests_page() {
+void BaseViewModel::show_probe_requests_page(bool from_karma) {
     if (wifi_scan_running_) stop_wifi_capture();
     deauth_entry_ = false; csa_entry_ = false; raw_session_ = false;
     remote_session_ = false; pineapple_session_ = false;
     station_inventory_entry_ = false; probe_request_cursor_ = 0;
+    probe_requests_from_karma_ = from_karma;
     wifi_view_ = 21; wifi_scan_details_expanded_ = true;
     model_.set_current_page(model::AppPage::WifiScan);
     publish_navigation();
@@ -4495,10 +4612,27 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                     }
                 } else if (event.kind == platform::evil_portal::EventKind::ClientCount) {
                     self->evil_portal_connected_clients_ = event.connected_clients;
-                } else self->evil_portal_message_ = event.value;
+                } else {
+                    self->evil_portal_message_ = event.value;
+                    if (self->evil_portal_karma_ &&
+                        event.kind == platform::evil_portal::EventKind::Status &&
+                        event.name == "RUNNING" && !self->evil_portal_runtime_started_) {
+                        self->evil_portal_started_tick_ = lv_tick_get();
+                        self->evil_portal_runtime_started_ = true;
+                    }
+                }
             }
             if (!events.empty())
                 self->evil_portal_generation_.set(self->evil_portal_generation_.value() + 1);
+            if (self->evil_portal_karma_ &&
+                (self->evil_portal_view_ == EvilPortalView::Live ||
+                 self->evil_portal_view_ == EvilPortalView::LiveDetail)) {
+                const auto remaining = self->evil_portal_seconds_remaining();
+                if (remaining != self->evil_portal_last_remaining_) {
+                    self->evil_portal_last_remaining_ = remaining;
+                    self->evil_portal_generation_.set(self->evil_portal_generation_.value() + 1);
+                }
+            }
         }
         if (!self->evil_portal_session_.active() &&
             (self->evil_portal_view_ == EvilPortalView::Live ||

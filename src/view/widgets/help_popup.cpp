@@ -239,18 +239,25 @@ void HelpPopup::update_rows(model::AppPage page) {
     const bool wardrive_files = page == model::AppPage::WardriveFiles;
     const bool portal_files = page == model::AppPage::PortalFiles;
     const bool evil_portal = page == model::AppPage::EvilPortal;
+    const bool karma = evil_portal && view_model_.evil_portal_karma();
     const bool portal_credentials = page == model::AppPage::PortalCredentials;
     const bool maps = page == model::AppPage::MapPacks;
     const bool remote = page == model::AppPage::RemoteId;
     const bool bluetooth = page == model::AppPage::BluetoothCapture;
-    const char* badge = evil_portal ? "EVIL PORTAL" : portal_credentials ? "PORTAL CAPTURES" :
+    const char* badge = karma ? "KARMA" : evil_portal ? "EVIL PORTAL" : portal_credentials ? "PORTAL CAPTURES" :
         bluetooth ? "BLUETOOTH" : remote ? "REMOTE ID" : maps ? "MAPS" :
         portal_files ? "PORTAL HTML" : wardrive_files ? "WARDRIVE LOGS" : pcap ? "CAPTURES" : traffic ? "MONITOR" : list ? "MENU" :
         radios ? "RADIO SETUP" : adapters ? "ADAPTERS" : raw_capture ? "RAW FRAMES" :
         wifi_scan ? "WIFI DISCOVER" : diagnostics ? "SYSTEM INFO" : "MENU";
     std::vector<HelpRow> entries;
     const auto use = [&](const auto& source) { entries.assign(source.begin(), source.end()); };
-    if (evil_portal) {
+    if (karma) {
+        entries = {{"F / X", "Browse probe SSIDs, channels, or HTML"},
+                   {"ENTER", "Select, explicitly start, or open capture"},
+                   {"ESC", "Back one step or stop and restore radio"},
+                   {"LIMIT", "Open AP stops automatically after 5 minutes"},
+                   {"SCOPE", "Authorized test devices only"}};
+    } else if (evil_portal) {
         entries = {{"F / X", "Browse choices"}, {"ENTER", "Select, continue, start, or stop"},
                    {"TYPE", "Enter SSID or WPA2 password"}, {"BACKSPACE", "Remove last character"},
                    {"ESC", "Cancel, stop, or go back"}};
@@ -303,7 +310,9 @@ void HelpPopup::update_rows(model::AppPage page) {
                 break;
             case 21:
                 badge = "PROBE REQUESTS";
-                entries = {{"F / X", "Browse requests"}, {"D", "Start a new scan"},
+                entries = {{"F / X", "Browse requests"},
+                           {"ENTER", "Open selected named SSID in Karma"},
+                           {"D", "Start a new scan"},
                            {"V", "Save observed lists"}, {"P", "Start / stop PCAP"},
                            {"ESC", "Back to menu"}};
                 break;
