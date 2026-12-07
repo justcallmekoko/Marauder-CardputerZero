@@ -12,6 +12,7 @@ inline constexpr unsigned kMaxAttackSeconds = 300;
 inline constexpr unsigned kMaxAttackFrames = 4096;
 inline constexpr unsigned kHandshakeAttackFrames = 1440;
 inline constexpr int kMonitorRequestTimeoutMs = 3000;
+inline constexpr unsigned kHandshakeArmDeadlineMarginMs = kMonitorRequestTimeoutMs + 500;
 inline constexpr int kMonitorStartupTimeoutMs = 3000;
 inline constexpr int kMonitorReapGraceMs = 500;
 // Longest attack worker path is tune + begin + cleanup (3 requests).
@@ -44,8 +45,13 @@ public:
     std::string stop();
     std::string tune(unsigned mhz);
     std::string begin_attack(unsigned seconds, unsigned frame_budget);
+    std::string begin_handshake();
+    std::string renew_handshake();
+    std::string finish_handshake();
     std::string end_attack();
     std::string deauthenticate(const std::string& bssid, const std::string& target, unsigned rounds = 3);
+    std::string handshake_deauthenticate(const std::string& bssid, const std::string& target,
+                                         unsigned rounds = 3);
     std::string channel_switch(const std::string& bssid, const std::string& ssid,
                                unsigned source_frequency_mhz, unsigned target_frequency_mhz,
                                unsigned beacon_interval, unsigned capability, unsigned rounds = 3);

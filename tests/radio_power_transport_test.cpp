@@ -81,10 +81,21 @@ void test_all_commands_share_transport() {
                     [](auto& session) { return session.tune(2412); });
     expect_exchange("BEGIN_ATTACK 300 4096\n", "ATTACK READY\n", "ATTACK READY",
                     [](auto& session) { return session.begin_attack(300, 4096); });
+    expect_exchange("BEGIN_HANDSHAKE 120 1440\n", "ATTACK 120 1440\n", "ATTACK 120 1440",
+                    [](auto& session) { return session.begin_handshake(); });
+    expect_exchange("RENEW_HANDSHAKE 120 1440\n", "ATTACK 120 1440\n", "ATTACK 120 1440",
+                    [](auto& session) { return session.renew_handshake(); });
+    expect_exchange("FINISH_HANDSHAKE\n", "ATTACK ENDED\n", "ATTACK ENDED",
+                    [](auto& session) { return session.finish_handshake(); });
     expect_exchange("END_ATTACK\n", "ATTACK ENDED\n", "ATTACK ENDED",
                     [](auto& session) { return session.end_attack(); });
     expect_exchange("DEAUTH 02:00:00:00:00:01 ff:ff:ff:ff:ff:ff 3\n", "SENT 6\n", "SENT 6",
                     [](auto& session) { return session.deauthenticate("02:00:00:00:00:01", "FF:FF:FF:FF:FF:FF", 3); });
+    expect_exchange("HANDSHAKE_DEAUTH 02:00:00:00:00:01 02:00:00:00:00:02 3\n",
+                    "SENT 6\n", "SENT 6", [](auto& session) {
+                        return session.handshake_deauthenticate("02:00:00:00:00:01",
+                                                                "02:00:00:00:00:02", 3);
+                    });
     expect_exchange("CSA 02:00:00:00:00:01 2412 2437 100 1 74657374 3\n", "SENT 12\n", "SENT 12",
                     [](auto& session) { return session.channel_switch("02:00:00:00:00:01", "test", 2412, 2437, 100, 1, 3); });
 

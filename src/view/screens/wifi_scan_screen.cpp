@@ -507,7 +507,9 @@ void WifiScanScreen::render() {
                   probe_list ? "F/X Browse  Enter Karma  D Scan  Esc Back" :
                   handshake_targets ? "F/X Browse  Enter Review  Esc AP" :
                   handshake_confirm ? (vm.handshake_finished() ? "Enter Back  Esc AP" : vm.handshake_running() ?
-                      (std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" :
+                      (std::string(vm.attack_state_label()) == "DEAUTH PAUSED" ? "Press Enter to re-arm • Esc Stop" :
+                       std::string(vm.attack_state_label()) == "RE-ARMING" ? "Re-arming  Esc Stop" :
+                       std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" :
                        std::string(vm.attack_state_label()) == "RUNNING" || std::string(vm.attack_state_label()) == "SWITCHING" ?
                            (vm.handshake_target_total() > 1 ? "F/X Station  Esc Stop" : "Esc Stop") : "Esc Stop") :
                       "Enter Start  Esc Target") :

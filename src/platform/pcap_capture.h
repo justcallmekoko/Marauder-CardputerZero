@@ -43,6 +43,12 @@ struct HandshakeCoherence {
 enum class HandshakeDecision { Continue, Error, Complete, Timeout };
 HandshakeDecision handshake_decision(bool failed, bool complete, unsigned elapsed_seconds,
                                      unsigned limit_seconds = 120);
+enum class HandshakeArmDecision { Continue, Pause, Error, Complete };
+HandshakeArmDecision handshake_arm_decision(bool failed, bool complete, std::uint64_t accepted_frames,
+                                             unsigned granted_frames, unsigned elapsed_seconds,
+                                             unsigned granted_seconds = 120);
+bool handshake_arm_deadline_safe(unsigned elapsed_ms, unsigned granted_seconds,
+                                 unsigned margin_ms) noexcept;
 HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t length,
                                               const Filter& filter);
 

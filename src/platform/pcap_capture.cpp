@@ -201,10 +201,26 @@ void HandshakeCoherence::observe(const HandshakeObservation& observation) {
 
 HandshakeDecision handshake_decision(bool failed, bool complete, unsigned elapsed_seconds,
                                      unsigned limit_seconds) {
+    (void)elapsed_seconds;
+    (void)limit_seconds;
     if (failed) return HandshakeDecision::Error;
     if (complete) return HandshakeDecision::Complete;
-    if (elapsed_seconds >= limit_seconds) return HandshakeDecision::Timeout;
     return HandshakeDecision::Continue;
+}
+
+HandshakeArmDecision handshake_arm_decision(bool failed, bool complete, std::uint64_t accepted_frames,
+                                             unsigned granted_frames, unsigned elapsed_seconds,
+                                             unsigned granted_seconds) {
+    if (failed) return HandshakeArmDecision::Error;
+    if (complete) return HandshakeArmDecision::Complete;
+    if (accepted_frames >= granted_frames || elapsed_seconds >= granted_seconds)
+        return HandshakeArmDecision::Pause;
+    return HandshakeArmDecision::Continue;
+}
+
+bool handshake_arm_deadline_safe(unsigned elapsed_ms, unsigned granted_seconds,
+                                 unsigned margin_ms) noexcept {
+    return std::uint64_t(elapsed_ms) + margin_ms < std::uint64_t(granted_seconds) * 1000u;
 }
 
 std::vector<FileInfo> list_files() {

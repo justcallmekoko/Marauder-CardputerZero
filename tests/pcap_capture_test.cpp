@@ -10,10 +10,20 @@
 
 int main() {
     using platform::pcap::HandshakeDecision;
+    using platform::pcap::HandshakeArmDecision;
     assert(platform::pcap::handshake_decision(false, false, 119) == HandshakeDecision::Continue);
-    assert(platform::pcap::handshake_decision(false, false, 120) == HandshakeDecision::Timeout);
+    assert(platform::pcap::handshake_decision(false, false, 120) == HandshakeDecision::Continue);
+    assert(platform::pcap::handshake_decision(false, false, 3600) == HandshakeDecision::Continue);
     assert(platform::pcap::handshake_decision(false, true, 120) == HandshakeDecision::Complete);
     assert(platform::pcap::handshake_decision(true, true, 120) == HandshakeDecision::Error);
+    assert(platform::pcap::handshake_arm_decision(false, false, 1439, 1440, 119) == HandshakeArmDecision::Continue);
+    assert(platform::pcap::handshake_arm_decision(false, false, 1440, 1440, 119) == HandshakeArmDecision::Pause);
+    assert(platform::pcap::handshake_arm_decision(false, false, 0, 1440, 120) == HandshakeArmDecision::Pause);
+    assert(platform::pcap::handshake_arm_decision(false, true, 1440, 1440, 120) == HandshakeArmDecision::Complete);
+    assert(platform::pcap::handshake_arm_decision(true, true, 1440, 1440, 120) == HandshakeArmDecision::Error);
+    assert(platform::pcap::handshake_arm_deadline_safe(116499, 120, 3500));
+    assert(!platform::pcap::handshake_arm_deadline_safe(116500, 120, 3500));
+    assert(!platform::pcap::handshake_arm_deadline_safe(119999, 120, 3500));
     const auto path = std::filesystem::temp_directory_path() / "marauder-pcap-writer-test.pcap";
     const std::array<uint8_t, 4> frame{{0, 0, 4, 0}};
     platform::pcap::Writer writer;

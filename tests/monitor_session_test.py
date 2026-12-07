@@ -82,7 +82,7 @@ assert module.parse_csa_request(
 )[1] == b""
 
 # Sustained sessions are helper-bounded by canonical protocol fields, wall time,
-# per-window budget, and a lifetime budget that cannot be reset by END/BEGIN.
+# and a per-arm budget. A completed END permits a fresh explicit bounded arm.
 assert module.parse_attack_begin(b"BEGIN_ATTACK 300 4096\n") == (300, 4096)
 for invalid in (b"BEGIN_ATTACK 030 12\n", b"BEGIN_ATTACK 1 00\n",
                 b"BEGIN_ATTACK +1 2\n", b"BEGIN_ATTACK 1 2 extra\n"):
@@ -119,7 +119,6 @@ clock[0] = 200.0
 limiter.end()
 assert limiter.begin(300, 6) == (200, 6)
 limiter.charge(6)
-assert limiter.lifetime_remaining == module.MAX_HELPER_ATTACK_FRAMES - 18
 try:
     limiter.charge(1)
     raise AssertionError("window budget reset accepted")
@@ -146,33 +145,91 @@ except ValueError as error:
     assert str(error) == "Attack window expired"
 
 clock[0] = 1000.0
-time_limited = module.AttackLimiter(lambda: clock[0])
-assert time_limited.begin(300, 1) == (300, 1)
-clock[0] += 125.0
-time_limited.end()
-assert time_limited.begin(300, 1) == (175, 1)
-clock[0] += 175.0
-try:
-    time_limited.begin(1, 1)
-    raise AssertionError("helper-lifetime time allowance reset by restart")
-except ValueError as error:
-    assert str(error) == "Attack time exhausted"
-
-clock[0] = 2000.0
-frame_limited = module.AttackLimiter(lambda: clock[0])
-assert frame_limited.begin(1, 4096) == (1, 4096)
-frame_limited.charge(4090)
-frame_limited.end()
-frame_limited.charge(module.LEGACY_TRANSMIT_FRAMES)
-assert frame_limited.begin(1, 4096) == (1, 4006)
+ordinary = module.AttackLimiter(lambda: clock[0])
+assert ordinary.begin(300, 4096) == (300, 4096)
+ordinary.charge(4096)
+ordinary.end()
 clock[0] += module.MIN_ATTACK_BURST_INTERVAL
-frame_limited.charge(4006)
-frame_limited.end()
+assert ordinary.begin(300, 4096) == (300, 4096)
+ordinary.charge(4096)
+ordinary.end()
 try:
-    frame_limited.begin(1, 1)
-    raise AssertionError("helper-lifetime frame allowance reset by restart")
+    ordinary.begin(1, 1)
+    raise AssertionError("ordinary lifetime frame budget renewed")
 except ValueError as error:
     assert str(error) == "Transmit budget exhausted"
+
+clock[0] = 2000.0
+handshake = module.AttackLimiter(lambda: clock[0])
+for wrong in ((119, 1440), (120, 1439), (121, 1440)):
+    try:
+        handshake.begin_handshake(*wrong)
+        raise AssertionError("wrong handshake limits accepted")
+    except ValueError as error:
+        assert str(error) == "Invalid handshake window"
+try:
+    handshake.begin_handshake(120, 1440, renew=True)
+    raise AssertionError("renew accepted before initial handshake grant")
+except ValueError as error:
+    assert str(error) == "Handshake END required"
+assert handshake.begin_handshake(120, 1440) == (120, 1440)
+try:
+    handshake.begin(1, 1)
+    raise AssertionError("ordinary grant entered active handshake session")
+except ValueError as error:
+    assert str(error) == "Handshake session active"
+for command in ("deauth", "csa"):
+    try:
+        handshake.charge(1, command)
+        raise AssertionError("generic transmit exploited active handshake grant")
+    except ValueError as error:
+        assert str(error) == "Handshake command required"
+try:
+    handshake.begin_handshake(120, 1440, renew=True)
+    raise AssertionError("overlapping handshake renewal accepted")
+except ValueError as error:
+    assert str(error) == "Attack window already active"
+clock[0] += 120.0
+try:
+    handshake.charge(1, "handshake_deauth")
+    raise AssertionError("expired handshake burst accepted")
+except ValueError as error:
+    assert str(error) == "Attack window expired"
+try:
+    handshake.begin_handshake(120, 1440, renew=True)
+    raise AssertionError("passive expiry renewed without END")
+except ValueError as error:
+    assert str(error) == "Attack window already active"
+handshake.end()
+try:
+    handshake.begin(1, 1)
+    raise AssertionError("ordinary grant entered paused handshake session")
+except ValueError as error:
+    assert str(error) == "Handshake session active"
+for command in ("deauth", "csa"):
+    try:
+        handshake.charge(1, command)
+        raise AssertionError("generic transmit exploited paused handshake session")
+    except ValueError as error:
+        assert str(error) == "Handshake command required"
+try:
+    handshake.charge(1, "handshake_deauth")
+    raise AssertionError("dedicated transmit used while handshake paused")
+except ValueError as error:
+    assert str(error) == "Handshake arm inactive"
+for _ in range(8):
+    assert handshake.begin_handshake(120, 1440, renew=True) == (120, 1440)
+    handshake.charge(1440, "handshake_deauth")
+    handshake.end()
+    clock[0] += module.MIN_ATTACK_BURST_INTERVAL
+try:
+    handshake.begin_handshake(120, 1440)
+    raise AssertionError("initial handshake command reused as renewal")
+except ValueError as error:
+    assert str(error) == "Handshake already initialized"
+handshake.finish_handshake()
+assert handshake.begin_handshake(120, 1440) == (120, 1440)
+handshake.finish_handshake()
 
 for seconds, frames in ((301, 1), (1, 4097), (0, 1), (1, 0)):
     bounded = module.AttackLimiter(lambda: 0.0)

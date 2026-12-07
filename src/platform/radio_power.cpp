@@ -244,6 +244,21 @@ std::string MonitorSession::begin_attack(unsigned seconds, unsigned frame_budget
                         std::to_string(frame_budget) + "\n");
 }
 
+std::string MonitorSession::begin_handshake() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return request_line("BEGIN_HANDSHAKE 120 1440\n");
+}
+
+std::string MonitorSession::renew_handshake() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return request_line("RENEW_HANDSHAKE 120 1440\n");
+}
+
+std::string MonitorSession::finish_handshake() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return request_line("FINISH_HANDSHAKE\n");
+}
+
 std::string MonitorSession::end_attack() {
     std::lock_guard<std::mutex> lock(mutex_);
     return request_line("END_ATTACK\n");
@@ -263,6 +278,28 @@ std::string MonitorSession::deauthenticate(const std::string& bssid, const std::
         (station != "ff:ff:ff:ff:ff:ff" && !platform::wireless::valid_unicast_mac(station)) ||
         rounds < 1 || rounds > 3) return "Invalid deauth request";
     const auto command = "DEAUTH " + ap + " " + station + " " + std::to_string(rounds) + "\n";
+#if USE_DESKTOP
+    if (channel_ < 0) return "Transmit request unavailable";
+#endif
+    return request_line(command);
+}
+
+std::string MonitorSession::handshake_deauthenticate(const std::string& bssid,
+                                                      const std::string& target, unsigned rounds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto ap = bssid;
+    auto station = target;
+    const auto lower = [](std::string& value) {
+        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+    };
+    lower(ap); lower(station);
+    if (!platform::wireless::valid_unicast_mac(ap) ||
+        !platform::wireless::valid_unicast_mac(station) || rounds < 1 || rounds > 3)
+        return "Invalid deauth request";
+    const auto command = "HANDSHAKE_DEAUTH " + ap + " " + station + " " +
+                         std::to_string(rounds) + "\n";
 #if USE_DESKTOP
     if (channel_ < 0) return "Transmit request unavailable";
 #endif

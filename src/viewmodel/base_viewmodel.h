@@ -61,7 +61,7 @@ class BaseViewModel {
 public:
     enum class FoxTarget { None, AccessPoint, Station, Aircraft, Pineapple };
     enum class AttackKind { None, Deauth, Csa, Handshake };
-    enum class AttackState { Starting, Running, Stopping, Stopped, Timeout, Error };
+    enum class AttackState { Starting, Running, Pausing, WaitingRearm, Rearming, Stopping, Stopped, Timeout, Error };
     enum class ApOperation : std::size_t {
         Information, Clients, Traffic, Deauth, Csa, Handshake, Pcap, Fox, EvilPortal, Count
     };
@@ -633,6 +633,7 @@ public:
     int handshake_channel() const { return handshake_channel_; }
     bool handshake_finished() const { return handshake_finished_; }
     bool handshake_running() const { return attack_kind_ == AttackKind::Handshake && attack_active(); }
+    bool handshake_waiting_rearm() const { return attack_kind_ == AttackKind::Handshake && attack_state_ == AttackState::WaitingRearm; }
     unsigned handshake_seen_mask() const { return pcap_capture_.handshake_seen_mask(); }
     bool handshake_complete() const { return pcap_capture_.handshake_complete(); }
     std::uint64_t handshake_beacons() const { return pcap_capture_.beacons(); }
@@ -652,7 +653,8 @@ public:
     bool csa_running() const { return attack_kind_ == AttackKind::Csa && attack_active(); }
     bool attack_active() const {
         return attack_state_ == AttackState::Starting || attack_state_ == AttackState::Running ||
-               attack_state_ == AttackState::Stopping;
+               attack_state_ == AttackState::Pausing || attack_state_ == AttackState::WaitingRearm ||
+               attack_state_ == AttackState::Rearming || attack_state_ == AttackState::Stopping;
     }
     const char* attack_state_label() const;
     const auto& wifi_feed_frames() const { return wifi_feed_frames_; }
@@ -723,11 +725,14 @@ private:
     void prepare_csa_target();
     void execute_csa();
     void launch_attack_start(unsigned frequency_mhz);
+    void launch_handshake_rearm();
     void launch_attack_burst();
+    void launch_handshake_pause_end();
     void launch_attack_end();
     void launch_attack_recovery(const std::string& failure);
     void update_attack_session();
     void request_attack_stop(const std::string& reason);
+    void request_handshake_pause(const std::string& reason);
     void finish_attack_session(AttackState state, const std::string& detail = {});
     std::string attack_progress() const;
     bool attack_reply_poisoned(const std::string& reply) const;
@@ -1046,12 +1051,13 @@ private:
     bool csa_sent_{};
     bool csa_entry_{};
     bool csa_from_operations_{};
-    enum class AttackTask { Start, Burst, End, Recover };
+    enum class AttackTask { Start, Rearm, Burst, PauseEnd, End, Recover };
     struct AttackTaskResult {
         AttackTask task{AttackTask::Burst};
         std::string reply;
         std::string cleanup_reply;
         unsigned expected{};
+        std::uint64_t session_epoch{};
         unsigned granted_seconds{};
         unsigned granted_frames{};
         bool monitor_restarted{};
@@ -1068,9 +1074,12 @@ private:
     std::vector<platform::wireless::CsaTarget> attack_csa_targets_;
     std::size_t attack_target_index_{};
     uint64_t attack_accepted_{};
+    uint64_t attack_arm_accepted_{};
+    std::uint64_t attack_session_epoch_{};
     unsigned attack_granted_seconds_{300}, attack_granted_frames_{platform::kMaxAttackFrames};
     uint32_t attack_started_tick_{}, attack_last_burst_tick_{};
     bool attack_monitor_app_owned_{};
+    bool handshake_grant_active_{};
     std::string wifi_feed_target_;
     int wifi_feed_frequency_{};
     bool wifi_feed_station_{};
