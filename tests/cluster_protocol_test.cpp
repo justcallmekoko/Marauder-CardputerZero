@@ -23,7 +23,7 @@ int main() {
 
     const auto air = make_air_frame(pager, Broadcast, request.data(), request.size(), 7, 0x12345678);
     assert(air.size() == 12 + 24 + 15 + request.size());
-    assert(air[2] == 12 && air[12] == 0xd0 && air[36] == 0x7f);
+    assert(air[2] == 12 && air[10] == 0x08 && air[12] == 0xd0 && air[36] == 0x7f);
     AirFrame decoded;
     assert(parse_air_frame(air.data(), air.size(), decoded));
     assert(decoded.source == pager && decoded.destination == Broadcast);

@@ -107,6 +107,7 @@ std::vector<uint8_t> make_air_frame(const Mac& source, const Mac& destination,
     out[2] = 12;
     out[4] = 0x04; out[5] = 0x80; // Radiotap: rate and TX flags.
     out[8] = 2; // 1 Mbps, matching the Pager's ESP-NOW transport.
+    out[10] = 0x08; // TX_NOACK: do not let monitor injection wait for MAC ACK.
     auto* dot11 = out.data() + 12;
     dot11[0] = 0xd0;
     std::copy(destination.begin(), destination.end(), dot11 + 4);
