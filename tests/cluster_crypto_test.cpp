@@ -40,6 +40,13 @@ int main() {
     assert(decrypt_secure_action(packet.data() + 12, packet.size() - 12, key, body));
     assert(body.size() == 15 + sizeof(payload));
     assert(std::equal(body.begin() + 15, body.end(), std::begin(payload)));
+    AirFrame parsed;
+    assert(!parse_air_frame(packet.data(), packet.size(), parsed));
+    assert(parse_air_frame(packet.data(), packet.size(), parsed, &key));
+    assert(parsed.protected_frame && parsed.source == source &&
+           parsed.destination == destination &&
+           parsed.packet_number == 0x010203040506 &&
+           std::equal(parsed.payload.begin(), parsed.payload.end(), std::begin(payload)));
 
     packet.back() ^= 0x01;
     assert(!decrypt_secure_action(packet.data() + 12, packet.size() - 12, key, body));
@@ -49,6 +56,7 @@ int main() {
     assert(derive_lmk("wrong-key", wrong));
     assert(!decrypt_secure_action(packet.data() + 12, packet.size() - 12, wrong, body));
     assert(body.empty());
+    assert(!parse_air_frame(packet.data(), packet.size(), parsed, &wrong));
     assert(make_secure_air_frame(source, destination, payload, sizeof(payload),
                                  1, 0, 0, key).empty());
 }

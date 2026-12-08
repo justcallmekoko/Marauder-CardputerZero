@@ -10,7 +10,8 @@ bool external_capability(const std::string& text) {
 }
 }
 
-Core::Core(Mac mac, uint64_t session) : mac_(mac), session_(session ? session : 1) {}
+Core::Core(Mac mac, uint64_t session, bool encryption)
+    : mac_(mac), session_(session ? session : 1), encryption_(encryption) {}
 
 void Core::restore_receipts(const std::vector<DurableReceipt>& receipts) {
     receipts_.clear();
@@ -65,16 +66,19 @@ void Core::topology_changed() {
     }
 }
 
-void Core::send(const Mac& destination, const uint8_t* data, std::size_t length) {
+void Core::send(const Mac& destination, const uint8_t* data, std::size_t length,
+                bool force_plaintext) {
     if (!data || !length || length > 250) return;
     if (outbound_.size() == 256) outbound_.pop_front();
-    outbound_.push_back({destination, std::vector<uint8_t>(data, data + length)});
+    const auto* node = find(destination);
+    outbound_.push_back({destination, std::vector<uint8_t>(data, data + length),
+                         node && node->secure && !force_plaintext});
 }
 
 void Core::send_legacy(const Mac& destination, LegacyType type, uint32_t counter,
-                       const std::string& text) {
+                       const std::string& text, bool force_plaintext) {
     const auto message = make_legacy(type, counter, text);
-    send(destination, message.data(), message.size());
+    send(destination, message.data(), message.size(), force_plaintext);
 }
 
 void Core::acknowledge(const Mac& destination, Delivery::RecordId id, Delivery::Status status) {
@@ -138,6 +142,16 @@ void Core::receive(const AirFrame& frame, uint32_t now) {
     const auto* data = frame.payload.data();
     const auto length = frame.payload.size();
     const auto type = data[4];
+    if (encryption_) {
+        if (type == static_cast<uint8_t>(LegacyType::CoreRequest)) {
+            if (frame.protected_frame) return;
+        } else {
+            auto* secure_node = find(frame.source);
+            if (!secure_node || !secure_node->secure || !frame.protected_frame ||
+                frame.packet_number <= secure_node->rx_pn) return;
+            secure_node->rx_pn = frame.packet_number;
+        }
+    } else if (frame.protected_frame) return;
     if (type == ClusterControl::Applied) {
         ClusterControl::Message applied;
         auto* node = find(frame.source);
@@ -184,10 +198,14 @@ void Core::receive(const AirFrame& frame, uint32_t now) {
     LegacyMessage legacy;
     if (!parse_legacy(data, length, legacy)) return;
     if (legacy.type == LegacyType::CoreRequest || legacy.type == LegacyType::Heartbeat) {
-        const bool external = external_capability(legacy.text);
+        const bool external = !encryption_ && external_capability(legacy.text);
         auto* node = touch(frame.source, now, frame.rssi,
                            legacy.type == LegacyType::Heartbeat, external);
         if (!node) return;
+        if (legacy.type == LegacyType::CoreRequest && encryption_) {
+            node->secure = true;
+            node->rx_pn = 0;
+        }
         ClusterControl::Capability capability;
         if (ClusterControl::decodeCapability(
                 reinterpret_cast<const uint8_t*>(legacy.text.data()), legacy.text.size(), capability)) {
@@ -201,7 +219,7 @@ void Core::receive(const AirFrame& frame, uint32_t now) {
             node->ble_capable = capability.ble;
         }
         if (legacy.type == LegacyType::CoreRequest)
-            send_legacy(frame.source, LegacyType::CoreReply, 0, "DELIVERY=2");
+            send_legacy(frame.source, LegacyType::CoreReply, 0, "DELIVERY=2", encryption_);
         if (node->active && !external) assign(*node, now);
         return;
     }

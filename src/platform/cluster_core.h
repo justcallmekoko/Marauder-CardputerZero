@@ -16,6 +16,7 @@ namespace platform::cluster {
 struct Outbound {
     Mac destination{};
     std::vector<uint8_t> payload;
+    bool encrypted{};
 };
 
 struct PendingRecord {
@@ -36,7 +37,7 @@ struct NodeView {
 // ticket IDs; the Core never acknowledges a v2 record as persisted before then.
 class Core {
 public:
-    Core(Mac mac, uint64_t session);
+    Core(Mac mac, uint64_t session, bool encryption = false);
     void receive(const AirFrame& frame, uint32_t now_ms);
     void service(uint32_t now_ms);
     bool take_outbound(Outbound& frame);
@@ -50,7 +51,8 @@ public:
 private:
     struct Node {
         Mac mac{};
-        bool used{}, active{}, external_6g{}, applied{}, control{}, ble_capable{};
+        bool used{}, active{}, external_6g{}, applied{}, control{}, ble_capable{}, secure{};
+        uint64_t rx_pn{};
         uint32_t last_seen{}, last_assignment{}, observations{};
         int rssi{-128};
         uint8_t first{}, last{}, index{}, count{};
@@ -60,6 +62,7 @@ private:
     struct Receipt { Mac source{}; Delivery::RecordId id{}; Delivery::Status status{}; };
     Mac mac_{};
     uint64_t session_{};
+    bool encryption_{};
     uint8_t topology_version_{};
     uint32_t control_generation_{};
     Mac ble_owner_{};
@@ -76,9 +79,10 @@ private:
     Node* touch(const Mac& mac, uint32_t now, int rssi, bool join, bool external);
     void topology_changed();
     void assign(Node& node, uint32_t now);
-    void send(const Mac& destination, const uint8_t* data, std::size_t length);
+    void send(const Mac& destination, const uint8_t* data, std::size_t length,
+              bool force_plaintext = false);
     void send_legacy(const Mac& destination, LegacyType type, uint32_t counter,
-                     const std::string& text = {});
+                     const std::string& text = {}, bool force_plaintext = false);
     void acknowledge(const Mac& destination, Delivery::RecordId id, Delivery::Status status);
 };
 

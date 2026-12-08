@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "cluster_protocol.h"
+#include "cluster_crypto.h"
 #include "c5_protocol/DeliveryObservation.h"
 
 #include <algorithm>
@@ -50,7 +51,8 @@ std::string mac_string(const Mac& mac) {
     return text;
 }
 
-bool parse_air_frame(const uint8_t* bytes, std::size_t length, AirFrame& frame) {
+bool parse_air_frame(const uint8_t* bytes, std::size_t length, AirFrame& frame,
+                     const Lmk* lmk) {
     frame = {};
     if (!bytes || length < 8 || bytes[0] != 0) return false;
     const auto rt_length = le16(bytes + 2);
@@ -85,11 +87,19 @@ bool parse_air_frame(const uint8_t* bytes, std::size_t length, AirFrame& frame) 
     const auto frame_length = length - rt_length - (has_fcs ? 4 : 0);
     if (frame_length < 39 || dot11[0] != 0xd0 || (dot11[1] & 0x03) != 0) return false;
     frame.protected_frame = (dot11[1] & 0x40) != 0;
-    if (frame.protected_frame) return false;
+    if (frame.protected_frame && frame_length >= 32) {
+        const auto* ccmp = dot11 + 24;
+        frame.packet_number = uint64_t(ccmp[0]) | (uint64_t(ccmp[1]) << 8);
+        for (unsigned i = 2; i < 6; ++i)
+            frame.packet_number |= uint64_t(ccmp[i + 2]) << (8 * i);
+    }
     std::copy_n(dot11 + 4, 6, frame.destination.begin());
     std::copy_n(dot11 + 10, 6, frame.source.begin());
-    const auto* body = dot11 + 24;
-    const auto body_length = frame_length - 24;
+    std::vector<uint8_t> decrypted;
+    if (frame.protected_frame &&
+        (!lmk || !decrypt_secure_action(dot11, frame_length, *lmk, decrypted))) return false;
+    const auto* body = frame.protected_frame ? decrypted.data() : dot11 + 24;
+    const auto body_length = frame.protected_frame ? decrypted.size() : frame_length - 24;
     if (body_length < 15 || body[0] != 0x7f ||
         std::memcmp(body + 1, Oui, 3) != 0 || body[8] != 0xdd ||
         body[9] < 5 || body_length < 10u + body[9] ||

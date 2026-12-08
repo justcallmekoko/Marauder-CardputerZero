@@ -626,23 +626,31 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    add_executable(cluster_pn_test tests/cluster_pn_test.cpp src/platform/cluster_pn.cpp)
+    target_include_directories(cluster_pn_test PRIVATE src/platform)
+    add_test(NAME cluster_pn_test COMMAND cluster_pn_test)
     add_executable(cluster_crypto_test tests/cluster_crypto_test.cpp
         src/platform/cluster_protocol.cpp src/platform/cluster_crypto.cpp)
     target_include_directories(cluster_crypto_test PRIVATE src/platform)
     target_link_libraries(cluster_crypto_test PRIVATE OpenSSL::Crypto)
     add_test(NAME cluster_crypto_test COMMAND cluster_crypto_test)
     add_executable(cluster_protocol_test tests/cluster_protocol_test.cpp
-        src/platform/cluster_protocol.cpp)
+        src/platform/cluster_protocol.cpp src/platform/cluster_crypto.cpp)
     target_include_directories(cluster_protocol_test PRIVATE src/platform)
+    target_link_libraries(cluster_protocol_test PRIVATE OpenSSL::Crypto)
     add_test(NAME cluster_protocol_test COMMAND cluster_protocol_test)
     add_executable(cluster_core_test tests/cluster_core_test.cpp
-        src/platform/cluster_protocol.cpp src/platform/cluster_core.cpp)
+        src/platform/cluster_protocol.cpp src/platform/cluster_crypto.cpp
+        src/platform/cluster_core.cpp)
     target_include_directories(cluster_core_test PRIVATE src/platform)
+    target_link_libraries(cluster_core_test PRIVATE OpenSSL::Crypto)
     add_test(NAME cluster_core_test COMMAND cluster_core_test)
     add_executable(cluster_receipts_test tests/cluster_receipts_test.cpp
         src/platform/cluster_receipts.cpp src/platform/cluster_core.cpp
-        src/platform/cluster_protocol.cpp src/platform/gps_log.cpp)
+        src/platform/cluster_protocol.cpp src/platform/cluster_crypto.cpp
+        src/platform/gps_log.cpp)
     target_include_directories(cluster_receipts_test PRIVATE src/platform)
+    target_link_libraries(cluster_receipts_test PRIVATE OpenSSL::Crypto)
     add_test(NAME cluster_receipts_test COMMAND cluster_receipts_test)
     add_executable(recon_list_test tests/recon_list_test.cpp)
     target_include_directories(recon_list_test PRIVATE src/model)

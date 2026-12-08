@@ -149,6 +149,36 @@ int main() {
     }
     assert(first_range && second_range);
 
+    Core secure_core(core_mac, 0x1000, true);
+    secure_core.receive(inbound(node_mac, Broadcast, modern_request.data(),
+                                modern_request.size()), 1000);
+    assert(secure_core.take_outbound(output) && !output.encrypted);
+    assert(parse_legacy(output.payload.data(), output.payload.size(), reply) &&
+           reply.type == LegacyType::CoreReply);
+    secure_core.receive(inbound(node_mac, core_mac, heartbeat.data(), heartbeat.size()), 1001);
+    assert(secure_core.active_nodes() == 0); // No plaintext downgrade after pairing.
+    auto encrypted_heartbeat = inbound(node_mac, core_mac, heartbeat.data(), heartbeat.size());
+    encrypted_heartbeat.protected_frame = true;
+    encrypted_heartbeat.packet_number = 42;
+    secure_core.receive(encrypted_heartbeat, 1002);
+    assert(secure_core.active_nodes() == 1);
+    bool saw_secure_assignment = false;
+    while (secure_core.take_outbound(output)) {
+        assert(output.encrypted);
+        saw_secure_assignment = true;
+    }
+    assert(saw_secure_assignment);
+    secure_core.receive(encrypted_heartbeat, 1003); // Replayed PN is ignored.
+    assert(!secure_core.take_outbound(output));
+
+    auto encrypted_record = inbound(node_mac, core_mac, wire, retry_size);
+    encrypted_record.protected_frame = true;
+    encrypted_record.packet_number = 43;
+    secure_core.receive(encrypted_record, 1004);
+    assert(secure_core.take_record(record));
+    secure_core.complete(record.ticket, Delivery::Status::Persisted);
+    assert(secure_core.take_outbound(output) && output.encrypted);
+
     core.service(21000);
     assert(core.active_nodes() == 1); // Pager uses the legacy 60 second liveness window.
 }

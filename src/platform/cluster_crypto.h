@@ -11,8 +11,6 @@
 
 namespace platform::cluster {
 
-using Lmk = std::array<uint8_t, 16>;
-
 // C5 derives its ESP-NOW LMK from SHA256(shared key + "_lmk"), first 16 bytes.
 bool derive_lmk(const std::string& shared_key, Lmk& lmk);
 

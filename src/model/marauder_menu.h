@@ -78,6 +78,8 @@ enum class MarauderMenuAction {
     CycleWardriveAdapters,
     CycleWardriveMode,
     CycleWardriveLink,
+    CycleClusterEncryption,
+    ClusterKey,
     OpenRadioSetup,
     CycleStorage,
     CycleCache,

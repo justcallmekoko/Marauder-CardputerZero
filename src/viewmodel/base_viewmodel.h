@@ -39,6 +39,8 @@
 #include "recon_session.h"
 #include "app_update.h"
 #include "cluster_core.h"
+#include "cluster_crypto.h"
+#include "cluster_pn.h"
 #include "cluster_receipts.h"
 
 #include <algorithm>
@@ -771,6 +773,8 @@ private:
                               std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
                               bool all_idle, unsigned dwell_ms, unsigned priority,
                               model::WardriveMode mode, std::string link_id,
+                              bool encrypt_c5, platform::cluster::Lmk lmk,
+                              std::string packet_number_path,
                               std::vector<platform::cluster::DurableReceipt> restored_receipts);
     void process_cluster_records();
     std::string start_pcap_capture(platform::pcap::Filter filter);

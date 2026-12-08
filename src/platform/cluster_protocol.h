@@ -11,6 +11,7 @@
 namespace platform::cluster {
 
 using Mac = std::array<uint8_t, 6>;
+using Lmk = std::array<uint8_t, 16>;
 inline constexpr Mac Broadcast{{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
 inline constexpr unsigned ControlChannel = 6;
 inline constexpr unsigned ControlFrequencyMHz = 2437;
@@ -28,6 +29,7 @@ struct AirFrame {
     int rssi{-128};
     bool has_rssi{};
     bool protected_frame{};
+    uint64_t packet_number{};
 };
 
 struct LegacyMessage {
@@ -48,7 +50,8 @@ struct Observation {
 
 bool parse_mac(const std::string& text, Mac& mac);
 std::string mac_string(const Mac& mac);
-bool parse_air_frame(const uint8_t* bytes, std::size_t length, AirFrame& frame);
+bool parse_air_frame(const uint8_t* bytes, std::size_t length, AirFrame& frame,
+                     const Lmk* lmk = nullptr);
 std::vector<uint8_t> make_air_frame(const Mac& source, const Mac& destination,
                                     const uint8_t* payload, std::size_t length,
                                     uint16_t sequence, uint32_t random_value);

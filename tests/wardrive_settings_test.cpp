@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int main() {
@@ -16,6 +17,15 @@ int main() {
         assert(settings.wardrive_all_idle_adapters());
         assert(settings.wardrive_mode() == model::WardriveMode::Auto);
         assert(settings.wardrive_link_id().empty());
+        assert(!settings.cluster_encryption());
+        assert(model::store_credential(model::Credential::ClusterKey, "test-c5-key"));
+        assert(model::credential_saved(model::Credential::ClusterKey));
+        assert(model::load_credential(model::Credential::ClusterKey) == "test-c5-key");
+        struct stat key_info{};
+        const auto key_path = std::filesystem::path(root) /
+                              "marauder-cardputerzero/cluster-shared-key";
+        assert(stat(key_path.c_str(), &key_info) == 0 && (key_info.st_mode & 0777) == 0600);
+        assert(settings.set_cluster_encryption(true));
         assert(settings.cycle_wardrive_dwell() && settings.wardrive_dwell_ms() == 300);
         assert(settings.cycle_wardrive_priority() && settings.wardrive_priority() == 1);
         assert(settings.cycle_wardrive_adapters() && !settings.wardrive_all_idle_adapters());
@@ -34,6 +44,10 @@ int main() {
         assert(!reopened.wardrive_all_idle_adapters());
         assert(reopened.wardrive_mode() == model::WardriveMode::Cluster);
         assert(reopened.wardrive_link_id() == "usb:radio-b");
+        assert(reopened.cluster_encryption());
+        assert(reopened.set_cluster_encryption(false));
+        assert(model::store_credential(model::Credential::ClusterKey, ""));
+        assert(!model::credential_saved(model::Credential::ClusterKey));
         assert(reopened.monitor_preferences().size() == 2);
         assert(reopened.set_monitor_preference("usb:radio-a", false));
     }

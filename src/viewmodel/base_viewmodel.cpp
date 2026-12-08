@@ -4093,6 +4093,7 @@ bool credential_action(model::MarauderMenuAction action, model::Credential& fiel
         case A::WigleName: field = model::Credential::WigleName; return true;
         case A::WigleToken: field = model::Credential::WigleToken; return true;
         case A::WdgKey: field = model::Credential::WdgKey; return true;
+        case A::ClusterKey: field = model::Credential::ClusterKey; return true;
         default: return false;
     }
 }
@@ -4106,7 +4107,9 @@ void BaseViewModel::credential_key(uint32_t key) {
         if (model::store_credential(credential_field_, credential_input_)) {
             credential_open_ = false;
             if (credential_field_ == model::Credential::WdgKey) wdg_check_ = "Not checked";
-            else wigle_check_ = "Not checked";
+            else if (credential_field_ != model::Credential::ClusterKey) wigle_check_ = "Not checked";
+            if (credential_field_ == model::Credential::ClusterKey && clear_credential_)
+                model_.set_cluster_encryption(false);
         }
         else credential_prompt_ = "Save failed. Enter to retry.";
     } else if (key == LV_KEY_DEL && credential_input_.empty()) {
@@ -4268,6 +4271,12 @@ void BaseViewModel::marauder_menu_activate() {
         resource_error_ = "Could not save adapter policy";
     if (action == Action::CycleWardriveMode && !model_.cycle_wardrive_mode())
         resource_error_ = "Could not save cluster mode";
+    if (action == Action::CycleClusterEncryption) {
+        if (!model_.cluster_encryption() && !model::credential_saved(model::Credential::ClusterKey))
+            resource_error_ = "Set the C5 shared key first";
+        else if (!model_.set_cluster_encryption(!model_.cluster_encryption()))
+            resource_error_ = "Could not save encryption mode";
+    }
     if (action == Action::CycleWardriveLink) {
         std::vector<std::string> candidates{""};
         for (const auto& adapter : adapters_) {
@@ -4380,6 +4389,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::WigleName:
         case Action::WigleToken:
         case Action::WdgKey:
+        case Action::ClusterKey:
         case Action::CheckWigle:
         case Action::CheckWdg:
         case Action::CycleStorage:
@@ -4394,6 +4404,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::CycleWardriveAdapters:
         case Action::CycleWardriveMode:
         case Action::CycleWardriveLink:
+        case Action::CycleClusterEncryption:
         case model::MarauderMenuAction::CycleBatteryDisplay:
         case model::MarauderMenuAction::None:
             break;
@@ -4433,6 +4444,8 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
         model_.trusted_profile().empty() ? "Manual" : "Trusted WiFi";
     if (action == Action::CheckWigle) return wigle_check_;
     if (action == Action::CheckWdg) return wdg_check_;
+    if (action == Action::CycleClusterEncryption)
+        return model_.cluster_encryption() ? "On" : "Off";
     if (action == Action::CycleCensor) return model_.censor_enabled() ? "On" : "Off";
     model::Credential field;
     if (credential_action(action, field)) return model::credential_saved(field) ? "Saved" : "Not set";
@@ -4720,6 +4733,19 @@ void BaseViewModel::toggle_adapter_details() {
 
 void BaseViewModel::start_wardrive_capture(bool clear_results) {
     stop_wifi_capture();
+    const auto mode = model_.wardrive_mode();
+    const bool encrypt_c5 = mode != model::WardriveMode::Local && model_.cluster_encryption();
+    platform::cluster::Lmk lmk{};
+    if (encrypt_c5) {
+        auto key = model::load_credential(model::Credential::ClusterKey);
+        const bool valid = !key.empty() && platform::cluster::derive_lmk(key, lmk);
+        std::fill(key.begin(), key.end(), '\0');
+        if (!valid) {
+            wifi_scan_error_ = "Set the C5 shared key first";
+            publish_wifi_scan();
+            return;
+        }
+    }
     if (clear_results) {
         wifi_networks_.clear();
         stations_.clear();
@@ -4754,8 +4780,8 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     const auto all_idle = model_.wardrive_all_idle_adapters();
     const auto dwell = model_.wardrive_dwell_ms();
     const auto priority = model_.wardrive_priority();
-    const auto mode = model_.wardrive_mode();
     const auto link_id = model_.wardrive_link_id();
+    const auto packet_number_path = model::cluster_packet_number_path();
     std::vector<platform::cluster::DurableReceipt> restored_receipts;
     if (mode != model::WardriveMode::Local && !cluster_receipts_.open(restored_receipts))
         gps_tool_message_ = "Cluster receipt storage unavailable";
@@ -4766,9 +4792,11 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     try {
         wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions,
                                          all_idle, dwell, priority, mode, link_id,
+                                         encrypt_c5, lmk, packet_number_path,
                                          restored_receipts = std::move(restored_receipts)] {
             run_wardrive_capture(adapters, selected, active_sessions, all_idle, dwell,
-                                 priority, mode, link_id, restored_receipts);
+                                 priority, mode, link_id, encrypt_c5, lmk,
+                                 packet_number_path, restored_receipts);
         });
     } catch (const std::system_error&) {
         wifi_scan_running_ = false;
@@ -4782,6 +4810,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                                           std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
                                           bool all_idle, unsigned dwell_ms, unsigned priority,
                                           model::WardriveMode mode, std::string link_id,
+                                          bool encrypt_c5, platform::cluster::Lmk lmk,
+                                          std::string packet_number_path,
                                           std::vector<platform::cluster::DurableReceipt> restored_receipts) {
 #if defined(__linux__) && !USE_DESKTOP
     using Clock = std::chrono::steady_clock;
@@ -4804,6 +4834,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     std::set<std::string> phys;
     Radio link;
     std::unique_ptr<platform::cluster::Core> core;
+    platform::cluster::PacketNumbers packet_numbers(packet_number_path);
+    uint64_t reserved_pn{};
     if (mode != model::WardriveMode::Local) {
         for (const auto& adapter : adapters) {
             if (wifi_capture_stop_) break;
@@ -4849,7 +4881,14 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             }
             std::random_device entropy;
             const auto session = (uint64_t(entropy()) << 32) | entropy();
-            core = std::make_unique<platform::cluster::Core>(mac, session);
+            if (encrypt_c5 && !(reserved_pn = packet_numbers.next())) {
+                close(link.capture);
+                link.capture = -1;
+                std::lock_guard<std::mutex> lock(cluster_mutex_);
+                cluster_link_error_ = "Cannot reserve encrypted frame numbers";
+                break;
+            }
+            core = std::make_unique<platform::cluster::Core>(mac, session, encrypt_c5);
             core->restore_receipts(restored_receipts);
             phys.insert(adapter.phy_name.empty() ? adapter.interface_name : adapter.phy_name);
             cluster_link_active_ = true;
@@ -4861,7 +4900,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         }
         if (!core) {
             std::lock_guard<std::mutex> lock(cluster_mutex_);
-            cluster_link_error_ = "Core link unavailable; channel 6 radio needed";
+            if (cluster_link_error_.empty())
+                cluster_link_error_ = "Core link unavailable; channel 6 radio needed";
         }
     }
     if (mode == model::WardriveMode::Cluster && !core) {
@@ -4940,6 +4980,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     const auto started = Clock::now();
     auto last_node_refresh = started;
     std::deque<platform::cluster::Outbound> pending_tx;
+    std::vector<uint8_t> pending_air;
     while (!wifi_capture_stop_) {
         const auto now = Clock::now();
         if (core && link.capture >= 0) {
@@ -4961,16 +5002,38 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             }
             platform::cluster::Outbound outbound;
             while (core->take_outbound(outbound)) {
-                if (pending_tx.size() == 256) pending_tx.pop_front();
+                if (pending_tx.size() == 256) {
+                    pending_tx.pop_front();
+                    pending_air.clear();
+                }
                 pending_tx.push_back(std::move(outbound));
             }
             for (unsigned attempt = 0; attempt < 16 && !pending_tx.empty(); ++attempt) {
                 auto& packet = pending_tx.front();
-                const auto air = platform::cluster::make_air_frame(core->mac(), packet.destination,
-                    packet.payload.data(), packet.payload.size(), link_sequence++, random());
-                if (air.empty()) { pending_tx.pop_front(); continue; }
-                const auto sent = send(link.capture, air.data(), air.size(), MSG_DONTWAIT);
-                if (sent == static_cast<ssize_t>(air.size())) pending_tx.pop_front();
+                if (pending_air.empty()) {
+                    if (packet.encrypted) {
+                        const auto pn = reserved_pn ? std::exchange(reserved_pn, 0) : packet_numbers.next();
+                        if (pn) pending_air = platform::cluster::make_secure_air_frame(
+                            core->mac(), packet.destination, packet.payload.data(),
+                            packet.payload.size(), link_sequence++, random(), pn, lmk);
+                    } else pending_air = platform::cluster::make_air_frame(
+                        core->mac(), packet.destination, packet.payload.data(),
+                        packet.payload.size(), link_sequence++, random());
+                }
+                if (pending_air.empty() && !packet.encrypted) { pending_tx.pop_front(); continue; }
+                if (pending_air.empty()) {
+                    std::lock_guard<std::mutex> lock(cluster_mutex_);
+                    cluster_link_error_ = "Encrypted Core transmit unavailable";
+                    close(link.capture);
+                    link.capture = -1;
+                    cluster_link_active_ = false;
+                    break;
+                }
+                const auto sent = send(link.capture, pending_air.data(), pending_air.size(), MSG_DONTWAIT);
+                if (sent == static_cast<ssize_t>(pending_air.size())) {
+                    pending_tx.pop_front();
+                    pending_air.clear();
+                }
                 else if (sent < 0 && (errno == EAGAIN || errno == ENOBUFS)) break;
                 else {
                     std::lock_guard<std::mutex> lock(cluster_mutex_);
@@ -5019,7 +5082,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                     const auto count = read(item.fd, bytes, sizeof(bytes));
                     platform::cluster::AirFrame frame;
                     if (count > 0 && platform::cluster::parse_air_frame(
-                            bytes, static_cast<std::size_t>(count), frame)) {
+                            bytes, static_cast<std::size_t>(count), frame,
+                            encrypt_c5 ? &lmk : nullptr)) {
                         const auto tick = static_cast<uint32_t>(
                             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count() + 1);
                         core->receive(frame, tick);
