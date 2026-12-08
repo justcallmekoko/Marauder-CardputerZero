@@ -487,6 +487,7 @@ public:
     void scroll_wardrive_channels(int direction);
     std::size_t wardrive_channel_offset() const { return wardrive_channel_offset_; }
     std::vector<WardriveRadioAssignment> wardrive_radio_assignments() const;
+    bool wardrive_uses_cluster() const { return model_.wardrive_mode() != model::WardriveMode::Local; }
     std::string wardrive_link_state() const;
     unsigned wardrive_node_count() const;
     void scroll_wardrive_assignment(int direction);

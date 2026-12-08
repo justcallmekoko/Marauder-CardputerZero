@@ -435,7 +435,9 @@ private:
                     const auto bluetooth = view_model_.bluetooth_collection_warning();
                     if (wifi.empty() && bluetooth.empty()) view_model_.marauder_menu_activate();
                     else if (wifi.empty() || bluetooth.empty())
-                        show_confirmation(wifi.empty() ? bluetooth + "\nWardrive WiFi only?" :
+                        show_confirmation(wifi.empty() ? bluetooth +
+                            (view_model_.wardrive_uses_cluster() ? "\nNode BLE if available?" :
+                                                                  "\nWardrive WiFi only?") :
                             wifi + "\nWardrive Bluetooth only?",
                             "Enter Continue", DialogAction::StartAvailableCollection);
                     else show_confirmation(wifi + "\nBluetooth also unavailable",

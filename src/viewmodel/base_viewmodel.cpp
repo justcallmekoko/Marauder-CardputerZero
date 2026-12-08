@@ -2369,6 +2369,8 @@ void BaseViewModel::update_gps_tool() {
             gps_tool_message_ = "Recording precise GPS coordinates";
         else if (wifi_scan_running_ && (bluetooth_session_.active() || cluster_ble_active))
             gps_tool_message_ = "Recording WiFi + Bluetooth";
+        else if (wifi_scan_running_ && cluster_link_active_)
+            gps_tool_message_ = "Core on; node BLE if assigned";
         else if (wifi_scan_running_)
             gps_tool_message_ = "WiFi only: " + bluetooth_message_;
         else if (bluetooth_session_.active())
