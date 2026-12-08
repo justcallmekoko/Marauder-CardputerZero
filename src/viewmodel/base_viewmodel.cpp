@@ -2472,7 +2472,9 @@ std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radi
     if (!cluster_link_name_.empty())
         result.push_back({cluster_link_name_, "ESP-NOW on channel 6",
                           {platform::cluster::ControlFrequencyMHz}, "CORE LINK",
-                          cluster_link_active_ ? "CH6 / LISTEN" : "OFFLINE"});
+                          cluster_link_active_ ?
+                              (model_.cluster_encryption() ? "CH6 / ENCRYPTED" : "CH6 / LISTEN") :
+                              "OFFLINE"});
     static constexpr unsigned psc[] = {5, 21, 37, 53, 69, 85, 101, 117,
                                        133, 149, 165, 181, 197, 213, 229};
     for (const auto& node : cluster_nodes_) {
@@ -2501,7 +2503,9 @@ std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radi
 std::string BaseViewModel::wardrive_link_state() const {
     if (model_.wardrive_mode() == model::WardriveMode::Local) return "LOCAL ONLY";
     std::lock_guard<std::mutex> lock(cluster_mutex_);
-    if (cluster_link_active_) return "CORE " + cluster_link_name_ + " CH6";
+    if (cluster_link_active_)
+        return "CORE " + cluster_link_name_ +
+               (model_.cluster_encryption() ? " CH6 ENC" : " CH6");
     if (!cluster_link_error_.empty()) return cluster_link_error_;
     return "CORE LINK WAIT";
 }
