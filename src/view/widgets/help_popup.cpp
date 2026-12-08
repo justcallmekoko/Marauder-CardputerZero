@@ -74,11 +74,18 @@ constexpr std::array<HelpRow, 5> kDiagnosticsRows = {{
 }};
 
 constexpr std::array<HelpRow, 5> kPcapRows = {{
-    {"F / X", "Browse captures"},
+    {"F / X", "Browse saved files"},
     {"ENTER", "File information"},
+    {"Z / ESC", "Back one menu level"},
     {"E / A", "Export one / all to USB"},
-    {"DEL", "Remove selected capture"},
-    {"P", "Start / stop PCAP"},
+    {"DEL / P", "Remove file / toggle recording"},
+}};
+constexpr std::array<HelpRow, 5> kPcapCategoryRows = {{
+    {"F / X", "Browse capture types"},
+    {"ENTER", "Open selected type"},
+    {"A", "Export all captures to USB"},
+    {"Z / ESC", "Back to Files & Storage"},
+    {"P", "Toggle recording"},
 }};
 constexpr std::array<HelpRow, 5> kPortalRows = {{
     {"F / X", "Browse drives or HTML files"},
@@ -439,7 +446,8 @@ void HelpPopup::update_rows(model::AppPage page) {
     else if (maps) use(kMapRows);
     else if (portal_files) use(kPortalRows);
     else if (wardrive_files) use(kWardriveFileRows);
-    else if (pcap) use(kPcapRows);
+    else if (pcap) use(view_model_.pcap_view() == viewmodel::BaseViewModel::PcapView::Categories ?
+                       kPcapCategoryRows : kPcapRows);
     else if (traffic) use(kTrafficRows);
     else if (list) use(kListMenuRows);
     else if (radios) use(kRadioRows);

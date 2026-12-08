@@ -271,7 +271,10 @@ int main() {
                                        handshake_filter)) return 10;
     auto wrong_station = key_frame(0x010A, false, 5);
     wrong_station[13 + 10] = 0x44;
-    if (platform::pcap::matches_packet(wrong_station.data(), wrong_station.size(), handshake_filter) ||
+    const auto other_station = platform::pcap::inspect_handshake_packet(
+        wrong_station.data(), wrong_station.size(), handshake_filter);
+    if (other_station.kind != platform::pcap::HandshakePacket::Eapol ||
+        other_station.station != "44:33:44:55:66:77" ||
         platform::pcap::matches_packet(wrong_station.data(), 12, handshake_filter)) return 11;
     auto wrong_replay = key_frame(0x030A, false, 9);
     const auto fourth = platform::pcap::inspect_handshake_packet(wrong_replay.data(), wrong_replay.size(), handshake_filter);

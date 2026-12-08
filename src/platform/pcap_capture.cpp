@@ -5,13 +5,16 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <sstream>
 #include <system_error>
+#include <tuple>
 
 #if defined(__linux__)
 #include <cerrno>
@@ -30,6 +33,13 @@ unsigned be16(const uint8_t* p) { return (unsigned(p[0]) << 8) | p[1]; }
 std::size_t align_to(std::size_t n, std::size_t a) { return (n + a - 1) & ~(a - 1); }
 bool nonzero(const uint8_t* p, std::size_t n) {
     return std::any_of(p, p + n, [](uint8_t value) { return value != 0; });
+}
+bool unicast(const uint8_t* p) { return !(p[0] & 1) && nonzero(p, 6); }
+std::string mac_text(const uint8_t* p) {
+    char text[18];
+    std::snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x",
+                  p[0], p[1], p[2], p[3], p[4], p[5]);
+    return text;
 }
 bool mac_is(const uint8_t* bytes, const std::string& text) {
     unsigned value[6]{}; char extra{};
@@ -170,10 +180,9 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
         (control & 0x0300) == 0 || (control & 0x0300) == 0x0300)
         return result;
     const bool from_client = (control & 0x0300) == 0x0100;
-    if (from_client ? (!mac_is(frame + 4, filter.mac) || !mac_is(frame + 10, filter.station) ||
-                       !mac_is(frame + 16, filter.mac)) :
-                      (!mac_is(frame + 4, filter.station) || !mac_is(frame + 10, filter.mac) ||
-                       !mac_is(frame + 16, filter.mac))) return result;
+    const auto* station = frame + (from_client ? 10 : 4);
+    if (!unicast(station) || !mac_is(frame + (from_client ? 4 : 10), filter.mac) ||
+        !mac_is(frame + 16, filter.mac)) return result;
     std::size_t payload_offset = 24;
     if (subtype == 8) {
         if (frame_length < payload_offset + 2) return result;
@@ -212,6 +221,7 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
     bool pmkid = false;
     if (!encrypted && !parse_key_data(key + 99, key_data_length, pmkid)) return result;
     result.kind = HandshakePacket::Eapol;
+    result.station = mac_text(station);
     result.evidence.message = message;
     for (unsigned i = 0; i < 8; ++i) result.evidence.replay =
         (result.evidence.replay << 8) | key[9 + i];
@@ -236,6 +246,72 @@ void HandshakeCoherence::observe(const HandshakeObservation& observation) {
     else if (evidence.message == 4 && observation.client_transmitted && have_m3 &&
              replay != std::numeric_limits<std::uint64_t>::max() &&
              evidence.replay == replay + 1) coherent_complete = true;
+}
+
+namespace {
+Category category_for_name(const std::string& name) {
+    if (name.rfind("handshake_", 0) == 0) return Category::Handshake;
+    if (name.rfind("ap_", 0) == 0) return Category::AccessPoint;
+    if (name.rfind("station_", 0) == 0) return Category::Station;
+    if (name.rfind("capture_", 0) == 0) return Category::Raw;
+    return Category::Other;
+}
+std::string handshake_ap(const std::string& name) {
+    const auto start = name.rfind("handshake_complete_", 0) == 0 ? 19u : 10u;
+    if (name.size() <= start + 12 || name[start + 12] != '_') return {};
+    std::string mac;
+    for (unsigned i = 0; i < 12; ++i) {
+        const auto ch = static_cast<unsigned char>(name[start + i]);
+        if (!std::isxdigit(ch)) return {};
+        if (i && i % 2 == 0) mac += ':';
+        mac += static_cast<char>(std::tolower(ch));
+    }
+    return mac;
+}
+std::uint32_t pcap_u32(const uint8_t* data, bool big) {
+    return big ? (std::uint32_t(data[0]) << 24) | (std::uint32_t(data[1]) << 16) |
+                     (std::uint32_t(data[2]) << 8) | data[3] :
+                 std::uint32_t(data[0]) | (std::uint32_t(data[1]) << 8) |
+                     (std::uint32_t(data[2]) << 16) | (std::uint32_t(data[3]) << 24);
+}
+HandshakeStatus inspect_saved_handshake(const std::filesystem::path& path,
+                                       const std::string& ap, std::uintmax_t bytes) {
+    constexpr std::uintmax_t max_scan = 8 * 1048576;
+    if (ap.empty() || bytes < 24 || bytes > max_scan) return HandshakeStatus::Unverified;
+    std::ifstream in(path, std::ios::binary);
+    std::array<uint8_t, 24> header{};
+    if (!in.read(reinterpret_cast<char*>(header.data()), header.size())) return HandshakeStatus::Unverified;
+    constexpr std::array<uint8_t, 4> big_magic{{0xa1, 0xb2, 0xc3, 0xd4}};
+    constexpr std::array<uint8_t, 4> little_magic{{0xd4, 0xc3, 0xb2, 0xa1}};
+    const bool big = std::equal(header.begin(), header.begin() + 4, big_magic.begin());
+    const bool little = std::equal(header.begin(), header.begin() + 4, little_magic.begin());
+    if ((!big && !little) || pcap_u32(header.data() + 20, big) != 127 ||
+        header[4 + (big ? 1 : 0)] != 2 || header[6 + (big ? 1 : 0)] != 4)
+        return HandshakeStatus::Unverified;
+    std::array<uint8_t, 16> record{};
+    std::array<uint8_t, 65535> packet{};
+    std::map<std::string, HandshakeCoherence> stations;
+    bool inspected_any = false;
+    while (true) {
+        in.read(reinterpret_cast<char*>(record.data()), record.size());
+        if (in.gcount() == 0 && in.eof()) break;
+        if (in.gcount() != static_cast<std::streamsize>(record.size())) return HandshakeStatus::Unverified;
+        const auto length = pcap_u32(record.data() + 8, big);
+        if (!length || length > packet.size() || length > pcap_u32(record.data() + 12, big) ||
+            !in.read(reinterpret_cast<char*>(packet.data()), length)) return HandshakeStatus::Unverified;
+        const uint8_t* frame{}; std::size_t frame_length{}; int frequency{};
+        if (!radiotap_frame(packet.data(), length, frame, frame_length, frequency) || frequency <= 0) continue;
+        inspected_any = true;
+        const auto observed = inspect_handshake_packet(packet.data(), length,
+            {Scope::Handshake, ap, frequency, "ff:ff:ff:ff:ff:ff"});
+        if (observed.kind == HandshakePacket::Eapol) {
+            auto& station = stations[observed.station];
+            station.observe(observed);
+            if (station.complete()) return HandshakeStatus::Complete;
+        }
+    }
+    return inspected_any ? HandshakeStatus::NotSeen : HandshakeStatus::Unverified;
+}
 }
 
 HandshakeDecision handshake_decision(bool failed, bool complete, unsigned elapsed_seconds,
@@ -264,22 +340,40 @@ bool handshake_arm_deadline_safe(unsigned elapsed_ms, unsigned granted_seconds,
 
 std::vector<FileInfo> list_files() {
     std::vector<FileInfo> files;
+    using CacheEntry = std::tuple<std::uintmax_t, std::filesystem::file_time_type, HandshakeStatus>;
+    static std::map<std::string, CacheEntry> handshake_cache;
     std::error_code error;
     const auto root = directory();
     if (!std::filesystem::exists(root, error)) return files;
     for (std::filesystem::directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
-        if (!it->is_regular_file(error) || it->path().extension() != ".pcap") continue;
+        if (!it->is_regular_file(error) || it->is_symlink(error) || it->path().extension() != ".pcap") continue;
         FileInfo item;
         item.name = it->path().filename().string();
         item.bytes = it->file_size(error);
         const auto modified = it->last_write_time(error);
         if (error) { error.clear(); continue; }
+        item.category = category_for_name(item.name);
+        if (item.category == Category::Handshake) {
+            if (item.name.rfind("handshake_complete_", 0) == 0) item.handshake = HandshakeStatus::Complete;
+            else {
+                const auto path = it->path().string();
+                const auto cached = handshake_cache.find(path);
+                if (cached != handshake_cache.end() && std::get<0>(cached->second) == item.bytes &&
+                    std::get<1>(cached->second) == modified) item.handshake = std::get<2>(cached->second);
+                else {
+                    item.handshake = inspect_saved_handshake(it->path(), handshake_ap(item.name), item.bytes);
+                    handshake_cache[path] = {item.bytes, modified, item.handshake};
+                }
+            }
+        }
         const auto system_time = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
             modified - decltype(modified)::clock::now() + std::chrono::system_clock::now());
         item.modified = local_stamp(std::chrono::system_clock::to_time_t(system_time), "%Y-%m-%d %H:%M");
         files.push_back(std::move(item));
     }
-    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.name > b.name; });
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+        return a.modified == b.modified ? a.name > b.name : a.modified > b.modified;
+    });
     return files;
 }
 
@@ -338,16 +432,13 @@ bool Capture::switch_handshake_target(const std::string& station) {
     std::lock_guard<std::mutex> lock(data_mutex_);
     if (filter_.scope != Scope::Handshake) return false;
     if (handshake_target_.complete) return false;
-    if (filter_.station == station) return true;
-    filter_.station = station;
-    handshake_target_.station = station;
+    auto normalized = station;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (filter_.station == normalized) return true;
+    filter_.station = normalized;
+    handshake_target_.station = normalized;
     ++handshake_target_.epoch;
-    handshake_target_.seen_mask = 0;
-    handshake_target_.pmkid_seen = false;
-    handshake_target_.coherence = {};
-    handshake_target_.complete = false;
-    handshake_target_.completion_station.clear();
-    handshake_target_.completion_epoch = 0;
     return true;
 }
 
@@ -363,10 +454,14 @@ std::string Capture::handshake_completion_target() const {
 
 HandshakeTargetSummary Capture::handshake_target_summary() const {
     std::lock_guard<std::mutex> lock(data_mutex_);
-    return {handshake_target_.station, handshake_target_.epoch, handshake_target_.seen_mask,
+    const auto found = handshake_stations_.find(handshake_target_.station);
+    const auto seen_mask = found == handshake_stations_.end() ? 0u : found->second.seen_mask;
+    const auto pmkid_seen = found != handshake_stations_.end() && found->second.pmkid_seen;
+    const auto target_complete = found != handshake_stations_.end() && found->second.coherence.complete();
+    return {handshake_target_.station, handshake_target_.epoch, seen_mask,
             handshake_target_.complete, handshake_target_.completion_station,
             handshake_target_.completion_epoch, frames_.load(), beacons_.load(), eapol_frames_.load(),
-            handshake_target_.pmkid_seen, pmkid_frames_.load()};
+            pmkid_seen, pmkid_frames_.load(), target_complete};
 }
 
 std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
@@ -410,7 +505,10 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
         temporary_path_ = temporary.string();
         filter_ = std::move(filter);
         handshake_target_ = {};
+        handshake_stations_.clear();
         if (filter_.scope == Scope::Handshake) {
+            std::transform(filter_.station.begin(), filter_.station.end(), filter_.station.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             handshake_target_.station = filter_.station;
             handshake_target_.epoch = 1;
         }
@@ -460,15 +558,17 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                     else if (handshake_frame.kind == HandshakePacket::Eapol) {
                         ++eapol_frames_;
                         if (handshake_frame.pmkid) {
-                            handshake_target_.pmkid_seen = true;
                             ++pmkid_frames_;
                         }
-                        handshake_target_.seen_mask |= 1u << (handshake_frame.evidence.message - 1);
-                        handshake_target_.coherence.observe(handshake_frame);
-                        if (handshake_target_.coherence.complete()) {
+                        auto& station = handshake_stations_[handshake_frame.station];
+                        station.seen_mask |= 1u << (handshake_frame.evidence.message - 1);
+                        station.pmkid_seen |= handshake_frame.pmkid;
+                        station.coherence.observe(handshake_frame);
+                        if (!handshake_target_.complete && station.coherence.complete()) {
                             handshake_target_.complete = true;
-                            handshake_target_.completion_station = handshake_target_.station;
-                            handshake_target_.completion_epoch = handshake_target_.epoch;
+                            handshake_target_.completion_station = handshake_frame.station;
+                            handshake_target_.completion_epoch = handshake_frame.station == handshake_target_.station ?
+                                handshake_target_.epoch : 0;
                         }
                     }
                 }
@@ -493,9 +593,18 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                 if (staged >= 0) close(staged);
             }
             if (!writer.close() || forced("close")) { fail("PCAP close failed"); finalize_ok = false; }
+            auto committed_path = final_path;
+            {
+                std::lock_guard<std::mutex> lock(data_mutex_);
+                if (filter_.scope == Scope::Handshake && handshake_target_.complete) {
+                    committed_path = root / ("handshake_complete_" + final_path.filename().string().substr(10));
+                    std::error_code collision;
+                    if (std::filesystem::exists(committed_path, collision) || collision) committed_path = final_path;
+                }
+            }
             bool committed = false;
             if (finalize_ok && !forced("rename")) {
-                if (::link(temporary.c_str(), final_path.c_str()) != 0) {
+                if (::link(temporary.c_str(), committed_path.c_str()) != 0) {
                     fail("PCAP commit failed"); finalize_ok = false;
                 } else {
                     committed = true;
@@ -510,7 +619,7 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
             if (!finalize_ok) {
                 std::error_code remove_error;
                 std::filesystem::remove(temporary, remove_error);
-                if (committed) std::filesystem::remove(final_path, remove_error);
+                if (committed) std::filesystem::remove(committed_path, remove_error);
                 const int parent = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
                 if (parent >= 0) { (void)fsync(parent); close(parent); }
             }
@@ -518,7 +627,8 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
             {
                 std::lock_guard<std::mutex> lock(data_mutex_);
                 failed_ = !finalize_ok || !error_.empty();
-                stop_result_ = {!failed_, failed_ ? std::string{} : final_path.string(),
+                if (!failed_) path_ = committed_path.string();
+                stop_result_ = {!failed_, failed_ ? std::string{} : committed_path.string(),
                                 failed_ ? error_ : std::string{}, frames_.load()};
             }
             active_ = false;
@@ -568,6 +678,7 @@ void Capture::reset_summary() {
     std::lock_guard<std::mutex> lock(data_mutex_);
     path_.clear(); temporary_path_.clear(); filter_ = {}; stop_result_ = {};
     handshake_target_ = {};
+    handshake_stations_.clear();
     frames_ = beacons_ = eapol_frames_ = pmkid_frames_ = 0;
     error_.clear();
     failed_ = false;

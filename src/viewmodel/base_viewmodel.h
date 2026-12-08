@@ -136,15 +136,22 @@ public:
     std::size_t recon_item_cursor() const { return recon_item_cursor_; }
     void refresh_pcap_files();
     void move_pcap_file(int direction);
+    void move_pcap_category(int direction);
+    void open_pcap_category();
+    void pcap_files_back();
     void toggle_pcap_details();
     const auto& pcap_files() const { return pcap_files_; }
+    platform::pcap::Category pcap_category() const { return pcap_category_; }
+    std::size_t pcap_total_count() const { return pcap_all_files_.size(); }
+    std::size_t pcap_category_count(platform::pcap::Category category) const;
+    std::size_t pcap_complete_handshake_count() const;
     std::size_t pcap_cursor() const { return pcap_cursor_; }
     bool pcap_details() const { return pcap_details_; }
     const auto& pcap_message() const { return pcap_message_; }
     lv_subject_t* pcap_files_subject() { return pcap_files_generation_.native(); }
     std::string selected_pcap_name() const;
     std::string delete_selected_pcap();
-    enum class PcapView { Files, Devices };
+    enum class PcapView { Categories, Files, Devices };
     void pcap_show_export_devices(bool all = false);
     void pcap_cycle_export_conflict();
     void refresh_pcap_devices(bool clear_message = true);
@@ -614,6 +621,11 @@ public:
     bool deauth_sent() const { return deauth_sent_; }
     bool deauth_running() const { return attack_kind_ == AttackKind::Deauth && attack_active(); }
     const auto& handshake_targets() const { return handshake_targets_; }
+    const auto& handshake_selected() const { return handshake_selected_; }
+    std::size_t handshake_selected_count() const {
+        return static_cast<std::size_t>(std::count(handshake_selected_.begin(), handshake_selected_.end(), true));
+    }
+    bool handshake_broadcast() const { return handshake_station_ == "ff:ff:ff:ff:ff:ff"; }
     std::size_t handshake_cursor() const { return handshake_cursor_; }
     const auto& handshake_message() const { return handshake_message_; }
     const auto& handshake_ap_ssid() const { return handshake_ap_ssid_; }
@@ -623,7 +635,7 @@ public:
     const auto& handshake_station_vendor() const { return handshake_station_vendor_; }
     const auto& handshake_station_evidence() const { return handshake_station_evidence_; }
     std::size_t handshake_target_ordinal() const { return handshake_active_index_ + 1; }
-    std::size_t handshake_target_total() const { return handshake_targets_.size(); }
+    std::size_t handshake_target_total() const { return handshake_session_targets_.size(); }
     const auto& handshake_completed_station() const { return handshake_completed_station_; }
     platform::pcap::HandshakeTargetSummary handshake_target_summary() const {
         return pcap_capture_.handshake_target_summary();
@@ -715,7 +727,7 @@ private:
     void prepare_deauth(platform::wireless::DeauthScope scope, std::size_t station = static_cast<std::size_t>(-1));
     void execute_deauth();
     void open_handshake_targets();
-    void prepare_handshake(std::size_t station);
+    void prepare_handshake(bool broadcast);
     void execute_handshake();
     void request_handshake_switch(int direction);
     void apply_handshake_switch();
@@ -921,10 +933,13 @@ private:
         std::make_shared<platform::recon::ImportProgress>()};
     platform::pcap::Capture pcap_capture_;
     std::vector<platform::pcap::FileInfo> pcap_files_;
+    std::vector<platform::pcap::FileInfo> pcap_all_files_;
+    platform::pcap::Category pcap_category_{platform::pcap::Category::Handshake};
     std::size_t pcap_cursor_{};
     bool pcap_details_{};
     std::string pcap_message_;
-    PcapView pcap_view_{PcapView::Files};
+    PcapView pcap_view_{PcapView::Categories};
+    PcapView pcap_export_return_view_{PcapView::Files};
     std::vector<platform::portal::UsbMount> pcap_devices_;
     std::size_t pcap_device_cursor_{};
     std::vector<platform::pcap::FileInfo> pcap_export_files_;
@@ -1064,6 +1079,8 @@ private:
     bool deauth_entry_{};
     bool deauth_from_station_{};
     std::vector<platform::wireless::WifiNetwork::Client> handshake_targets_;
+    std::vector<bool> handshake_selected_;
+    std::vector<platform::wireless::WifiNetwork::Client> handshake_session_targets_;
     std::size_t handshake_cursor_{};
     std::string handshake_message_, handshake_ap_ssid_, handshake_ap_bssid_, handshake_ap_security_;
     std::string handshake_station_, handshake_station_vendor_, handshake_station_evidence_;

@@ -2,12 +2,12 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-vm = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text()
-header = (ROOT / "src/viewmodel/base_viewmodel.h").read_text()
-screen = (ROOT / "src/view/screens/wifi_scan_screen.cpp").read_text()
-screen_header = (ROOT / "src/view/screens/wifi_scan_screen.h").read_text()
-app = (ROOT / "src/app/app.cpp").read_text()
-pcap = (ROOT / "src/platform/pcap_capture.cpp").read_text()
+vm = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text(encoding="utf-8")
+header = (ROOT / "src/viewmodel/base_viewmodel.h").read_text(encoding="utf-8")
+screen = (ROOT / "src/view/screens/wifi_scan_screen.cpp").read_text(encoding="utf-8")
+screen_header = (ROOT / "src/view/screens/wifi_scan_screen.h").read_text(encoding="utf-8")
+app = (ROOT / "src/app/app.cpp").read_text(encoding="utf-8")
+pcap = (ROOT / "src/platform/pcap_capture.cpp").read_text(encoding="utf-8")
 
 assert 'ApOperation::Handshake) ? "Capture handshake"' in screen
 assert 'ap_operation(ApOperation::Count)' in screen
@@ -35,7 +35,9 @@ assert 'handshake_.station_node = badge(138, 34, 174, 20, 10)' in screen
 assert 'handshake_.message_nodes[i] = badge(8 + static_cast<int>(i) * 40, 59, 36, 20, 10)' in screen
 assert 'handshake_.pmkid = badge(174, 59, 138, 20, 10)' in screen
 assert 'handshake_.status = dashboard_label(handshake_.root, 8, 107, 304, 13, 10)' in screen
-assert 'LV_LABEL_LONG_DOT' in screen
+dashboard_builder = screen[screen.index('auto dashboard_label ='):screen.index('handshake_.identity =')]
+assert 'LV_LABEL_LONG_DOT' not in dashboard_builder
+assert 'auto* obj = label(parent, x, y, width, size)' in dashboard_builder  # shared CLIP mode
 # Dashboard labels use the loaded standard font; private-use LVGL symbols can
 # deadlock the FreeType render worker on the physical ARM64 stack.
 render_dashboard_source = screen[screen.index('void WifiScanScreen::render_handshake_dashboard()'):
@@ -55,7 +57,7 @@ assert 'view::palette(vm.is_dark_mode())' in screen
 assert 'frame_color(platform::wireless::FrameKind::Eapol)' in screen
 assert 'frame_color(platform::wireless::FrameKind::Beacon)' in screen
 assert 'const bool seen = (mask & (1u << i)) != 0' in screen
-assert 'summary.complete && seen ? LV_OPA_COVER' in screen
+assert 'summary.target_complete && seen ? LV_OPA_COVER' in screen
 render_dashboard = screen[screen.index('void WifiScanScreen::render_handshake_dashboard()'):
                           screen.index('void WifiScanScreen::render()')]
 assert render_dashboard.index('else if (vm.handshake_running())') < render_dashboard.index('else if (summary.complete)')
@@ -63,9 +65,10 @@ assert 'lv_obj_set_style_text_color(handshake_.state, colors.text' in render_das
 assert 'lv_obj_set_style_text_color(handshake_.pmkid, colors.text' in render_dashboard
 assert 'lv_obj_set_style_text_color(handshake_.counters[i], colors.text' in render_dashboard
 assert 'vm.is_dark_mode() ? colors.background : colors.text' in render_dashboard
-assert 'const bool pmkid_seen = summary.pmkid_seen' in screen
+assert 'const bool pmkid_seen = pmkid_frames > 0' in screen
 assert 'const auto pmkid_frames = summary.pmkid_frames' in screen
-assert '"EAPOL  " + std::to_string(summary.eapol_frames)' in screen
+assert '"AP EAPOL  " + std::to_string(summary.eapol_frames)' in screen
+assert '"AP COMPLETE " + vm.screen_mac(summary.completion_station)' in screen
 assert '"BEACON  " + std::to_string(summary.beacons)' in screen
 assert '"PCAP  " + std::to_string(summary.frames)' in screen
 
@@ -76,13 +79,14 @@ assert '{title_, channel_, builder_, count_, message_}' in mode25
 assert 'for (auto& row : rows_) lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN)' in mode25
 assert 'render_handshake_dashboard()' in mode25 and 'return;' in mode25
 for guide in ('Enter Back  Esc AP', 'Press Enter to re-arm • Esc Stop',
-              'F/X Station  Esc Stop', 'Enter Start  Esc Target'):
+              'F/X Focus  Esc Stop', 'Enter Start  Esc Target'):
     assert guide in mode25
 assert 'accepted total ' in vm and 'over-air delivery unverified' in vm
 assert 'DEAUTH PAUSED • CAPTURING' in vm
 assert 'Press Enter to re-arm • Esc Stop' in vm and 'Press Enter to re-arm • Esc Stop' in screen
 assert 'AttackState::WaitingRearm' in vm and 'AttackState::Rearming' in vm
-assert 'broadcast is not permitted' in screen
+assert 'Broadcast to all clients' in screen and 'Use selected stations' in screen
+assert 'BROADCAST: ALL AP CLIENTS MAY DISCONNECT' in render_dashboard_source
 assert 'handshake_' in pcap and 'HandshakePacket::Beacon' in pcap and 'HandshakePacket::Eapol' in pcap
 assert 'static constexpr uint8_t llc[8]{0xaa,0xaa,0x03,0,0,0,0x88,0x8e}' in pcap
 assert 'subtype != 0 && subtype != 8' in pcap and 'payload_offset += 2' in pcap
@@ -111,7 +115,7 @@ assert 'result.capture_result = pcap_capture_.finalize()' in vm
 assert vm.index('pcap_capture_.failed()') < vm.index('launch_attack_burst();', vm.index('void BaseViewModel::update_attack_session'))
 assert '.pcap.part' not in pcap and 'file.string() + ".part"' in pcap
 assert 'O_EXCL | O_CLOEXEC | O_NOFOLLOW' in pcap
-assert '::link(temporary.c_str(), final_path.c_str())' in pcap
+assert '::link(temporary.c_str(), committed_path.c_str())' in pcap
 
 assert 'handshake_decision(pcap_capture_.failed()' in vm
 assert vm.index('handshake_decision(pcap_capture_.failed()') < vm.index('launch_attack_burst();', vm.index('void BaseViewModel::update_attack_session'))
@@ -119,7 +123,7 @@ decision = pcap[pcap.index('HandshakeDecision handshake_decision'):pcap.index('s
 assert 'elapsed_seconds >= limit_seconds' not in decision
 assert 'retrying cleanup' in vm and 'quit_after_attack_' in header
 
-assert 'F/X Station  Esc Stop' in screen
+assert 'F/X Focus  Esc Stop' in screen
 assert 'handshake_target_ordinal()' in screen and 'handshake_target_total()' in screen
 assert 'const auto target_summary = vm.handshake_target_summary()' in screen
 assert 'TARGET ' in screen and 'handshake_target_total() > 1' in screen
@@ -132,7 +136,7 @@ assert "handshake_switch_pending_ = false;\n    attack_state_ = AttackState::Sto
 assert 'seen_stations.insert(target.mac).second' in vm and 'valid_unicast_mac(target.mac)' in vm
 
 switch_action = vm[vm.index('void BaseViewModel::request_handshake_switch'):vm.index('void BaseViewModel::apply_handshake_switch')]
-assert 'if (handshake_targets_.size() <= 1) return;' in switch_action
+assert 'if (handshake_session_targets_.size() <= 1) return;' in switch_action
 assert 'AttackState::WaitingRearm' in switch_action
 assert 'handshake_switch_pending_ ? handshake_pending_index_ : handshake_active_index_' in switch_action
 assert 'attack_state_ == AttackState::WaitingRearm && !attack_job_.valid()' in switch_action
@@ -141,7 +145,7 @@ apply_switch = vm[vm.index('void BaseViewModel::apply_handshake_switch'):vm.inde
 for forbidden_reset in ('attack_started_tick_ =', 'attack_granted_seconds_ =',
                         'attack_granted_frames_ =', 'attack_accepted_ =', 'pcap_capture_.start'):
     assert forbidden_reset not in apply_switch
-assert 'attack_deauth_targets_ = {target.mac}' in apply_switch
+assert 'attack_target_index_ = target_index' in apply_switch
 assert 'handshake_station_evidence_' in apply_switch
 assert 'session->begin_attack' not in apply_switch and 'pcap_capture_.start' not in apply_switch
 burst_result = vm[vm.index('} else if (result.task == AttackTask::Burst)'):vm.index('} else if (result.task == AttackTask::End)')]
@@ -150,13 +154,14 @@ update_tail = vm[vm.index('if (attack_state_ == AttackState::Stopping && !attack
 assert update_tail.index('apply_handshake_switch()') < update_tail.index('launch_attack_burst()')
 capture_switch = pcap[pcap.index('bool Capture::switch_handshake_target'):pcap.index('std::uint64_t Capture::target_epoch')]
 assert 'if (handshake_target_.complete) return false' in capture_switch
-assert '++handshake_target_.epoch' in capture_switch and 'handshake_target_.seen_mask = 0' in capture_switch
-assert 'handshake_target_.coherence = {}' in capture_switch
+assert '++handshake_target_.epoch' in capture_switch
+assert 'handshake_stations_.clear()' not in capture_switch
 assert 'frames_ = 0' not in capture_switch and 'path_' not in capture_switch
 packet_commit = pcap[pcap.index('std::lock_guard<std::mutex> lock(data_mutex_);', pcap.index('const auto count = read')):pcap.index('if (++check >= 64)')]
 assert packet_commit.index('inspect_handshake_packet') < packet_commit.index('writer.append') < packet_commit.index('coherence.observe')
-assert 'completion_station = handshake_target_.station' in packet_commit
-assert 'completion_epoch = handshake_target_.epoch' in packet_commit
+assert 'completion_station = handshake_frame.station' in packet_commit
+assert 'completion_epoch = handshake_frame.station == handshake_target_.station' in packet_commit
+assert 'handshake_stations_[handshake_frame.station]' in packet_commit
 assert 'HandshakeTargetSummary Capture::handshake_target_summary() const' in pcap
 start_worker = vm[vm.index('void BaseViewModel::launch_attack_start'):vm.index('void BaseViewModel::launch_handshake_rearm')]
 assert start_worker.count('pcap_capture_.start(') == 1 and start_worker.count('session->begin_attack(') == 1

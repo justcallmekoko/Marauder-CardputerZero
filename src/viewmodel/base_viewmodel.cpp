@@ -696,6 +696,8 @@ void BaseViewModel::open_handshake_targets() {
             seen_stations.insert(target.mac).second)
             handshake_targets_.push_back(std::move(target));
     }
+    handshake_selected_.assign(handshake_targets_.size(), false);
+    handshake_session_targets_.clear();
     handshake_ap_ssid_ = ap.ssid;
     handshake_ap_bssid_ = frozen_bssid;
     handshake_ap_security_ = ap.security;
@@ -710,27 +712,44 @@ void BaseViewModel::open_handshake_targets() {
         handshake_targets_.clear();
         handshake_message_ = "Handshake capture requires valid WPA/RSN security";
     } else handshake_message_ = handshake_targets_.empty() ?
-        "No station observed for this AP; capture requires a unicast target" :
-        "Choose one observed station";
+        "No clients observed; broadcast is available" :
+        "Toggle stations, then choose selected or broadcast";
     wifi_view_ = 24;
     wifi_scan_details_expanded_ = true;
     publish_wifi_scan();
 }
 
-void BaseViewModel::prepare_handshake(std::size_t station) {
-    if (station >= handshake_targets_.size()) return;
-    const auto& target = handshake_targets_[station];
+void BaseViewModel::prepare_handshake(bool broadcast) {
+    if (!handshake_security_eligible_) return;
+    handshake_session_targets_.clear();
+    if (broadcast) {
+        platform::wireless::WifiNetwork::Client target;
+        target.mac = "ff:ff:ff:ff:ff:ff";
+        target.vendor = "All clients";
+        handshake_session_targets_.push_back(std::move(target));
+    } else {
+        for (std::size_t i = 0; i < handshake_targets_.size(); ++i)
+            if (handshake_selected_[i]) handshake_session_targets_.push_back(handshake_targets_[i]);
+    }
+    if (handshake_session_targets_.empty()) {
+        handshake_message_ = "Select at least one station first";
+        publish_wifi_scan();
+        return;
+    }
+    const auto& target = handshake_session_targets_.front();
     pcap_capture_.reset_summary();
-    handshake_cursor_ = station;
-    handshake_active_index_ = station;
-    handshake_pending_index_ = station;
+    handshake_active_index_ = 0;
+    handshake_pending_index_ = 0;
     handshake_station_ = target.mac;
     handshake_station_vendor_ = target.vendor;
-    handshake_station_evidence_ = std::to_string(target.frames) + " frames" +
+    handshake_station_evidence_ = broadcast ? "AP-wide destination; all associated clients may disconnect" :
+        std::to_string(target.frames) + " frames" +
         (target.has_rssi ? ", " + std::to_string(target.rssi) + " dBm" : ", RSSI unknown");
     handshake_finished_ = false;
     handshake_completed_station_.clear();
-    handshake_message_ = "Authorized networks only. Enter starts capture and one bounded deauth arm; Esc cancels.";
+    handshake_message_ = broadcast ?
+        "Broadcast deauth can disconnect all AP clients. Enter starts bounded capture; Esc cancels." :
+        "Enter starts AP-wide capture and bounded deauth of selected stations; Esc cancels.";
     wifi_view_ = 25;
     wifi_scan_details_expanded_ = true;
     publish_wifi_scan();
@@ -747,7 +766,7 @@ void BaseViewModel::execute_handshake() {
         publish_wifi_scan();
         return;
     }
-    if (attack_kind_ != AttackKind::None || handshake_ap_bssid_.empty() || handshake_station_.empty()) return;
+    if (attack_kind_ != AttackKind::None || handshake_ap_bssid_.empty() || handshake_session_targets_.empty()) return;
     const auto warning = collection_warning(model::RadioRequirement::Monitor);
     if (!warning.empty()) { handshake_message_ = warning; publish_wifi_scan(); return; }
     if (pcap_storage_busy()) {
@@ -770,7 +789,8 @@ void BaseViewModel::execute_handshake() {
         }
     attack_monitor_app_owned_ = active_monitor_ids_.count(attack_adapter_id_) != 0;
     attack_deauth_bssid_ = handshake_ap_bssid_;
-    attack_deauth_targets_ = {handshake_station_};
+    attack_deauth_targets_.clear();
+    for (const auto& target : handshake_session_targets_) attack_deauth_targets_.push_back(target.mac);
     attack_csa_targets_.clear();
     attack_target_index_ = 0;
     handshake_switch_pending_ = false;
@@ -789,10 +809,10 @@ void BaseViewModel::execute_handshake() {
 
 void BaseViewModel::request_handshake_switch(int direction) {
     if (attack_kind_ != AttackKind::Handshake || wifi_view_ != 25) return;
-    if (handshake_targets_.size() <= 1) return;
+    if (handshake_session_targets_.size() <= 1) return;
     if (attack_state_ != AttackState::Running && attack_state_ != AttackState::Pausing &&
         attack_state_ != AttackState::WaitingRearm) return;
-    const auto count = handshake_targets_.size();
+    const auto count = handshake_session_targets_.size();
     const auto base = handshake_switch_pending_ ? handshake_pending_index_ : handshake_active_index_;
     handshake_pending_index_ = direction < 0 ? (base + count - 1) % count : (base + 1) % count;
     handshake_switch_pending_ = true;
@@ -806,7 +826,7 @@ void BaseViewModel::request_handshake_switch(int direction) {
 void BaseViewModel::apply_handshake_switch() {
     if (!handshake_switch_pending_ || attack_kind_ != AttackKind::Handshake ||
         (attack_state_ != AttackState::Running && attack_state_ != AttackState::WaitingRearm) ||
-        handshake_pending_index_ >= handshake_targets_.size()) return;
+        handshake_pending_index_ >= handshake_session_targets_.size()) return;
     if (handshake_pending_index_ == handshake_active_index_) {
         handshake_switch_pending_ = false;
         attack_detail_ = "Target unchanged";
@@ -815,7 +835,7 @@ void BaseViewModel::apply_handshake_switch() {
     const auto before = pcap_capture_.handshake_target_summary();
     if (before.complete) { handshake_switch_pending_ = false; return; }
     const auto target_index = handshake_pending_index_;
-    const auto& target = handshake_targets_[target_index];
+    const auto& target = handshake_session_targets_[target_index];
     if (!pcap_capture_.switch_handshake_target(target.mac)) {
         handshake_switch_pending_ = false;
         if (pcap_capture_.handshake_complete()) return;
@@ -828,11 +848,10 @@ void BaseViewModel::apply_handshake_switch() {
     handshake_station_vendor_ = target.vendor;
     handshake_station_evidence_ = std::to_string(target.frames) + " frames" +
         (target.has_rssi ? ", " + std::to_string(target.rssi) + " dBm" : ", RSSI unknown");
-    attack_deauth_targets_ = {target.mac};
-    attack_target_index_ = 0;
+    attack_target_index_ = target_index;
     handshake_switch_pending_ = false;
     attack_detail_ = "Switched to station " + std::to_string(handshake_active_index_ + 1) + "/" +
-                     std::to_string(handshake_targets_.size());
+                     std::to_string(handshake_session_targets_.size());
     handshake_message_ = attack_progress();
 }
 
@@ -2645,28 +2664,72 @@ void BaseViewModel::recon_back() {
 
 void BaseViewModel::show_pcap_files_page() {
     stop_wifi_capture();
+    pcap_view_ = PcapView::Categories;
     refresh_pcap_files();
     pcap_details_ = false;
-    pcap_view_ = PcapView::Files;
     model_.set_current_page(model::AppPage::PcapFiles);
     publish_navigation();
 }
 
 void BaseViewModel::refresh_pcap_files() {
-    pcap_files_ = platform::pcap::list_files();
-    if (pcap_cursor_ >= pcap_files_.size()) pcap_cursor_ = pcap_files_.empty() ? 0 : pcap_files_.size() - 1;
+    const auto selected = selected_pcap_name();
+    pcap_all_files_ = platform::pcap::list_files();
+    pcap_files_.clear();
+    for (const auto& file : pcap_all_files_)
+        if (pcap_category_ == platform::pcap::Category::All || file.category == pcap_category_)
+            pcap_files_.push_back(file);
+    const auto found = std::find_if(pcap_files_.begin(), pcap_files_.end(),
+                                    [&](const auto& file) { return file.name == selected; });
+    if (found != pcap_files_.end()) pcap_cursor_ = static_cast<std::size_t>(found - pcap_files_.begin());
+    else if (pcap_cursor_ >= pcap_files_.size()) pcap_cursor_ = pcap_files_.empty() ? 0 : pcap_files_.size() - 1;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
 }
 
+void BaseViewModel::move_pcap_category(int direction) {
+    if (pcap_view_ != PcapView::Categories || !direction) return;
+    const int current = static_cast<int>(pcap_category_);
+    const int next = direction > 0 ? (current == 5 ? 0 : current + 1) :
+                                     (current == 0 ? 5 : current - 1);
+    pcap_category_ = static_cast<platform::pcap::Category>(next);
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::open_pcap_category() {
+    if (pcap_view_ != PcapView::Categories) return;
+    pcap_view_ = PcapView::Files;
+    pcap_cursor_ = 0;
+    pcap_files_.clear();
+    refresh_pcap_files();
+}
+
+void BaseViewModel::pcap_files_back() {
+    if (pcap_view_ != PcapView::Files) return;
+    pcap_details_ = false;
+    pcap_view_ = PcapView::Categories;
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+std::size_t BaseViewModel::pcap_category_count(platform::pcap::Category category) const {
+    if (category == platform::pcap::Category::All) return pcap_all_files_.size();
+    return static_cast<std::size_t>(std::count_if(pcap_all_files_.begin(), pcap_all_files_.end(),
+        [category](const auto& file) { return file.category == category; }));
+}
+
+std::size_t BaseViewModel::pcap_complete_handshake_count() const {
+    return static_cast<std::size_t>(std::count_if(pcap_all_files_.begin(), pcap_all_files_.end(),
+        [](const auto& file) { return file.category == platform::pcap::Category::Handshake &&
+                                    file.handshake == platform::pcap::HandshakeStatus::Complete; }));
+}
+
 void BaseViewModel::move_pcap_file(int direction) {
-    if (pcap_files_.empty() || pcap_details_) return;
+    if (pcap_view_ != PcapView::Files || pcap_files_.empty() || pcap_details_) return;
     if (direction < 0 && pcap_cursor_) --pcap_cursor_;
     if (direction > 0 && pcap_cursor_ + 1 < pcap_files_.size()) ++pcap_cursor_;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
 }
 
 void BaseViewModel::toggle_pcap_details() {
-    if (pcap_files_.empty()) return;
+    if (pcap_view_ != PcapView::Files || pcap_files_.empty()) return;
     pcap_details_ = !pcap_details_;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
 }
@@ -2691,11 +2754,13 @@ std::string BaseViewModel::delete_selected_pcap() {
 
 void BaseViewModel::pcap_show_export_devices(bool all) {
     pcap_export_files_.clear();
-    if (all) pcap_export_files_ = pcap_files_;
-    else if (pcap_cursor_ < pcap_files_.size()) pcap_export_files_.push_back(pcap_files_[pcap_cursor_]);
+    if (all) pcap_export_files_ = pcap_all_files_;
+    else if (pcap_view_ == PcapView::Files && pcap_cursor_ < pcap_files_.size())
+        pcap_export_files_.push_back(pcap_files_[pcap_cursor_]);
     if (pcap_export_files_.empty()) { pcap_message_ = "No captures to export"; return; }
     pcap_export_all_ = all;
     pcap_export_conflict_ = platform::portal::PcapConflict::Skip;
+    pcap_export_return_view_ = pcap_view_;
     pcap_view_ = PcapView::Devices;
     pcap_details_ = false;
     pcap_device_cursor_ = 0;
@@ -2796,7 +2861,7 @@ void BaseViewModel::pcap_export_activate() {
 void BaseViewModel::pcap_export_back() {
     if (pcap_export_job_.valid()) { pcap_cancel_export(); return; }
     if (pcap_mount_job_.valid() || pcap_devices_job_.valid()) return;
-    pcap_view_ = PcapView::Files;
+    pcap_view_ = pcap_export_return_view_;
     pcap_message_.clear();
     pcap_export_result_visible_ = false;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
@@ -5039,7 +5104,7 @@ void BaseViewModel::next_wifi_scan_page() {
     }
     if (wifi_view_ == 18) return;
     if (wifi_view_ == 24) {
-        if (handshake_cursor_ + 1 < handshake_targets_.size()) ++handshake_cursor_;
+        if (handshake_cursor_ + 1 < handshake_targets_.size() + 2) ++handshake_cursor_;
         publish_wifi_scan(); return;
     }
     if (wifi_view_ == 25) { request_handshake_switch(1); return; }
@@ -5148,7 +5213,10 @@ void BaseViewModel::toggle_wifi_scan_details() {
     }
     if (wifi_view_ == 18) { execute_deauth(); return; }
     if (wifi_view_ == 24) {
-        if (handshake_cursor_ < handshake_targets_.size()) prepare_handshake(handshake_cursor_);
+        if (handshake_cursor_ < handshake_targets_.size())
+            handshake_selected_[handshake_cursor_] = !handshake_selected_[handshake_cursor_];
+        else prepare_handshake(handshake_cursor_ == handshake_targets_.size() + 1);
+        if (wifi_view_ == 24) publish_wifi_scan();
         return;
     }
     if (wifi_view_ == 25) { execute_handshake(); return; }
