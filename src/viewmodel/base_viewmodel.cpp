@@ -2465,7 +2465,7 @@ std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radi
     if (!cluster_link_name_.empty())
         result.push_back({cluster_link_name_, "ESP-NOW on channel 6",
                           {platform::cluster::ControlFrequencyMHz}, "CORE LINK",
-                          cluster_link_active_ ? "FIXED / ONLINE" : "OFFLINE"});
+                          cluster_link_active_ ? "CH6 / LISTEN" : "OFFLINE"});
     static constexpr unsigned psc[] = {5, 21, 37, 53, 69, 85, 101, 117,
                                        133, 149, 165, 181, 197, 213, 229};
     for (const auto& node : cluster_nodes_) {
