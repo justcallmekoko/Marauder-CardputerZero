@@ -67,6 +67,39 @@ if(NOT EXISTS "${CM0_SDK_ROOT}/usr/include" OR NOT EXISTS "${CM0_SDK_ROOT}/usr/l
     endforeach()
 endif()
 
+# The pinned BSP predates OpenSSL development files. Extract only the target
+# headers and link libraries into the build sysroot; the install package names
+# libssl3t64 as its runtime dependency instead of shipping a second copy.
+if(NOT EXISTS "${CM0_SDK_ROOT}/usr/include/openssl/evp.h" OR
+   NOT EXISTS "${CM0_SDK_ROOT}/usr/lib/${CM0_MULTIARCH}/libcrypto.so")
+    if(NOT CM0_ALLOW_FETCH_DEPS)
+        message(FATAL_ERROR "OpenSSL development files missing from CM0 sysroot")
+    endif()
+    set(_CP0_OPENSSL_BASE "https://deb.debian.org/debian-security/pool/updates/main/o/openssl")
+    set(_CP0_OPENSSL_PACKAGES
+        "libssl-dev_3.5.10-1~deb13u1_arm64.deb|78094590274cd032ec94fd46946ef69d4945bc43b7a001f5e22ae9ee67f3c4fc"
+        "libssl3t64_3.5.10-1~deb13u1_arm64.deb|4b4eaf64e5c5eccbbd561f30620f4e37e66b32de0cde5f90c7c44f5c2a42fc56"
+    )
+    foreach(_CP0_OPENSSL_PACKAGE IN LISTS _CP0_OPENSSL_PACKAGES)
+        string(REPLACE "|" ";" _CP0_PARTS "${_CP0_OPENSSL_PACKAGE}")
+        list(GET _CP0_PARTS 0 _CP0_NAME)
+        list(GET _CP0_PARTS 1 _CP0_HASH)
+        set(_CP0_ARCHIVE "${_CP0_CACHE_DIR}/${_CP0_NAME}")
+        file(DOWNLOAD "${_CP0_OPENSSL_BASE}/${_CP0_NAME}" "${_CP0_ARCHIVE}"
+            EXPECTED_HASH "SHA256=${_CP0_HASH}" STATUS _CP0_OPENSSL_STATUS TIMEOUT 120)
+        list(GET _CP0_OPENSSL_STATUS 0 _CP0_OPENSSL_CODE)
+        list(GET _CP0_OPENSSL_STATUS 1 _CP0_OPENSSL_MESSAGE)
+        if(NOT _CP0_OPENSSL_CODE EQUAL 0)
+            message(FATAL_ERROR "OpenSSL sysroot download failed: ${_CP0_OPENSSL_MESSAGE}")
+        endif()
+        execute_process(COMMAND dpkg-deb -x "${_CP0_ARCHIVE}" "${CM0_SDK_ROOT}"
+            RESULT_VARIABLE _CP0_OPENSSL_EXTRACT)
+        if(NOT _CP0_OPENSSL_EXTRACT EQUAL 0)
+            message(FATAL_ERROR "OpenSSL sysroot extraction failed: ${_CP0_NAME}")
+        endif()
+    endforeach()
+endif()
+
 if(NOT EXISTS "${CM0_SDK_ROOT}/usr/include" OR NOT EXISTS "${CM0_SDK_ROOT}/usr/lib")
     message(FATAL_ERROR
         "CM0 SDK sysroot appears incomplete: ${CM0_SDK_ROOT}\n"

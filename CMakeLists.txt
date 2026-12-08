@@ -10,6 +10,7 @@ project(marauder_cardputerzero VERSION 0.6.102 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -421,6 +422,7 @@ target_link_libraries(${PROJECT_NAME}_platform
         lvgl
     PRIVATE
         Threads::Threads
+        OpenSSL::Crypto
 )
 
 # ====================================================
@@ -624,6 +626,11 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    add_executable(cluster_crypto_test tests/cluster_crypto_test.cpp
+        src/platform/cluster_protocol.cpp src/platform/cluster_crypto.cpp)
+    target_include_directories(cluster_crypto_test PRIVATE src/platform)
+    target_link_libraries(cluster_crypto_test PRIVATE OpenSSL::Crypto)
+    add_test(NAME cluster_crypto_test COMMAND cluster_crypto_test)
     add_executable(cluster_protocol_test tests/cluster_protocol_test.cpp
         src/platform/cluster_protocol.cpp)
     target_include_directories(cluster_protocol_test PRIVATE src/platform)
