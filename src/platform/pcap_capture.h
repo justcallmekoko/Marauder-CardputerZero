@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,6 +32,7 @@ enum class HandshakePacket { Ignore, Beacon, Eapol };
 struct HandshakeObservation {
     HandshakePacket kind{HandshakePacket::Ignore};
     platform::wireless::EapolEvidence evidence;
+    std::string station;
     bool client_transmitted{};
     bool pmkid{};
 };
@@ -92,6 +94,7 @@ struct HandshakeTargetSummary {
     std::uint64_t frames{}, beacons{}, eapol_frames{};
     bool pmkid_seen{};
     std::uint64_t pmkid_frames{};
+    bool target_complete{};
 };
 
 class Capture {
@@ -130,13 +133,16 @@ private:
     struct HandshakeTargetState {
         std::string station;
         std::uint64_t epoch{};
-        unsigned seen_mask{};
-        bool pmkid_seen{};
-        HandshakeCoherence coherence;
         bool complete{};
         std::string completion_station;
         std::uint64_t completion_epoch{};
     } handshake_target_;
+    struct StationHandshakeState {
+        unsigned seen_mask{};
+        bool pmkid_seen{};
+        HandshakeCoherence coherence;
+    };
+    std::map<std::string, StationHandshakeState> handshake_stations_;
     mutable std::mutex lifecycle_mutex_, data_mutex_;
 };
 

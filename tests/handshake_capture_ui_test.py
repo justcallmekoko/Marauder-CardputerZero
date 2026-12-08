@@ -57,7 +57,7 @@ assert 'view::palette(vm.is_dark_mode())' in screen
 assert 'frame_color(platform::wireless::FrameKind::Eapol)' in screen
 assert 'frame_color(platform::wireless::FrameKind::Beacon)' in screen
 assert 'const bool seen = (mask & (1u << i)) != 0' in screen
-assert 'summary.complete && seen ? LV_OPA_COVER' in screen
+assert 'summary.target_complete && seen ? LV_OPA_COVER' in screen
 render_dashboard = screen[screen.index('void WifiScanScreen::render_handshake_dashboard()'):
                           screen.index('void WifiScanScreen::render()')]
 assert render_dashboard.index('else if (vm.handshake_running())') < render_dashboard.index('else if (summary.complete)')
@@ -65,9 +65,10 @@ assert 'lv_obj_set_style_text_color(handshake_.state, colors.text' in render_das
 assert 'lv_obj_set_style_text_color(handshake_.pmkid, colors.text' in render_dashboard
 assert 'lv_obj_set_style_text_color(handshake_.counters[i], colors.text' in render_dashboard
 assert 'vm.is_dark_mode() ? colors.background : colors.text' in render_dashboard
-assert 'const bool pmkid_seen = summary.pmkid_seen' in screen
+assert 'const bool pmkid_seen = pmkid_frames > 0' in screen
 assert 'const auto pmkid_frames = summary.pmkid_frames' in screen
-assert '"EAPOL  " + std::to_string(summary.eapol_frames)' in screen
+assert '"AP EAPOL  " + std::to_string(summary.eapol_frames)' in screen
+assert '"AP COMPLETE " + vm.screen_mac(summary.completion_station)' in screen
 assert '"BEACON  " + std::to_string(summary.beacons)' in screen
 assert '"PCAP  " + std::to_string(summary.frames)' in screen
 
@@ -152,13 +153,14 @@ update_tail = vm[vm.index('if (attack_state_ == AttackState::Stopping && !attack
 assert update_tail.index('apply_handshake_switch()') < update_tail.index('launch_attack_burst()')
 capture_switch = pcap[pcap.index('bool Capture::switch_handshake_target'):pcap.index('std::uint64_t Capture::target_epoch')]
 assert 'if (handshake_target_.complete) return false' in capture_switch
-assert '++handshake_target_.epoch' in capture_switch and 'handshake_target_.seen_mask = 0' in capture_switch
-assert 'handshake_target_.coherence = {}' in capture_switch
+assert '++handshake_target_.epoch' in capture_switch
+assert 'handshake_stations_.clear()' not in capture_switch
 assert 'frames_ = 0' not in capture_switch and 'path_' not in capture_switch
 packet_commit = pcap[pcap.index('std::lock_guard<std::mutex> lock(data_mutex_);', pcap.index('const auto count = read')):pcap.index('if (++check >= 64)')]
 assert packet_commit.index('inspect_handshake_packet') < packet_commit.index('writer.append') < packet_commit.index('coherence.observe')
-assert 'completion_station = handshake_target_.station' in packet_commit
-assert 'completion_epoch = handshake_target_.epoch' in packet_commit
+assert 'completion_station = handshake_frame.station' in packet_commit
+assert 'completion_epoch = handshake_frame.station == handshake_target_.station' in packet_commit
+assert 'handshake_stations_[handshake_frame.station]' in packet_commit
 assert 'HandshakeTargetSummary Capture::handshake_target_summary() const' in pcap
 start_worker = vm[vm.index('void BaseViewModel::launch_attack_start'):vm.index('void BaseViewModel::launch_handshake_rearm')]
 assert start_worker.count('pcap_capture_.start(') == 1 and start_worker.count('session->begin_attack(') == 1

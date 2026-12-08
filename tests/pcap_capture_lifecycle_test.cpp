@@ -116,7 +116,7 @@ int main() {
         const auto m1_second = key_frame(ap, second, 0x008A, true, 8);
         assert(write(sockets[0], m1_second.data(), m1_second.size()) == static_cast<ssize_t>(m1_second.size()));
         usleep(250000);
-        assert(capture.frames() == 2 && capture.handshake_seen_mask() == 1);
+        assert(capture.frames() == 3 && capture.handshake_seen_mask() == 1);
         assert(capture.filter().station == "32:43:54:65:76:87");
         for (const auto& packet : {key_frame(ap, second, 0x010A, false, 8),
                                    key_frame(ap, second, 0x03CA, true, 9),
@@ -127,13 +127,42 @@ int main() {
         assert(capture.handshake_completion_target() == "32:43:54:65:76:87");
         const auto completed = capture.handshake_target_summary();
         assert(completed.complete && completed.completion_station == completed.station);
-        assert(completed.completion_epoch == completed.epoch && completed.frames == 5);
+        assert(completed.completion_epoch == completed.epoch && completed.frames == 6);
         assert(!completed.pmkid_seen && completed.pmkid_frames == 1);
         const auto completion_epoch = capture.target_epoch();
         assert(!capture.switch_handshake_target("22:33:44:55:66:77"));
         assert(capture.target_epoch() == completion_epoch);
         const auto result = capture.finalize();
-        assert(result.ok && result.path == path && result.frames == 5);
+        assert(result.ok && result.path == path && result.frames == 6);
+        std::filesystem::remove(result.path); close(sockets[0]);
+    }
+    {
+        int sockets[2]{};
+        assert(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        const std::array<uint8_t, 6> ap{{0x10,0x20,0x30,0x40,0x50,0x60}};
+        const std::array<uint8_t, 6> selected{{0x22,0x33,0x44,0x55,0x66,0x77}};
+        const std::array<uint8_t, 6> natural{{0x32,0x43,0x54,0x65,0x76,0x87}};
+        platform::pcap::Capture capture;
+        assert(capture.start(sockets[1], 0, {platform::pcap::Scope::Handshake,
+            "10:20:30:40:50:60", 2412, "22:33:44:55:66:77"}).empty());
+        for (const auto& packet : {key_frame(ap, natural, 0x008A, true, 5, true),
+                                   key_frame(ap, natural, 0x010A, false, 5),
+                                   key_frame(ap, selected, 0x03CA, true, 6),
+                                   key_frame(ap, selected, 0x030A, false, 6)})
+            assert(write(sockets[0], packet.data(), packet.size()) == static_cast<ssize_t>(packet.size()));
+        usleep(300000);
+        assert(!capture.handshake_complete()); // Different clients cannot complete one exchange.
+        for (const auto& packet : {key_frame(ap, natural, 0x03CA, true, 6),
+                                   key_frame(ap, natural, 0x030A, false, 6)})
+            assert(write(sockets[0], packet.data(), packet.size()) == static_cast<ssize_t>(packet.size()));
+        usleep(200000);
+        const auto summary = capture.handshake_target_summary();
+        assert(summary.complete && summary.completion_station == "32:43:54:65:76:87");
+        assert(summary.frames == 6 && summary.eapol_frames == 6 && summary.pmkid_frames == 1);
+        assert(summary.seen_mask == 0x0c && !summary.pmkid_seen && !summary.target_complete);
+        assert(!capture.switch_handshake_target("32:43:54:65:76:87"));
+        const auto result = capture.finalize();
+        assert(result.ok && result.frames == 6);
         std::filesystem::remove(result.path); close(sockets[0]);
     }
     {
@@ -159,9 +188,9 @@ int main() {
         sending = false;
         sender.join();
         usleep(200000);
-        assert(capture.frames() == committed_before_return);
+        assert(capture.frames() > committed_before_return);
         const auto result = capture.finalize();
-        assert(result.ok && result.frames == committed_before_return);
+        assert(result.ok && result.frames > committed_before_return);
         std::filesystem::remove(result.path); close(sockets[0]);
     }
     {

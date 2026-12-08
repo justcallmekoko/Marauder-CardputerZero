@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -30,6 +31,13 @@ unsigned be16(const uint8_t* p) { return (unsigned(p[0]) << 8) | p[1]; }
 std::size_t align_to(std::size_t n, std::size_t a) { return (n + a - 1) & ~(a - 1); }
 bool nonzero(const uint8_t* p, std::size_t n) {
     return std::any_of(p, p + n, [](uint8_t value) { return value != 0; });
+}
+bool unicast(const uint8_t* p) { return !(p[0] & 1) && nonzero(p, 6); }
+std::string mac_text(const uint8_t* p) {
+    char text[18];
+    std::snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x",
+                  p[0], p[1], p[2], p[3], p[4], p[5]);
+    return text;
 }
 bool mac_is(const uint8_t* bytes, const std::string& text) {
     unsigned value[6]{}; char extra{};
@@ -170,10 +178,9 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
         (control & 0x0300) == 0 || (control & 0x0300) == 0x0300)
         return result;
     const bool from_client = (control & 0x0300) == 0x0100;
-    if (from_client ? (!mac_is(frame + 4, filter.mac) || !mac_is(frame + 10, filter.station) ||
-                       !mac_is(frame + 16, filter.mac)) :
-                      (!mac_is(frame + 4, filter.station) || !mac_is(frame + 10, filter.mac) ||
-                       !mac_is(frame + 16, filter.mac))) return result;
+    const auto* station = frame + (from_client ? 10 : 4);
+    if (!unicast(station) || !mac_is(frame + (from_client ? 4 : 10), filter.mac) ||
+        !mac_is(frame + 16, filter.mac)) return result;
     std::size_t payload_offset = 24;
     if (subtype == 8) {
         if (frame_length < payload_offset + 2) return result;
@@ -212,6 +219,7 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
     bool pmkid = false;
     if (!encrypted && !parse_key_data(key + 99, key_data_length, pmkid)) return result;
     result.kind = HandshakePacket::Eapol;
+    result.station = mac_text(station);
     result.evidence.message = message;
     for (unsigned i = 0; i < 8; ++i) result.evidence.replay =
         (result.evidence.replay << 8) | key[9 + i];
@@ -338,16 +346,13 @@ bool Capture::switch_handshake_target(const std::string& station) {
     std::lock_guard<std::mutex> lock(data_mutex_);
     if (filter_.scope != Scope::Handshake) return false;
     if (handshake_target_.complete) return false;
-    if (filter_.station == station) return true;
-    filter_.station = station;
-    handshake_target_.station = station;
+    auto normalized = station;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (filter_.station == normalized) return true;
+    filter_.station = normalized;
+    handshake_target_.station = normalized;
     ++handshake_target_.epoch;
-    handshake_target_.seen_mask = 0;
-    handshake_target_.pmkid_seen = false;
-    handshake_target_.coherence = {};
-    handshake_target_.complete = false;
-    handshake_target_.completion_station.clear();
-    handshake_target_.completion_epoch = 0;
     return true;
 }
 
@@ -363,10 +368,14 @@ std::string Capture::handshake_completion_target() const {
 
 HandshakeTargetSummary Capture::handshake_target_summary() const {
     std::lock_guard<std::mutex> lock(data_mutex_);
-    return {handshake_target_.station, handshake_target_.epoch, handshake_target_.seen_mask,
+    const auto found = handshake_stations_.find(handshake_target_.station);
+    const auto seen_mask = found == handshake_stations_.end() ? 0u : found->second.seen_mask;
+    const auto pmkid_seen = found != handshake_stations_.end() && found->second.pmkid_seen;
+    const auto target_complete = found != handshake_stations_.end() && found->second.coherence.complete();
+    return {handshake_target_.station, handshake_target_.epoch, seen_mask,
             handshake_target_.complete, handshake_target_.completion_station,
             handshake_target_.completion_epoch, frames_.load(), beacons_.load(), eapol_frames_.load(),
-            handshake_target_.pmkid_seen, pmkid_frames_.load()};
+            pmkid_seen, pmkid_frames_.load(), target_complete};
 }
 
 std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
@@ -410,7 +419,10 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
         temporary_path_ = temporary.string();
         filter_ = std::move(filter);
         handshake_target_ = {};
+        handshake_stations_.clear();
         if (filter_.scope == Scope::Handshake) {
+            std::transform(filter_.station.begin(), filter_.station.end(), filter_.station.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             handshake_target_.station = filter_.station;
             handshake_target_.epoch = 1;
         }
@@ -460,15 +472,17 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                     else if (handshake_frame.kind == HandshakePacket::Eapol) {
                         ++eapol_frames_;
                         if (handshake_frame.pmkid) {
-                            handshake_target_.pmkid_seen = true;
                             ++pmkid_frames_;
                         }
-                        handshake_target_.seen_mask |= 1u << (handshake_frame.evidence.message - 1);
-                        handshake_target_.coherence.observe(handshake_frame);
-                        if (handshake_target_.coherence.complete()) {
+                        auto& station = handshake_stations_[handshake_frame.station];
+                        station.seen_mask |= 1u << (handshake_frame.evidence.message - 1);
+                        station.pmkid_seen |= handshake_frame.pmkid;
+                        station.coherence.observe(handshake_frame);
+                        if (!handshake_target_.complete && station.coherence.complete()) {
                             handshake_target_.complete = true;
-                            handshake_target_.completion_station = handshake_target_.station;
-                            handshake_target_.completion_epoch = handshake_target_.epoch;
+                            handshake_target_.completion_station = handshake_frame.station;
+                            handshake_target_.completion_epoch = handshake_frame.station == handshake_target_.station ?
+                                handshake_target_.epoch : 0;
                         }
                     }
                 }
@@ -568,6 +582,7 @@ void Capture::reset_summary() {
     std::lock_guard<std::mutex> lock(data_mutex_);
     path_.clear(); temporary_path_.clear(); filter_ = {}; stop_result_ = {};
     handshake_target_ = {};
+    handshake_stations_.clear();
     frames_ = beacons_ = eapol_frames_ = pmkid_frames_ = 0;
     error_.clear();
     failed_ = false;

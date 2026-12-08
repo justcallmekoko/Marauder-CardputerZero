@@ -186,15 +186,15 @@ void WifiScanScreen::render_handshake_dashboard() {
         lv_label_set_text(node, text.c_str());
         lv_obj_set_style_border_color(node, seen ? colors.success : colors.border, 0);
         lv_obj_set_style_bg_color(node, seen ? colors.success : colors.surface, 0);
-        lv_obj_set_style_bg_opa(node, summary.complete && seen ? LV_OPA_COVER : seen ? LV_OPA_30 : LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(node, summary.target_complete && seen ? LV_OPA_COVER : seen ? LV_OPA_30 : LV_OPA_COVER, 0);
         const auto filled_foreground = vm.is_dark_mode() ? colors.background : colors.text;
-        lv_obj_set_style_text_color(node, summary.complete && seen ? filled_foreground : colors.text, 0);
+        lv_obj_set_style_text_color(node, summary.target_complete && seen ? filled_foreground : colors.text, 0);
     }
 
     const auto pmkid_frames = summary.pmkid_frames;
-    const bool pmkid_seen = summary.pmkid_seen;
-    const std::string pmkid = "PMKID  " + std::string(pmkid_seen ? "YES" : "--") +
-        (pmkid_frames ? "  TOTAL " + std::to_string(pmkid_frames) : "");
+    const bool pmkid_seen = pmkid_frames > 0;
+    const std::string pmkid = "AP PMKID  " + std::string(pmkid_seen ? "YES" : "--") +
+        (pmkid_frames ? "  " + std::to_string(pmkid_frames) : "");
     lv_label_set_text(handshake_.pmkid, pmkid.c_str());
     lv_obj_set_style_border_color(handshake_.pmkid_box, pmkid_seen ? colors.success : colors.border, 0);
     lv_obj_set_style_bg_color(handshake_.pmkid_box, pmkid_seen ? colors.success : colors.surface, 0);
@@ -202,7 +202,7 @@ void WifiScanScreen::render_handshake_dashboard() {
     lv_obj_set_style_text_color(handshake_.pmkid, colors.text, 0);
 
     const std::array<std::string, 3> counters{
-        "EAPOL  " + std::to_string(summary.eapol_frames),
+        "AP EAPOL  " + std::to_string(summary.eapol_frames),
         "BEACON  " + std::to_string(summary.beacons),
         "PCAP  " + std::to_string(summary.frames)};
     const std::array<lv_color_t, 3> counter_colors{
@@ -220,8 +220,11 @@ void WifiScanScreen::render_handshake_dashboard() {
     if (status.empty()) status = state == "REVIEW" ? "Enter starts capture" :
                                  state == "PAUSED" ? "Enter re-arms; Esc stops" :
                                  state == "CAPTURING" ? "Listening for handshake frames" : state;
-    const std::string status_line = "TARGET " + std::to_string(vm.handshake_target_ordinal()) + "/" +
-        std::to_string(vm.handshake_target_total()) + "  " + pcap_name + "  |  " + status;
+    const std::string status_line = summary.complete && !error ?
+        "AP COMPLETE " + vm.screen_mac(summary.completion_station) +
+            "  PCAP " + std::to_string(summary.frames) :
+        "TARGET " + std::to_string(vm.handshake_target_ordinal()) + "/" +
+            std::to_string(vm.handshake_target_total()) + "  " + pcap_name + "  |  " + status;
     lv_label_set_text(handshake_.status, status_line.c_str());
     lv_obj_set_style_text_color(handshake_.status, colors.text, 0);
 }
@@ -511,10 +514,10 @@ void WifiScanScreen::render() {
             "  " + bounded(vm.screen_name(vm.handshake_station_vendor()), 14) +
             "\n" + bounded(vm.handshake_station_evidence(), 24) + "  •  " + bounded(vm.handshake_ap_security(), 18) +
             "\nM1 " + mark(0) + "  M2 " + mark(1) + "  M3 " + mark(2) + "  M4 " + mark(3) +
-            (target_summary.complete ? "  COMPLETE " + vm.screen_mac(target_summary.completion_station) : "") +
+            (target_summary.target_complete ? "  COMPLETE " + vm.screen_mac(target_summary.completion_station) : "") +
             "\nPCAP " + bounded(vm.handshake_pcap_name().empty() ? "pending" : vm.handshake_pcap_name(), 25) +
             "  " + std::to_string(target_summary.beacons) + " beacon  " +
-            std::to_string(target_summary.eapol_frames) + " EAPOL\n" + bounded(status, 90);
+            std::to_string(target_summary.eapol_frames) + " AP EAPOL\n" + bounded(status, 90);
     } else if (handshake_targets) {
         message = handshake_stations.empty() ? vm.handshake_message() :
             "Select one frozen station; broadcast is not permitted";
