@@ -11,7 +11,8 @@ cmake = (ROOT / "CMakeLists.txt").read_text()
 radio = (ROOT / "src/platform/radio_power.cpp").read_text()
 monitor_radio = radio[radio.index("MonitorSession::~MonitorSession"):radio.index("GpsSession::~GpsSession")]
 
-for state in ("Starting", "Running", "Stopping", "Stopped", "Timeout", "Error"):
+for state in ("Starting", "Running", "Pausing", "WaitingRearm", "Rearming",
+              "Stopping", "Stopped", "Timeout", "Error"):
     assert f"AttackState::{state}" in vm or f"AttackState::{state}" in header
 for text in ("STARTING", "RUNNING", "STOPPING", "STOPPED", "TIMEOUT", "ERROR",
              "s elapsed", "s remaining", "Kernel accepted ",
@@ -19,12 +20,13 @@ for text in ("STARTING", "RUNNING", "STOPPING", "STOPPED", "TIMEOUT", "ERROR",
     assert text in vm, text
 
 # Only literal Enter activates an attack review. Right/C still map to Primary elsewhere.
-assert "(wifi_view == 18 || wifi_view == 20)" in app
+assert "(wifi_view == 18 || wifi_view == 20 || wifi_view == 25)" in app
 assert "action == NavigationAction::Primary && key != LV_KEY_ENTER" in app
 assert "if (action == NavigationAction::Primary) { view_model_.toggle_wifi_scan_details(); return true; }" in app
 assert "(key == LV_KEY_ENTER || key == LV_KEY_RIGHT) ? NavigationAction::Primary" in app
 
-assert "begin_attack(300, platform::kMaxAttackFrames)" in vm
+assert "session->begin_attack(300, platform::kMaxAttackFrames)" in vm
+assert "session->begin_handshake()" in vm and "session->renew_handshake()" in vm
 assert "parse_transmit_reply" in vm
 assert "parse_attack_grant" in vm
 assert "result.cleanup_reply = session->end_attack()" in vm
@@ -47,8 +49,10 @@ assert "Stopping  Please wait" in screen
 assert "sustained 3-round bursts" in screen
 assert "MAX_ATTACK_SECONDS = 300" in helper
 assert "MAX_ATTACK_WINDOW_FRAMES = 4096" in helper
-assert "MAX_HELPER_ATTACK_FRAMES = 8192" in helper
-assert "lifetime_remaining" in helper
+assert '"""Lifetime-bounded ordinary grants plus explicitly ended handshake arms."""' in helper
+assert "MAX_HELPER_ATTACK_FRAMES = 8192" in helper and "lifetime_remaining" in helper
+assert 'BEGIN_HANDSHAKE' in helper and 'RENEW_HANDSHAKE' in helper and 'FINISH_HANDSHAKE' in helper
+assert 'HANDSHAKE_DEAUTH' in helper and 'Handshake command required' in helper
 assert "add_executable(radio_power_transport_test tests/radio_power_transport_test.cpp)" in cmake
 assert "add_test(NAME radio_power_transport_test COMMAND radio_power_transport_test)" in cmake
 assert "kMonitorStartupTimeoutMs" in monitor_radio and "poll(&ready" in monitor_radio

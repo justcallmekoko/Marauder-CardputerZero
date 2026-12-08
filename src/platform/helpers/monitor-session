@@ -17,11 +17,13 @@ MAC = re.compile(rb"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 MAX_ATTACK_SECONDS = 300
 MAX_ATTACK_WINDOW_FRAMES = 4096
 MAX_HELPER_ATTACK_FRAMES = 8192
+HANDSHAKE_SECONDS = 120
+HANDSHAKE_FRAMES = 1440
 LEGACY_TRANSMIT_FRAMES = 96
 MIN_ATTACK_BURST_INTERVAL = 0.5
 
 class AttackLimiter:
-    """Lifetime frame accounting plus an optional bounded sustained window."""
+    """Lifetime-bounded ordinary grants plus explicitly ended handshake arms."""
     def __init__(self, now=time.monotonic):
         self._now = now
         self.seconds_remaining = float(MAX_ATTACK_SECONDS)
@@ -31,17 +33,23 @@ class AttackLimiter:
         self.window_started = None
         self.window_remaining = 0
         self.last_burst = None
+        self.mode = None
+        self.handshake_initialized = False
+        self.handshake_renewable = False
 
     def _finish_window(self, now):
-        if self.deadline is not None:
+        if self.deadline is not None and self.mode == "ordinary":
             elapsed = max(0.0, min(now, self.deadline) - self.window_started)
             self.seconds_remaining = max(0.0, self.seconds_remaining - elapsed)
         self.deadline = None
         self.window_started = None
         self.window_remaining = 0
+        self.mode = None
 
     def begin(self, seconds, frames):
         now = self._now()
+        if self.handshake_initialized:
+            raise ValueError("Handshake session active")
         if self.deadline is not None and now < self.deadline:
             raise ValueError("Attack window already active")
         self._finish_window(now)
@@ -56,20 +64,57 @@ class AttackLimiter:
         self.window_started = now
         self.deadline = now + granted_seconds
         self.window_remaining = granted_frames
+        self.mode = "ordinary"
+        self.handshake_renewable = False
         return granted_seconds, granted_frames
 
-    def end(self):
-        self._finish_window(self._now())
+    def begin_handshake(self, seconds, frames, renew=False):
+        now = self._now()
+        if self.deadline is not None:
+            raise ValueError("Attack window already active")
+        if (seconds, frames) != (HANDSHAKE_SECONDS, HANDSHAKE_FRAMES):
+            raise ValueError("Invalid handshake window")
+        if not renew and self.handshake_initialized:
+            raise ValueError("Handshake already initialized")
+        if renew and (not self.handshake_initialized or not self.handshake_renewable):
+            raise ValueError("Handshake END required")
+        self.window_started = now
+        self.deadline = now + seconds
+        self.window_remaining = frames
+        self.mode = "handshake"
+        self.handshake_initialized = True
+        self.handshake_renewable = False
+        return seconds, frames
 
-    def charge(self, frames):
+    def end(self):
+        ended_handshake = self.mode == "handshake"
+        self._finish_window(self._now())
+        self.handshake_renewable = ended_handshake
+
+    def finish_handshake(self):
+        if not self.handshake_initialized or self.mode == "ordinary":
+            raise ValueError("Handshake unavailable")
+        self._finish_window(self._now())
+        self.handshake_initialized = False
+        self.handshake_renewable = False
+
+    def charge(self, frames, command="legacy"):
         if frames < 1:
             raise ValueError("Invalid transmit count")
+        if self.handshake_initialized:
+            if command != "handshake_deauth":
+                raise ValueError("Handshake command required")
+            if self.mode != "handshake":
+                raise ValueError("Handshake arm inactive")
+        elif command == "handshake_deauth":
+            raise ValueError("Handshake unavailable")
         if self.deadline is not None:
             now = self._now()
             if now >= self.deadline:
-                self._finish_window(now)
+                if self.mode != "handshake":
+                    self._finish_window(now)
                 raise ValueError("Attack window expired")
-            if frames > self.window_remaining or frames > self.lifetime_remaining:
+            if frames > self.window_remaining or (self.mode == "ordinary" and frames > self.lifetime_remaining):
                 raise ValueError("Transmit budget exhausted")
             if self.last_burst is not None and now - self.last_burst < MIN_ATTACK_BURST_INTERVAL:
                 raise ValueError("Attack cadence limited")
@@ -79,7 +124,8 @@ class AttackLimiter:
             if frames > self.legacy_remaining or frames > self.lifetime_remaining:
                 raise ValueError("Transmit budget exhausted")
             self.legacy_remaining -= frames
-        self.lifetime_remaining -= frames
+        if self.mode != "handshake":
+            self.lifetime_remaining -= frames
 
 def parse_attack_begin(request):
     match = re.fullmatch(rb"BEGIN_ATTACK ([1-9][0-9]*) ([1-9][0-9]*)\n", request)
@@ -210,22 +256,46 @@ def run(*args):
                             timeout=5, check=True)
     return result.stdout.strip()
 
-def lease(name):
+def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, recovery_only):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", name):
         raise ValueError("Invalid interface")
+    if not re.fullmatch(r"[1-9][0-9]*", expected_ifindex):
+        raise ValueError("Invalid expected ifindex")
+    if expected_mac != "-" and not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", expected_mac):
+        raise ValueError("Invalid expected MAC")
+    if recovery_only not in ("0", "1"):
+        raise ValueError("Invalid recovery policy")
+    if expected_mac == "-" and expected_device == "-":
+        raise ValueError("Physical identity required")
     link = Path("/sys/class/net") / name
     phy = (link / "phy80211").resolve(strict=True)
-    index = socket.if_nametoindex(name)
+    expected_phy_path = Path(expected_phy).resolve(strict=True)
+    expected_device_path = None if expected_device == "-" else Path(expected_device).resolve(strict=True)
+    index = int(expected_ifindex)
+
+    def validate_identity():
+        if socket.if_nametoindex(name) != index:
+            raise ValueError("Adapter ifindex changed")
+        if (link / "phy80211").resolve(strict=True) != expected_phy_path:
+            raise ValueError("Adapter PHY identity changed")
+        if expected_device_path is not None and (link / "device").resolve(strict=True) != expected_device_path:
+            raise ValueError("Adapter device identity changed")
+        if expected_mac != "-" and (link / "address").read_text().strip().lower() != expected_mac.lower():
+            raise ValueError("Adapter MAC identity changed")
+
     # A kernel-owned directory provides a common lock across callers on this PHY.
     lock = os.open(phy, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        modes = run(IW, "phy", phy.name, "info").partition("Supported interface modes:")[2]
-        if not re.search(r"^\s*\* monitor\s*$", modes.split("Band ")[0], re.M):
-            raise ValueError("Monitor unsupported")
+        validate_identity()
         current = re.search(r"^\s*type (managed|monitor)$", run(IW, "dev", name, "info"), re.M)
         if not current:
             raise ValueError("Requires managed or monitor mode")
+        if recovery_only == "1" and current[1] != "monitor":
+            raise ValueError("Recovery requires existing monitor mode")
+        modes = run(IW, "phy", phy.name, "info").partition("Supported interface modes:")[2]
+        if not re.search(r"^\s*\* monitor\s*$", modes.split("Band ")[0], re.M):
+            raise ValueError("Monitor unsupported")
         change_mode = current[1] == "managed"
         for sibling in link.parent.iterdir():
             if sibling != link and (sibling / "phy80211").resolve() == phy:
@@ -239,6 +309,7 @@ def lease(name):
         managed = change_mode and state == "30"
         was_up = bool(int((link / "flags").read_text(), 16) & 1)
         try:
+            validate_identity()
             if change_mode:
                 if managed:
                     run(NM, "dev", "set", name, "managed", "no")
@@ -253,7 +324,9 @@ def lease(name):
                        and (match := re.match(r"\s*\* (\d+)(?:\.0+)? MHz \[", line))}
             limiter = AttackLimiter()
             while request := sys.stdin.buffer.readline(128):
-                if socket.if_nametoindex(name) != index or (link / "phy80211").resolve() != phy:
+                try:
+                    validate_identity()
+                except (OSError, ValueError):
                     break
                 if request == b"CAPTURE\n":
                     try:
@@ -275,16 +348,53 @@ def lease(name):
                     except ValueError as error:
                         print(str(error), flush=True)
                     continue
+                if request.startswith(b"BEGIN_HANDSHAKE"):
+                    try:
+                        canonical = request.replace(b"BEGIN_HANDSHAKE", b"BEGIN_ATTACK", 1)
+                        seconds, frames = parse_attack_begin(canonical)
+                        seconds, frames = limiter.begin_handshake(seconds, frames)
+                        print(f"ATTACK {seconds} {frames}", flush=True)
+                    except ValueError as error:
+                        print(str(error), flush=True)
+                    continue
+                if request.startswith(b"RENEW_HANDSHAKE"):
+                    try:
+                        canonical = request.replace(b"RENEW_HANDSHAKE", b"BEGIN_ATTACK", 1)
+                        seconds, frames = parse_attack_begin(canonical)
+                        seconds, frames = limiter.begin_handshake(seconds, frames, renew=True)
+                        print(f"ATTACK {seconds} {frames}", flush=True)
+                    except ValueError as error:
+                        print(str(error), flush=True)
+                    continue
                 if request == b"END_ATTACK\n":
                     limiter.end()
                     print("ATTACK ENDED", flush=True)
                     continue
+                if request == b"FINISH_HANDSHAKE\n":
+                    try:
+                        limiter.finish_handshake()
+                        print("ATTACK ENDED", flush=True)
+                    except ValueError as error:
+                        print(str(error), flush=True)
+                    continue
                 if request.startswith(b"DEAUTH "):
                     try:
-                        bssid, target, rounds, expected = parse_deauth_request(request, MAX_HELPER_ATTACK_FRAMES)
+                        bssid, target, rounds, expected = parse_deauth_request(request, MAX_ATTACK_WINDOW_FRAMES)
                         if not re.search(r"^\s*type monitor$", run(IW, "dev", name, "info"), re.M):
                             raise ValueError("Monitor mode required")
-                        limiter.charge(expected)
+                        limiter.charge(expected, "deauth")
+                        sent = transmit_deauth(name, bssid, target, rounds)
+                        print(f"SENT {sent}" if sent == expected else f"PARTIAL {sent}", flush=True)
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        print(str(error) if isinstance(error, ValueError) else "Transmit failed", flush=True)
+                    continue
+                if request.startswith(b"HANDSHAKE_DEAUTH "):
+                    try:
+                        canonical = request.replace(b"HANDSHAKE_DEAUTH", b"DEAUTH", 1)
+                        bssid, target, rounds, expected = parse_deauth_request(canonical, HANDSHAKE_FRAMES)
+                        if not re.search(r"^\s*type monitor$", run(IW, "dev", name, "info"), re.M):
+                            raise ValueError("Monitor mode required")
+                        limiter.charge(expected, "handshake_deauth")
                         sent = transmit_deauth(name, bssid, target, rounds)
                         print(f"SENT {sent}" if sent == expected else f"PARTIAL {sent}", flush=True)
                     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -292,7 +402,7 @@ def lease(name):
                     continue
                 if request.startswith(b"CSA "):
                     try:
-                        parsed = parse_csa_request(request, MAX_HELPER_ATTACK_FRAMES)
+                        parsed = parse_csa_request(request, MAX_ATTACK_WINDOW_FRAMES)
                         (bssid, ssid, source_frequency, target_frequency, source, target,
                          interval, capability, rounds, expected) = parsed
                         if source_frequency not in allowed or target_frequency not in allowed:
@@ -303,7 +413,7 @@ def lease(name):
                         tuned = re.search(r"^\s*channel \d+ \((\d+) MHz\)", info, re.M)
                         if not tuned or int(tuned[1]) != source_frequency:
                             raise ValueError("Source channel not tuned")
-                        limiter.charge(expected)
+                        limiter.charge(expected, "csa")
                         sent = transmit_csa(name, bssid, ssid, source_frequency, source, target,
                                             interval, capability, rounds)
                         print(f"SENT {sent}" if sent == expected else f"PARTIAL {sent}", flush=True)
@@ -326,7 +436,14 @@ def lease(name):
                 except (ValueError, subprocess.SubprocessError):
                     print("Channel tune failed", flush=True)
         finally:
-            if change_mode and socket.if_nametoindex(name) == index:
+            restore_identity = False
+            if change_mode:
+                try:
+                    validate_identity()
+                    restore_identity = True
+                except (OSError, ValueError):
+                    pass
+            if restore_identity:
                 failures = []
                 for command in [(IP, "link", "set", "dev", name, "down"),
                                 (IW, "dev", name, "set", "type", "managed"),
@@ -344,9 +461,9 @@ def lease(name):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 2 or os.geteuid() != 0:
+        if len(sys.argv) != 7 or os.geteuid() != 0:
             raise ValueError("Monitor permission required")
-        lease(sys.argv[1])
+        lease(*sys.argv[1:])
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print(str(err) if isinstance(err, ValueError) else "Radio mode change failed", flush=True)
         sys.exit(1)

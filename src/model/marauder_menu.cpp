@@ -212,9 +212,19 @@ void MarauderMenuModel::move(int dx, int dy) {
         return;
     }
     if (dx) {
-        const int first = current / width * width;
-        const int cells = std::min(width, count - first);
-        stack_.back().selected = first + wrap(current - first + dx, cells);
+        const int page_first = current / static_cast<int>(marauder_menu_layout::visible_capacity) *
+                               static_cast<int>(marauder_menu_layout::visible_capacity);
+        const int page_last = std::min(count, page_first +
+            static_cast<int>(marauder_menu_layout::visible_capacity)) - 1;
+        if (dx > 0 && current == page_last && page_last + 1 < count)
+            stack_.back().selected = page_last + 1;
+        else if (dx < 0 && current == page_first && page_first > 0)
+            stack_.back().selected = page_first - 1;
+        else {
+            const int first = current / width * width;
+            const int cells = std::min(width, count - first);
+            stack_.back().selected = first + wrap(current - first + dx, cells);
+        }
     } else if (dy) {
         const int rows = (count + width - 1) / width;
         const int column = current % width;

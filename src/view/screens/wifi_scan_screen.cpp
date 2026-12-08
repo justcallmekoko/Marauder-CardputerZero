@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "channel_survey.h"
 #include <algorithm>
+#include <cctype>
 
 namespace screen {
 namespace {
@@ -25,6 +26,12 @@ lv_color_t frame_color(platform::wireless::FrameKind kind) {
         case K::Control: return lv_color_hex(0x9CAEB7);
         default: return lv_color_hex(0xA1A2A8);
     }
+}
+
+std::string one_line(std::string text) {
+    std::replace(text.begin(), text.end(), '\n', ' ');
+    std::replace(text.begin(), text.end(), '\r', ' ');
+    return text;
 }
 }
 WifiScanScreen::WifiScanScreen(viewmodel::BaseViewModel& vm, app::AssetManager& assets)
@@ -65,14 +72,172 @@ void WifiScanScreen::build_content(lv_obj_t* content) {
         row.detail = label(row.box, 7, 13, 296, 9);
         lv_obj_add_flag(row.detail, LV_OBJ_FLAG_HIDDEN);
     }
+    // Mode 25 owns this entire fixed 320x124 content region; generic widgets are hidden.
+    handshake_.root = lv_obj_create(content);
+    lv_obj_remove_style_all(handshake_.root);
+    lv_obj_set_pos(handshake_.root, 0, 0);
+    lv_obj_set_size(handshake_.root, 320, 124);
+    lv_obj_clear_flag(handshake_.root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(handshake_.root, LV_OBJ_FLAG_HIDDEN);
+
+    auto dashboard_label = [&](lv_obj_t* parent, int x, int y, int width, int height, int size) {
+        auto* obj = label(parent, x, y, width, size);
+        lv_obj_set_height(obj, height);
+        // Keep the shared clipped-label behavior. LVGL's dots mode rewrites
+        // label text in place; the device render worker stalled at the
+        // inserted terminator while drawing the live handshake status.
+        return obj;
+    };
+    auto badge = [&](int x, int y, int width, int height, int size) {
+        auto* obj = dashboard_label(handshake_.root, x, y, width, height, size);
+        lv_obj_set_style_text_align(obj, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_pad_top(obj, size <= 9 ? 3 : 2, 0);
+        lv_obj_set_style_radius(obj, 4, 0);
+        lv_obj_set_style_border_width(obj, 1, 0);
+        lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+        return obj;
+    };
+
+    handshake_.identity = dashboard_label(handshake_.root, 8, 2, 220, 17, 14);
+    handshake_.state = badge(236, 2, 76, 18, 10);
+    handshake_.state_box = handshake_.state;
+    handshake_.ap_meta = dashboard_label(handshake_.root, 8, 21, 304, 11, 9);
+    handshake_.ap_node = badge(8, 34, 106, 20, 10);
+    handshake_.route = dashboard_label(handshake_.root, 116, 38, 20, 12, 10);
+    lv_obj_set_style_text_align(handshake_.route, LV_TEXT_ALIGN_CENTER, 0);
+    handshake_.station_node = badge(138, 34, 174, 20, 10);
+    for (std::size_t i = 0; i < handshake_.message_nodes.size(); ++i)
+        handshake_.message_nodes[i] = badge(8 + static_cast<int>(i) * 40, 59, 36, 20, 10);
+    handshake_.pmkid = badge(174, 59, 138, 20, 10);
+    handshake_.pmkid_box = handshake_.pmkid;
+    constexpr std::array<int, 3> counter_x{8, 108, 208};
+    constexpr std::array<int, 3> counter_width{96, 96, 104};
+    for (std::size_t i = 0; i < handshake_.counters.size(); ++i) {
+        handshake_.counters[i] = badge(counter_x[i], 84, counter_width[i], 18, 9);
+        handshake_.counter_boxes[i] = handshake_.counters[i];
+    }
+    handshake_.status = dashboard_label(handshake_.root, 8, 107, 304, 13, 10);
+
     fox_panel_ = std::make_unique<view::widgets::FoxHuntPanel>(content, assets());
     reactive::observe_obj(content, view_model().inventory_subject(), [](lv_observer_t* o, lv_subject_t*) {
         static_cast<WifiScanScreen*>(lv_observer_get_user_data(o))->render();
     }, this);
 }
 
+void WifiScanScreen::render_handshake_dashboard() {
+    auto& vm = view_model();
+    const auto colors = view::palette(vm.is_dark_mode());
+    const auto summary = vm.handshake_target_summary();
+    const auto mask = summary.seen_mask;
+    const auto station = summary.station.empty() ? vm.handshake_station() : summary.station;
+
+    const std::string identity = vm.screen_ssid(vm.handshake_ap_ssid()) + "  >  " +
+        (vm.handshake_broadcast() ? "BROADCAST" : vm.screen_mac(station));
+    lv_label_set_text(handshake_.identity, identity.c_str());
+    lv_obj_set_style_text_color(handshake_.identity, colors.text, 0);
+
+    std::string state = "REVIEW";
+    lv_color_t state_color = colors.warning;
+    auto status = one_line(viewmodel::format::escape_bytes_for_display(vm.handshake_message()));
+    auto status_lower = status;
+    std::transform(status_lower.begin(), status_lower.end(), status_lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto attack_state = std::string(vm.attack_state_label());
+    const bool error = !vm.wifi_error().empty() || status_lower.find("error") != std::string::npos ||
+                       status_lower.find("failed") != std::string::npos || attack_state == "ERROR";
+    if (error) { state = "ERROR"; state_color = colors.error; }
+    else if (vm.handshake_running()) {
+        state = attack_state.find("PAUSED") != std::string::npos ? "PAUSED" :
+                attack_state == "SWITCHING" ? "SWITCH" :
+                attack_state == "RE-ARMING" ? "ARMING" :
+                attack_state == "STOPPING" ? "STOPPING" : "CAPTURING";
+        state_color = state == "PAUSED" || state == "STOPPING" ? colors.warning :
+                      frame_color(platform::wireless::FrameKind::Eapol);
+    } else if (summary.complete) { state = "COMPLETE"; state_color = colors.success; }
+    else if (vm.handshake_finished()) { state = "SAVED"; state_color = colors.info; }
+    lv_label_set_text(handshake_.state, state.c_str());
+    lv_obj_set_style_text_color(handshake_.state, colors.text, 0);
+    lv_obj_set_style_border_color(handshake_.state_box, state_color, 0);
+    lv_obj_set_style_bg_color(handshake_.state_box, state_color, 0);
+    lv_obj_set_style_bg_opa(handshake_.state_box, LV_OPA_20, 0);
+
+    const std::string ap_meta = "AP  " + vm.screen_mac(vm.handshake_ap_bssid()) +
+        "  CH " + std::to_string(vm.handshake_channel()) + "  " +
+        viewmodel::format::escape_bytes_for_display(vm.screen_name(vm.handshake_ap_security()));
+    lv_label_set_text(handshake_.ap_meta, ap_meta.c_str());
+    lv_obj_set_style_text_color(handshake_.ap_meta, colors.text, 0);
+    lv_label_set_text(handshake_.ap_node,
+        (std::string("AP  ") + vm.screen_mac(vm.handshake_ap_bssid())).c_str());
+    lv_label_set_text(handshake_.route, ">");
+    const auto vendor = viewmodel::format::escape_bytes_for_display(
+        vm.screen_name(vm.handshake_station_vendor()));
+    const std::string station_text = vm.handshake_broadcast() ? "ALL CLIENTS" :
+        "STA  " + vm.screen_mac(station) + (vendor.empty() ? "" : "  " + vendor);
+    lv_label_set_text(handshake_.station_node, station_text.c_str());
+    for (auto* node : {handshake_.ap_node, handshake_.station_node}) {
+        lv_obj_set_style_text_color(node, colors.text, 0);
+        lv_obj_set_style_bg_color(node, colors.surface, 0);
+        lv_obj_set_style_border_color(node, colors.border, 0);
+    }
+    lv_obj_set_style_text_color(handshake_.route, colors.info, 0);
+
+    for (std::size_t i = 0; i < handshake_.message_nodes.size(); ++i) {
+        auto* node = handshake_.message_nodes[i];
+        const bool seen = (mask & (1u << i)) != 0;
+        const std::string text = "M" + std::to_string(i + 1) + (seen ? " +" : "");
+        lv_label_set_text(node, text.c_str());
+        lv_obj_set_style_border_color(node, seen ? colors.success : colors.border, 0);
+        lv_obj_set_style_bg_color(node, seen ? colors.success : colors.surface, 0);
+        lv_obj_set_style_bg_opa(node, summary.target_complete && seen ? LV_OPA_COVER : seen ? LV_OPA_30 : LV_OPA_COVER, 0);
+        const auto filled_foreground = vm.is_dark_mode() ? colors.background : colors.text;
+        lv_obj_set_style_text_color(node, summary.target_complete && seen ? filled_foreground : colors.text, 0);
+    }
+
+    const auto pmkid_frames = summary.pmkid_frames;
+    const bool pmkid_seen = pmkid_frames > 0;
+    const std::string pmkid = "AP PMKID  " + std::string(pmkid_seen ? "YES" : "--") +
+        (pmkid_frames ? "  " + std::to_string(pmkid_frames) : "");
+    lv_label_set_text(handshake_.pmkid, pmkid.c_str());
+    lv_obj_set_style_border_color(handshake_.pmkid_box, pmkid_seen ? colors.success : colors.border, 0);
+    lv_obj_set_style_bg_color(handshake_.pmkid_box, pmkid_seen ? colors.success : colors.surface, 0);
+    lv_obj_set_style_bg_opa(handshake_.pmkid_box, pmkid_seen ? LV_OPA_30 : LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(handshake_.pmkid, colors.text, 0);
+
+    const std::array<std::string, 3> counters{
+        "AP EAPOL  " + std::to_string(summary.eapol_frames),
+        "BEACON  " + std::to_string(summary.beacons),
+        "PCAP  " + std::to_string(summary.frames)};
+    const std::array<lv_color_t, 3> counter_colors{
+        frame_color(platform::wireless::FrameKind::Eapol),
+        frame_color(platform::wireless::FrameKind::Beacon), colors.info};
+    for (std::size_t i = 0; i < counters.size(); ++i) {
+        lv_label_set_text(handshake_.counters[i], counters[i].c_str());
+        lv_obj_set_style_text_color(handshake_.counters[i], colors.text, 0);
+        lv_obj_set_style_border_color(handshake_.counter_boxes[i], counter_colors[i], 0);
+        lv_obj_set_style_bg_color(handshake_.counter_boxes[i], colors.surface, 0);
+    }
+
+    const auto pcap_name = vm.handshake_pcap_name().empty() ? std::string("PCAP pending") :
+        viewmodel::format::escape_bytes_for_display(vm.handshake_pcap_name());
+    if (status.empty()) status = state == "REVIEW" ? "Enter starts capture" :
+                                 state == "PAUSED" ? "Enter re-arms; Esc stops" :
+                                 state == "CAPTURING" ? "Listening for handshake frames" : state;
+    const std::string status_line = vm.handshake_broadcast() && state == "REVIEW" ?
+        "BROADCAST: ALL AP CLIENTS MAY DISCONNECT" : summary.complete && !error ?
+        "AP COMPLETE " + vm.screen_mac(summary.completion_station) +
+            "  PCAP " + std::to_string(summary.frames) :
+        std::string(vm.handshake_broadcast() ? "BROADCAST  " : "TARGET ") +
+            std::to_string(vm.handshake_target_ordinal()) + "/" +
+            std::to_string(vm.handshake_target_total()) + "  " + pcap_name + "  |  " + status;
+    lv_label_set_text(handshake_.status, status_line.c_str());
+    lv_obj_set_style_text_color(handshake_.status,
+        vm.handshake_broadcast() && state == "REVIEW" ? colors.warning : colors.text, 0);
+}
+
 void WifiScanScreen::render() {
     auto& vm = view_model();
+    using ApOperation = viewmodel::BaseViewModel::ApOperation;
+    const auto ap_operation = [](ApOperation operation) { return static_cast<std::size_t>(operation); };
     const auto& items = vm.wifi_items();
     const auto cursor = vm.wifi_cursor();
     const int mode = vm.wifi_view();
@@ -89,10 +254,13 @@ void WifiScanScreen::render() {
     const bool csa_targets = mode == 19;
     const bool csa_confirm = mode == 20;
     const bool probe_list = mode == 21;
+    const bool handshake_targets = mode == 24;
+    const bool handshake_confirm = mode == 25;
     const auto visible_aps = mode == 0 ? vm.wifi_visible_indices() : std::vector<std::size_t>{};
     const bool details = (mode == 1 || mode == 3) && cursor < items.size();
     const auto* clients = cursor < items.size() ? &items[cursor].clients : nullptr;
     const auto& deauth_stations = vm.deauth_stations();
+    const auto& handshake_stations = vm.handshake_targets();
     const auto& probe_requests = vm.probe_requests();
     const auto& stations = vm.stations();
     const auto* global_station = vm.station_cursor() < stations.size() ? &stations[vm.station_cursor()] : nullptr;
@@ -107,19 +275,41 @@ void WifiScanScreen::render() {
     const bool filter_list = mode == 9;
     const auto selected = mode == 0 ? vm.wifi_visible_cursor(visible_aps) :
         pine_list ? pine_cursor : pine_ops ? vm.pineapple_action_cursor() :
-        probe_list ? vm.probe_request_cursor() : csa_targets ? vm.csa_cursor() : deauth_targets ? vm.deauth_target_cursor() : filter_list ? vm.raw_filter_cursor() : station_list ? vm.station_cursor() :
+        probe_list ? vm.probe_request_cursor() : handshake_targets ? vm.handshake_cursor() : csa_targets ? vm.csa_cursor() : deauth_targets ? vm.deauth_target_cursor() : filter_list ? vm.raw_filter_cursor() : station_list ? vm.station_cursor() :
         operations ? vm.wifi_operation_cursor() : client_list || mode == 3 ? vm.wifi_client_cursor() : cursor;
     const auto total = probe_list ? probe_requests.size() : pine_list ? pineapples.size() : pine_ops ? size_t{4} :
-        csa_targets ? items.size() + 2 : deauth_targets ? deauth_stations.size() + 3 :
-        operations ? (station_ops ? size_t{3} : mode == 4 ? size_t{8} : size_t{5}) :
+        handshake_targets ? handshake_stations.size() + 2 : csa_targets ? items.size() + 2 : deauth_targets ? deauth_stations.size() + 3 :
+        operations ? (station_ops ? size_t{3} : mode == 4 ? ap_operation(ApOperation::Count) : size_t{5}) :
         filter_list ? static_cast<size_t>(platform::wireless::FrameKind::Count) + 1 :
         station_list ? stations.size() :
         (client_list || mode == 3) && clients ? clients->size() : mode == 0 ? visible_aps.size() : items.size();
     const auto colors = view::palette(vm.is_dark_mode());
     auto accent = colors.success;
+    fox_panel_->show(fox);
+    if (handshake_confirm) {
+        lv_obj_remove_flag(handshake_.root, LV_OBJ_FLAG_HIDDEN);
+        for (auto* generic : {title_, channel_, builder_, count_, message_})
+            lv_obj_add_flag(generic, LV_OBJ_FLAG_HIDDEN);
+        for (auto& row : rows_) lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+        render_handshake_dashboard();
+        set_key_guide(vm.handshake_finished() ? "Enter Back  Esc AP" : vm.handshake_running() ?
+            (std::string(vm.attack_state_label()) == "DEAUTH PAUSED" ? "Press Enter to re-arm • Esc Stop" :
+             std::string(vm.attack_state_label()) == "RE-ARMING" ? "Re-arming  Esc Stop" :
+             std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" :
+             std::string(vm.attack_state_label()) == "RUNNING" || std::string(vm.attack_state_label()) == "SWITCHING" ?
+                 (vm.handshake_target_total() > 1 ? "F/X Focus  Esc Stop" : "Esc Stop") : "Esc Stop") :
+            "Enter Start  Esc Target");
+        return;
+    }
+    lv_obj_add_flag(handshake_.root, LV_OBJ_FLAG_HIDDEN);
+    for (auto* generic : {title_, channel_, builder_, count_})
+        lv_obj_remove_flag(generic, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(title_, fox ? "Fox hunt" : pine_list ? "Pineapples" : pine_ops ? "Device actions" :
                       pine_info ? "Candidate info" : pine_feed ? "Device traffic" :
                       probe_list ? "Probe requests" :
+                      handshake_targets ? "Handshake targets" :
+                      handshake_confirm ? (vm.handshake_finished() ? "Handshake Result" : vm.handshake_running() ?
+                          (std::string("Handshake ") + vm.attack_state_label()).c_str() : "Review Handshake") :
                       csa_targets ? "Channel switch" :
                       csa_confirm ? (vm.csa_sent() ? "CSA Result" : vm.csa_running() ?
                           (std::string("CSA " ) + vm.attack_state_label()).c_str() : "Review CSA") :
@@ -135,7 +325,7 @@ void WifiScanScreen::render() {
                       "Access points");
     lv_obj_set_style_text_color(title_, colors.text, 0);
     const bool show_channel = mode == 0 || raw_feed || station_list || station_ops || station_info ||
-        filter_list || fox || pine_list || pine_feed || deauth_ap;
+        filter_list || fox || pine_list || pine_feed || deauth_ap || handshake_targets;
     lv_obj_set_width(title_, show_channel ? 112 : 158);
     lv_label_set_text(channel_, show_channel ?
         (vm.wifi_tuned_frequency() ? ("CH " + std::to_string(platform::wireless::channel_number(vm.wifi_tuned_frequency()))).c_str() : "CH --") : "");
@@ -153,7 +343,6 @@ void WifiScanScreen::render() {
         std::to_string(selected + 1) + " / " + std::to_string(total);
     lv_label_set_text(count_, count.c_str());
     lv_obj_set_style_text_color(count_, accent, 0);
-    fox_panel_->show(fox);
     if (fox) {
         for (auto& row : rows_) lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(message_, LV_OBJ_FLAG_HIDDEN);
@@ -180,16 +369,17 @@ void WifiScanScreen::render() {
     for (size_t i = 0; i < rows_.size(); ++i) {
         auto& row = rows_[i];
         const auto index = feed ? feed_start + i : first_ + i;
-        if (details || station_info || pine_info || deauth_confirm || csa_confirm || (feed ? index >= feed_end : index >= total)) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
+        if (details || station_info || pine_info || deauth_confirm || csa_confirm || handshake_confirm || (feed ? index >= feed_end : index >= total)) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
         const auto item_index = mode == 0 ? visible_aps[index] : index;
         lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
-        const bool compact = mode == 0 || feed || operations || station_list || deauth_targets || csa_targets || probe_list;
+        const bool compact = mode == 0 || feed || operations || station_list || deauth_targets || csa_targets || probe_list || handshake_targets;
         lv_obj_set_y(row.box, (compact ? 36 : 21) + static_cast<int>(i) * (compact ? 21 : 25));
         lv_obj_set_height(row.box, compact ? 20 : 23);
         lv_obj_set_style_bg_color(row.box, !feed && index == selected ? colors.button : colors.surface, 0);
         const auto kind = filter_list && index ? static_cast<platform::wireless::FrameKind>(index - 1) :
             feed ? frames[index].kind : platform::wireless::FrameKind::Other;
-        lv_obj_set_style_border_color(row.box, (feed || (filter_list && index)) ? frame_color(kind) :
+        lv_obj_set_style_border_color(row.box, handshake_targets && index == handshake_stations.size() + 1 ? colors.warning :
+                                             (feed || (filter_list && index)) ? frame_color(kind) :
                                              index == selected ? accent : colors.border, 0);
         if (feed) {
             const auto& frame = frames[index];
@@ -221,8 +411,10 @@ void WifiScanScreen::render() {
         lv_obj_add_flag(row.detail, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_y(row.name, 3);
         lv_obj_set_y(row.metric, 4);
-        const bool record = !station_ops && operations && index == (mode == 4 ? 5u : pine_ops ? 3u : 3u);
-        const bool hunt_action = operations && index == (station_ops || pine_ops ? 2u : mode == 4 ? 6u : 4u);
+        const bool record = !station_ops && operations && index ==
+            (mode == 4 ? ap_operation(ApOperation::Pcap) : pine_ops ? 3u : 3u);
+        const bool hunt_action = operations && index ==
+            (station_ops || pine_ops ? 2u : mode == 4 ? ap_operation(ApOperation::Fox) : 4u);
         const auto scope = mode == 4 || pine_ops ? platform::pcap::Scope::AccessPoint : platform::pcap::Scope::Station;
         const std::string target = pine_ops && pine_cursor < pineapples.size() ? pineapples[pine_cursor].mac :
             mode == 4 ? items[cursor].bssid :
@@ -251,7 +443,10 @@ void WifiScanScreen::render() {
             csa_identity = mac + "  " + vm.screen_name(items[index - 2].ssid);
         }
         const auto& probe_request = probe_list ? probe_requests[index] : platform::wireless::ProbeRequestRecord{};
-        const std::string name = probe_list ? vm.screen_name(probe_request.ssid) : pine_list ? (pineapples[index].ssid == "[hidden/unknown]" ?
+        const std::string name = handshake_targets ? (index < handshake_stations.size() ?
+            vm.screen_mac(handshake_stations[index].mac) :
+            index == handshake_stations.size() ? "Use selected stations" : "Broadcast to all clients") :
+            probe_list ? vm.screen_name(probe_request.ssid) : pine_list ? (pineapples[index].ssid == "[hidden/unknown]" ?
             vm.screen_mac(pineapples[index].mac) : vm.screen_name(pineapples[index].ssid)) :
             pine_ops ? (index == 0 ? "Information" : index == 1 ? "Traffic filter" :
                          index == 2 ? "Fox hunt" : recording_target ? "Stop device recording" : "Record this device") :
@@ -265,15 +460,23 @@ void WifiScanScreen::render() {
             (index == 0 ? "Information" : index == 1 ? "Traffic filter" : "Fox hunt") : operations ?
             (hunt_action ? "Fox hunt" : record ? recording_target ? (mode == 4 ? "Stop AP recording" : "Stop station recording") :
                                        (mode == 4 ? "Record this AP" : "Record this station") :
-             mode == 4 ? (index == 0 ? "Information" : index == 1 ? "Observed clients" :
-                          index == 2 ? "Traffic filter" : index == 3 ? "Deauthenticate" :
-                          index == 4 ? "Channel switch" : index == 7 ? "Evil Portal" : "") :
+             mode == 4 ? (index == ap_operation(ApOperation::Information) ? "Information" :
+                          index == ap_operation(ApOperation::Clients) ? "Observed clients" :
+                          index == ap_operation(ApOperation::Traffic) ? "Traffic filter" :
+                          index == ap_operation(ApOperation::Deauth) ? "Deauthenticate" :
+                          index == ap_operation(ApOperation::Csa) ? "Channel switch" :
+                          index == ap_operation(ApOperation::Handshake) ? "Capture handshake" :
+                          index == ap_operation(ApOperation::EvilPortal) ? "Evil Portal" : "") :
                          (index == 0 ? "Information" : index == 1 ? "Traffic filter" : "Deauthenticate")) :
             client_list ? vm.screen_mac((*clients)[index].mac) : vm.screen_name(items[item_index].ssid);
         lv_label_set_text(row.name, name.c_str());
         lv_obj_set_style_text_color(row.name, pine_list ? frame_color(platform::wireless::FrameKind::Pineapple) :
             filter_list && index ? frame_color(kind) : colors.text, 0);
-        const auto metric = probe_list ? (probe_request.wildcard ? "WILDCARD" :
+        const auto metric = handshake_targets ? (index < handshake_stations.size() ?
+            (vm.handshake_selected()[index] ? "ON  " : "OFF ") +
+                std::to_string(handshake_stations[index].frames) + " fr" :
+            index == handshake_stations.size() ? std::to_string(vm.handshake_selected_count()) + " SEL" : "ALL") :
+            probe_list ? (probe_request.wildcard ? "WILDCARD" :
             std::to_string(probe_request.requests) + " REQ") : pine_list ? ("CH " + std::to_string(platform::wireless::channel_number(pineapples[index].frequency_mhz)) + "  " +
             (pineapples[index].has_rssi ? std::to_string(pineapples[index].rssi) + "dBm" : "RSSI ?")) :
             pine_ops ? (index == 2 ? "SIGNAL" : index == 3 ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
@@ -293,7 +496,7 @@ void WifiScanScreen::render() {
             station_ops ? (index == 2 ? "SIGNAL" : index == 1 ? "LIVE" : "VIEW") :
             operations ? (hunt_action ? "SIGNAL" : record ? recording_target ? "REC" : vm.pcap_active() ? "BUSY" : "START" :
                                            name == "Traffic filter" ? "LIVE" :
-                                           (name == "Deauthenticate" || name == "Channel switch" || name == "Evil Portal") ? "SELECT" : "VIEW") : client_list ?
+                                           (name == "Deauthenticate" || name == "Channel switch" || name == "Capture handshake" || name == "Evil Portal") ? "SELECT" : "VIEW") : client_list ?
             std::to_string((*clients)[index].frames) + " fr  " +
                 ((*clients)[index].has_rssi ? std::to_string((*clients)[index].rssi) + "dBm" : "RSSI ?") :
             "CH " + std::to_string(items[item_index].channel) + "  " +
@@ -302,7 +505,35 @@ void WifiScanScreen::render() {
         lv_obj_set_style_text_color(row.metric, recording_target ? colors.error : index == selected ? accent : colors.text_disabled, 0);
     }
     std::string message;
-    if (csa_confirm && !vm.csa_plan().targets.empty()) {
+    if (handshake_confirm) {
+        const auto target_summary = vm.handshake_target_summary();
+        const auto mask = target_summary.seen_mask;
+        const auto mark = [&](unsigned bit) { return mask & (1u << bit) ? "Y" : "-"; };
+        const auto bounded = [](std::string text, std::size_t limit) {
+            if (text.size() > limit) text = text.substr(0, limit - 1) + "…";
+            return text;
+        };
+        auto status = vm.handshake_message();
+        std::replace(status.begin(), status.end(), '\n', ' ');
+        message = bounded(vm.screen_name(vm.handshake_ap_ssid()), 22) + "  CH " + std::to_string(vm.handshake_channel()) +
+            "  " + vm.screen_mac(vm.handshake_ap_bssid()) +
+            "\n" + (vm.handshake_broadcast() ? "BROADCAST  " : "TARGET ") +
+            std::to_string(vm.handshake_target_ordinal()) + "/" +
+            std::to_string(vm.handshake_target_total()) + "  " +
+            (vm.handshake_broadcast() ? "ALL CLIENTS" :
+                vm.screen_mac(target_summary.station.empty() ? vm.handshake_station() : target_summary.station)) +
+            "  " + bounded(vm.screen_name(vm.handshake_station_vendor()), 14) +
+            "\n" + bounded(vm.handshake_station_evidence(), 24) + "  •  " + bounded(vm.handshake_ap_security(), 18) +
+            "\nM1 " + mark(0) + "  M2 " + mark(1) + "  M3 " + mark(2) + "  M4 " + mark(3) +
+            (target_summary.target_complete ? "  COMPLETE " + vm.screen_mac(target_summary.completion_station) : "") +
+            "\nPCAP " + bounded(vm.handshake_pcap_name().empty() ? "pending" : vm.handshake_pcap_name(), 25) +
+            "  " + std::to_string(target_summary.beacons) + " beacon  " +
+            std::to_string(target_summary.eapol_frames) + " AP EAPOL\n" + bounded(status, 90);
+    } else if (handshake_targets) {
+        message = handshake_stations.empty() || vm.handshake_selected_count() == 0 ? vm.handshake_message() :
+            std::to_string(vm.handshake_selected_count()) +
+                " selected • Enter toggles; choose selected or broadcast";
+    } else if (csa_confirm && !vm.csa_plan().targets.empty()) {
         const auto target_index = std::min(vm.csa_cursor(), vm.csa_plan().targets.size() - 1);
         const auto& first = vm.csa_plan().targets[target_index];
         message = "Target " + std::to_string(target_index + 1) + "/" +
@@ -457,11 +688,19 @@ void WifiScanScreen::render() {
         message = "STATIONS " + std::to_string(stations.size()) + "/512" +
             (stations.size() == 512 ? "  FULL" : "") + "  •  AP link is observed, not confirmed";
     lv_obj_set_style_text_color(message_, colors.text, 0);
-    auto* message_font = assets().load_standard_font(mode == 0 || station_list || station_info || feed || pine_info || deauth_confirm || deauth_targets || csa_confirm || csa_targets || mode == 1 ? 10 : 12);
+    auto* message_font = assets().load_standard_font(mode == 0 || station_list || station_info || feed || pine_info || deauth_confirm || deauth_targets || csa_confirm || csa_targets || handshake_confirm || handshake_targets || mode == 1 ? 10 : 12);
     lv_obj_set_style_text_font(message_, message_font ? message_font : LV_FONT_DEFAULT, 0);
     lv_label_set_text(message_, message.c_str());
     set_key_guide(mode == 0 && vm.wifi_search_editing() ? "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
                   probe_list ? "F/X Browse  Enter Karma  D Scan  Esc Back" :
+                  handshake_targets ? "F/X Browse  Enter Toggle/Choose  Esc AP" :
+                  handshake_confirm ? (vm.handshake_finished() ? "Enter Back  Esc AP" : vm.handshake_running() ?
+                      (std::string(vm.attack_state_label()) == "DEAUTH PAUSED" ? "Press Enter to re-arm • Esc Stop" :
+                       std::string(vm.attack_state_label()) == "RE-ARMING" ? "Re-arming  Esc Stop" :
+                       std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" :
+                       std::string(vm.attack_state_label()) == "RUNNING" || std::string(vm.attack_state_label()) == "SWITCHING" ?
+                           (vm.handshake_target_total() > 1 ? "F/X Focus  Esc Stop" : "Esc Stop") : "Esc Stop") :
+                      "Enter Start  Esc Target") :
                   csa_targets ? "F/X Browse  Enter Choose  D Restart  Esc Back" :
                   csa_confirm ? (vm.csa_sent() ? "Enter Back  Esc Targets" : vm.csa_running() ?
                       (std::string(vm.attack_state_label()) == "STOPPING" ? "Stopping  Please wait" : "Esc Stop") :

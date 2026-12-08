@@ -16,6 +16,9 @@ struct SecurityInfo {
     std::string rsnxe;
     std::string note;
     std::string legacy_wpa;
+    // True only for a well-formed, internally consistent WPA/RSN
+    // advertisement whose AKM and data ciphers are understood here.
+    bool handshake_capture_eligible{};
 };
 
 // Interprets advertised beacon/probe-response IEs, not the security negotiated by a client.
