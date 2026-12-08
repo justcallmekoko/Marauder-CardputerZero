@@ -39,6 +39,7 @@
 #include "recon_session.h"
 #include "app_update.h"
 #include "cluster_core.h"
+#include "cluster_receipts.h"
 
 #include <algorithm>
 #include <atomic>
@@ -769,7 +770,8 @@ private:
                               std::string selected_id,
                               std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
                               bool all_idle, unsigned dwell_ms, unsigned priority,
-                              model::WardriveMode mode, std::string link_id);
+                              model::WardriveMode mode, std::string link_id,
+                              std::vector<platform::cluster::DurableReceipt> restored_receipts);
     void process_cluster_records();
     std::string start_pcap_capture(platform::pcap::Filter filter);
     void advance_wifi_channel();
@@ -875,6 +877,7 @@ private:
     std::deque<std::pair<uint64_t, Delivery::Status>> cluster_completions_;
     std::string cluster_link_name_, cluster_link_error_;
     std::atomic<bool> cluster_link_active_{false};
+    platform::cluster::ReceiptStore cluster_receipts_;
     std::string gps_id_, radio_session_;
     platform::gps::Log gps_log_;
     GpsTool gps_tool_{GpsTool::Info};

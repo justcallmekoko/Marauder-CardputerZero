@@ -2,6 +2,7 @@
 #pragma once
 
 #include "cluster_protocol.h"
+#include "cluster_receipts.h"
 #include "c5_protocol/ClusterControl.h"
 #include <array>
 #include <cstdint>
@@ -41,6 +42,7 @@ public:
     bool take_outbound(Outbound& frame);
     bool take_record(PendingRecord& record);
     void complete(uint64_t ticket, Delivery::Status status);
+    void restore_receipts(const std::vector<DurableReceipt>& receipts);
     std::vector<NodeView> nodes(uint32_t now_ms) const;
     std::size_t active_nodes() const;
     const Mac& mac() const { return mac_; }

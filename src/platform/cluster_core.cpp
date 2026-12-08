@@ -12,6 +12,14 @@ bool external_capability(const std::string& text) {
 
 Core::Core(Mac mac, uint64_t session) : mac_(mac), session_(session ? session : 1) {}
 
+void Core::restore_receipts(const std::vector<DurableReceipt>& receipts) {
+    receipts_.clear();
+    for (const auto& item : receipts) {
+        if (receipts_.size() == 4096) receipts_.pop_front();
+        receipts_.push_back({item.source, item.id, item.status});
+    }
+}
+
 Core::Node* Core::find(const Mac& mac) {
     for (auto& node : nodes_) if (node.used && node.mac == mac) return &node;
     return nullptr;

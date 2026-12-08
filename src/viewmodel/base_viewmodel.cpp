@@ -2435,6 +2435,13 @@ void BaseViewModel::process_cluster_records() {
                 }
             }
         }
+        if (item.reliable && (status == Delivery::Status::Persisted ||
+                              status == Delivery::Status::SuppressedObservation ||
+                              status == Delivery::Status::RejectedGeofence) &&
+            !cluster_receipts_.append({item.source, item.record_id, status})) {
+            status = Delivery::Status::RejectedStorage;
+            gps_tool_message_ = "Cluster receipt write failed";
+        }
         std::lock_guard<std::mutex> lock(cluster_mutex_);
         if (cluster_completions_.size() < 128)
             cluster_completions_.push_back({pending.ticket, status});
@@ -4749,15 +4756,19 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     const auto priority = model_.wardrive_priority();
     const auto mode = model_.wardrive_mode();
     const auto link_id = model_.wardrive_link_id();
+    std::vector<platform::cluster::DurableReceipt> restored_receipts;
+    if (mode != model::WardriveMode::Local && !cluster_receipts_.open(restored_receipts))
+        gps_tool_message_ = "Cluster receipt storage unavailable";
     // Pager's legacy record ACK window is only 150 ms. Drain the UI-owned GPS
     // log queue sooner while a Core link is possible.
     if (wifi_scan_timer_ && mode != model::WardriveMode::Local)
         lv_timer_set_period(wifi_scan_timer_, 40);
     try {
         wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions,
-                                         all_idle, dwell, priority, mode, link_id] {
+                                         all_idle, dwell, priority, mode, link_id,
+                                         restored_receipts = std::move(restored_receipts)] {
             run_wardrive_capture(adapters, selected, active_sessions, all_idle, dwell,
-                                 priority, mode, link_id);
+                                 priority, mode, link_id, restored_receipts);
         });
     } catch (const std::system_error&) {
         wifi_scan_running_ = false;
@@ -4770,7 +4781,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                                           std::string selected_id,
                                           std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
                                           bool all_idle, unsigned dwell_ms, unsigned priority,
-                                          model::WardriveMode mode, std::string link_id) {
+                                          model::WardriveMode mode, std::string link_id,
+                                          std::vector<platform::cluster::DurableReceipt> restored_receipts) {
 #if defined(__linux__) && !USE_DESKTOP
     using Clock = std::chrono::steady_clock;
     struct Radio {
@@ -4838,6 +4850,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             std::random_device entropy;
             const auto session = (uint64_t(entropy()) << 32) | entropy();
             core = std::make_unique<platform::cluster::Core>(mac, session);
+            core->restore_receipts(restored_receipts);
             phys.insert(adapter.phy_name.empty() ? adapter.interface_name : adapter.phy_name);
             cluster_link_active_ = true;
             {
@@ -5048,6 +5061,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
 #else
     (void)adapters; (void)selected_id; (void)active_sessions;
     (void)all_idle; (void)dwell_ms; (void)priority; (void)mode; (void)link_id;
+    (void)restored_receipts;
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #endif
 }
