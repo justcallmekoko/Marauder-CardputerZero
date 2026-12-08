@@ -176,16 +176,18 @@ int main() {
         menu.activate() != MarauderMenuAction::OpenMapPacks) return 82;
     select_index(menu, 2);
     if (std::string(menu.item(2).label) != "Wardrive Settings" ||
-        menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 6) return 83;
+        menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 8) return 83;
     const MarauderMenuAction wardrive_actions[] = {
         MarauderMenuAction::CycleWardriveDwell,
         MarauderMenuAction::CycleWardrivePriority,
         MarauderMenuAction::CycleWardriveAdapters,
         MarauderMenuAction::CycleWardriveMode,
         MarauderMenuAction::CycleWardriveLink,
+        MarauderMenuAction::CycleClusterEncryption,
+        MarauderMenuAction::ClusterKey,
         MarauderMenuAction::OpenGeofences,
     };
-    for (std::size_t i = 0; i < 6; ++i) {
+    for (std::size_t i = 0; i < 8; ++i) {
         if (!select_index(menu, i) || menu.activate() != wardrive_actions[i]) return 67 + static_cast<int>(i);
     }
     menu.back();
