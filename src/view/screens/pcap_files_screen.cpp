@@ -128,7 +128,9 @@ void PcapFilesScreen::render() {
         lv_obj_set_pos(rows_[i].box, 6, 21 + static_cast<int>(i) * (capture_list ? 32 : 25));
         lv_obj_set_size(rows_[i].box, 308, capture_list ? 30 : 23);
         lv_obj_set_pos(rows_[i].name, 7, capture_list ? 2 : 1);
+        lv_obj_set_height(rows_[i].name, capture_list ? 14 : LV_SIZE_CONTENT);
         lv_obj_set_pos(rows_[i].meta, 7, capture_list ? 17 : 12);
+        lv_obj_set_height(rows_[i].meta, capture_list ? 12 : LV_SIZE_CONTENT);
     }
     if (wardrive) {
         const auto& files = view_model().wardrive_files();
