@@ -27,13 +27,17 @@ int main() {
     const auto request = make_legacy(LegacyType::CoreRequest, 0,
                                      "C5P1;ROLE=EXTERNAL;BANDS=6");
     core.receive(inbound(pager, Broadcast, request.data(), request.size()), 100);
-    assert(core.active_nodes() == 1);
+    assert(core.active_nodes() == 0); // A request does not prove the Pager heard us.
     assert(core.take_outbound(output) && output.destination == pager);
     LegacyMessage reply;
     assert(parse_legacy(output.payload.data(), output.payload.size(), reply));
     assert(reply.type == LegacyType::CoreReply && reply.text == "DELIVERY=2");
     assert(!core.take_outbound(output)); // External 6 GHz nodes have no C5 channel assignment.
-    const auto pager_nodes = core.nodes(101);
+    const auto pager_heartbeat = make_legacy(LegacyType::Heartbeat, 1,
+                                            "C5P1;ROLE=EXTERNAL;BANDS=6");
+    core.receive(inbound(pager, core_mac, pager_heartbeat.data(), pager_heartbeat.size()), 101);
+    assert(core.active_nodes() == 1);
+    const auto pager_nodes = core.nodes(102);
     assert(pager_nodes.size() == 1 && pager_nodes[0].external_6g && pager_nodes[0].rssi == -53);
 
     const auto text = make_legacy(LegacyType::Text, 81,

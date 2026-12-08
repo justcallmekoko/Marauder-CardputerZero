@@ -32,7 +32,9 @@ Core::Node* Core::touch(const Mac& mac, uint32_t now, int rssi, bool join, bool 
     node->last_seen = now;
     node->rssi = rssi;
     if (external) node->external_6g = true;
-    if ((join || external) && !node->active) {
+    // Discovery alone proves reception at this Core, not that the node heard
+    // our reply. A heartbeat is the first evidence of a two-way link.
+    if (join && !node->active) {
         node->active = true;
         topology_changed();
     }
