@@ -112,7 +112,7 @@ bool Log::bluetooth_device(const std::string& address, const std::string& name,
                            int rssi, const std::string& address_type,
                            int32_t latitude_e7, int32_t longitude_e7) {
     if (!active() || kind_ != LogKind::Wardrive || address.empty()) return false;
-    if (!seen_.insert("bt:" + address_type + ":" + address).second) return true;
+    if (!seen_.insert("bt:" + address).second) return true;
     file_ << timestamp("%Y-%m-%dT%H:%M:%SZ") << ",Bluetooth," << quote(address) << ','
           << quote(name) << ",,";
     if (rssi > -128) file_ << rssi;

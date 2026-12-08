@@ -79,7 +79,8 @@ int main() {
     assert(ClusterControl::encode(assignment, applied, sizeof(applied)));
     core.receive(inbound(node_mac, core_mac, applied, sizeof(applied)), 400);
     const auto status = core.nodes(401);
-    assert(status.size() == 2 && status[1].control && status[1].applied);
+    assert(status.size() == 2 && status[1].control && status[1].applied &&
+           status[1].ble_assigned);
 
     const std::string line = "12:34:56:78:9A:BC,Test,[WPA2-PSK-CCMP][ESS],6,-45,W";
     Delivery::Frame observation;
@@ -117,6 +118,32 @@ int main() {
     assert(core.take_outbound(output));
     assert(Delivery::decode(output.payload.data(), output.payload.size(), ack));
     assert(ack.status == Delivery::Status::Persisted);
+
+    Mac second_node{};
+    assert(parse_mac("90:00:00:00:00:01", second_node));
+    core.receive(inbound(second_node, Broadcast, modern_request.data(), modern_request.size()), 800);
+    assert(core.take_outbound(output));
+    assert(parse_legacy(output.payload.data(), output.payload.size(), reply));
+    auto second_capability = capability;
+    second_capability.nodeSession++;
+    second_capability.request++;
+    assert(ClusterControl::encodeCapability(second_capability, capability_wire,
+                                            sizeof(capability_wire)));
+    const auto second_heartbeat = make_legacy(LegacyType::Heartbeat, 1,
+        std::string(reinterpret_cast<const char*>(capability_wire), sizeof(capability_wire)));
+    core.receive(inbound(second_node, core_mac, second_heartbeat.data(), second_heartbeat.size()), 900);
+    core.service(901);
+    bool first_range = false, second_range = false;
+    while (core.take_outbound(output)) {
+        ClusterControl::Message plan;
+        if (!ClusterControl::decode(output.payload.data(), output.payload.size(), plan) ||
+            plan.type != ClusterControl::Assignment) continue;
+        if (output.destination == node_mac)
+            first_range = plan.range.first == 0 && plan.range.last == 19 && plan.ble;
+        if (output.destination == second_node)
+            second_range = plan.range.first == 20 && plan.range.last == 39 && !plan.ble;
+    }
+    assert(first_range && second_range);
 
     core.service(21000);
     assert(core.active_nodes() == 1); // Pager uses the legacy 60 second liveness window.

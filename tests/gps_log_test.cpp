@@ -25,6 +25,7 @@ int main() {
     assert(log.access_point("AA:BB:CC:DD:EE:FF", "Test", 6, 2437, -60, "WPA2", 407123456, -740123456));
     assert(log.bluetooth_device("11:22:33:44:55:66", "Sensor", -68, "random", 407123456, -740123456));
     assert(log.bluetooth_device("11:22:33:44:55:66", "Sensor", -62, "random", 407123456, -740123456));
+    assert(log.bluetooth_device("11:22:33:44:55:66", "Sensor", -61, "unknown", 407123456, -740123456));
     assert(log.count() == 2 && log.bluetooth_count() == 1);
     log.stop();
     assert(log.count() == 2);

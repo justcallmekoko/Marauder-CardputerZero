@@ -271,7 +271,9 @@ std::vector<NodeView> Core::nodes(uint32_t now) const {
     std::vector<NodeView> result;
     for (const auto& node : nodes_) if (node.used && node.active)
         result.push_back({node.mac, node.active, node.external_6g, node.control,
-            node.applied, node.ble_capable, node.first, node.last, node.index,
+            node.applied, node.ble_capable,
+            node.applied && node.retry.assignment().ble,
+            node.first, node.last, node.index,
             node.count, now - node.last_seen, node.observations, node.rssi});
     return result;
 }

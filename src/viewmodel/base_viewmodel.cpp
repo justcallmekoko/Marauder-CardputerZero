@@ -2333,9 +2333,9 @@ void BaseViewModel::update_gps_tool() {
                 gps_tool_message_ = "GPS file write failed";
                 break;
             }
-            if (bluetooth_seen_.insert(item.address_type + ":" + item.address).second)
+            if (bluetooth_seen_.insert(item.address).second)
                 add_wardrive_sighting(true, item.name, item.address);
-            add_wardrive_map_point(true, item.address_type + ":" + item.address, lat, lon);
+            add_wardrive_map_point(true, item.address, lat, lon);
         }
         if (!bluetooth_state.empty() && bluetooth_state != "Scanning")
             bluetooth_message_ = bluetooth_state;
@@ -2347,6 +2347,12 @@ void BaseViewModel::update_gps_tool() {
     gps_sample_tick_ = now;
     int32_t lat{}, lon{};
     const bool fix = gps_session_.position(lat, lon);
+    bool cluster_ble_active = false;
+    if (wardrive_session_ && wifi_scan_running_) {
+        std::lock_guard<std::mutex> lock(cluster_mutex_);
+        cluster_ble_active = std::any_of(cluster_nodes_.begin(), cluster_nodes_.end(),
+            [](const auto& node) { return node.ble_assigned; });
+    }
     if (gps_log_.active() && fix) {
         if (wardrive_session_) {
             if (geofence_blocks(lat, lon)) wardrive_route_gap_ = true;
@@ -2361,7 +2367,7 @@ void BaseViewModel::update_gps_tool() {
         if (!written) gps_tool_message_ = "GPS file write failed";
         else if (gps_tool_ == GpsTool::Track)
             gps_tool_message_ = "Recording precise GPS coordinates";
-        else if (wifi_scan_running_ && bluetooth_session_.active())
+        else if (wifi_scan_running_ && (bluetooth_session_.active() || cluster_ble_active))
             gps_tool_message_ = "Recording WiFi + Bluetooth";
         else if (wifi_scan_running_)
             gps_tool_message_ = "WiFi only: " + bluetooth_message_;
@@ -2417,9 +2423,9 @@ void BaseViewModel::process_cluster_records() {
             } else {
                 status = Delivery::Status::Persisted;
                 if (bluetooth) {
-                    if (bluetooth_seen_.insert("unknown:" + address).second)
+                    if (bluetooth_seen_.insert(address).second)
                         add_wardrive_sighting(true, item.name, address);
-                    add_wardrive_map_point(true, "unknown:" + address, lat, lon);
+                    add_wardrive_map_point(true, address, lat, lon);
                 } else {
                     if (wardrive_channels_.observe(address, frequency, true))
                         add_wardrive_sighting(false, item.name, address);
@@ -2465,7 +2471,8 @@ std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radi
         item.interface_name = platform::cluster::mac_string(node.mac);
         item.role = node.external_6g ? "PAGER NODE" : "C5 NODE";
         item.state = node.external_6g ? "6 GHz / scan only" :
-                     node.applied ? "ASSIGNED / APPLIED" : "ASSIGNING";
+                     node.applied ? (node.ble_assigned ? "ASSIGNED + BLE" : "ASSIGNED") :
+                                    "ASSIGNING";
         item.rssi = node.rssi;
         item.age_ms = node.age_ms;
         item.observations = node.observations;

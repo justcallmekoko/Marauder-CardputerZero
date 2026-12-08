@@ -25,7 +25,7 @@ struct PendingRecord {
 
 struct NodeView {
     Mac mac{};
-    bool active{}, external_6g{}, control{}, applied{}, ble{};
+    bool active{}, external_6g{}, control{}, applied{}, ble{}, ble_assigned{};
     uint8_t first{}, last{}, index{}, count{};
     uint32_t age_ms{}, observations{};
     int rssi{-128};
