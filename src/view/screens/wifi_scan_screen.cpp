@@ -83,7 +83,9 @@ void WifiScanScreen::build_content(lv_obj_t* content) {
     auto dashboard_label = [&](lv_obj_t* parent, int x, int y, int width, int height, int size) {
         auto* obj = label(parent, x, y, width, size);
         lv_obj_set_height(obj, height);
-        lv_label_set_long_mode(obj, LV_LABEL_LONG_DOT);
+        // Keep the shared clipped-label behavior. LVGL's dots mode rewrites
+        // label text in place; the device render worker stalled at the
+        // inserted terminator while drawing the live handshake status.
         return obj;
     };
     auto badge = [&](int x, int y, int width, int height, int size) {

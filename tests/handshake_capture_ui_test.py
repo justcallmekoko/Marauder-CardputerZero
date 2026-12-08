@@ -2,12 +2,12 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-vm = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text()
-header = (ROOT / "src/viewmodel/base_viewmodel.h").read_text()
-screen = (ROOT / "src/view/screens/wifi_scan_screen.cpp").read_text()
-screen_header = (ROOT / "src/view/screens/wifi_scan_screen.h").read_text()
-app = (ROOT / "src/app/app.cpp").read_text()
-pcap = (ROOT / "src/platform/pcap_capture.cpp").read_text()
+vm = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text(encoding="utf-8")
+header = (ROOT / "src/viewmodel/base_viewmodel.h").read_text(encoding="utf-8")
+screen = (ROOT / "src/view/screens/wifi_scan_screen.cpp").read_text(encoding="utf-8")
+screen_header = (ROOT / "src/view/screens/wifi_scan_screen.h").read_text(encoding="utf-8")
+app = (ROOT / "src/app/app.cpp").read_text(encoding="utf-8")
+pcap = (ROOT / "src/platform/pcap_capture.cpp").read_text(encoding="utf-8")
 
 assert 'ApOperation::Handshake) ? "Capture handshake"' in screen
 assert 'ap_operation(ApOperation::Count)' in screen
@@ -35,7 +35,9 @@ assert 'handshake_.station_node = badge(138, 34, 174, 20, 10)' in screen
 assert 'handshake_.message_nodes[i] = badge(8 + static_cast<int>(i) * 40, 59, 36, 20, 10)' in screen
 assert 'handshake_.pmkid = badge(174, 59, 138, 20, 10)' in screen
 assert 'handshake_.status = dashboard_label(handshake_.root, 8, 107, 304, 13, 10)' in screen
-assert 'LV_LABEL_LONG_DOT' in screen
+dashboard_builder = screen[screen.index('auto dashboard_label ='):screen.index('handshake_.identity =')]
+assert 'LV_LABEL_LONG_DOT' not in dashboard_builder
+assert 'auto* obj = label(parent, x, y, width, size)' in dashboard_builder  # shared CLIP mode
 # Dashboard labels use the loaded standard font; private-use LVGL symbols can
 # deadlock the FreeType render worker on the physical ARM64 stack.
 render_dashboard_source = screen[screen.index('void WifiScanScreen::render_handshake_dashboard()'):
