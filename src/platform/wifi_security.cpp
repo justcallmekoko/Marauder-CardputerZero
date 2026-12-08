@@ -59,6 +59,9 @@ struct Advertisement {
     bool has_capabilities{};
 };
 
+bool rsn_selector(Suite value) { return (value & 0xffffff00u) == 0x000fac00u; }
+bool wpa_selector(Suite value) { return (value & 0xffffff00u) == 0x0050f200u; }
+
 bool parse_advertisement(const uint8_t* bytes, std::size_t length,
                          bool legacy, Advertisement& result) {
     result.seen = true;
@@ -77,7 +80,14 @@ bool parse_advertisement(const uint8_t* bytes, std::size_t length,
             !cursor.take(pmkid_count * 16, ignored)) return false;
         if (cursor.left && !cursor.suite(result.management)) return false;
     }
-    return cursor.left == 0;
+    if (cursor.left) return false;
+    const auto cipher_family = legacy ? wpa_selector : rsn_selector;
+    if (!cipher_family(result.group) ||
+        !std::all_of(result.pairwise.begin(), result.pairwise.end(), cipher_family) ||
+        (result.management && (legacy || !rsn_selector(result.management)))) return false;
+    return std::all_of(result.akms.begin(), result.akms.end(), [legacy](Suite value) {
+        return legacy ? wpa_selector(value) : rsn_selector(value) || value == dpp;
+    });
 }
 
 bool contains(const std::vector<Suite>& suites, Suite value) {
@@ -161,6 +171,39 @@ std::string list_names(const std::vector<Suite>& values, bool akm) {
 
 bool any(const std::vector<Suite>& suites, std::initializer_list<Suite> choices) {
     return std::any_of(choices.begin(), choices.end(), [&](Suite value) { return contains(suites, value); });
+}
+
+bool known_four_way_akm(Suite value) {
+    switch (value) {
+        case rsn(1): case rsn(2): case rsn(3): case rsn(4):
+        case rsn(5): case rsn(6): case rsn(8): case rsn(9):
+        case rsn(11): case rsn(12): case rsn(13): case rsn(14):
+        case rsn(15): case rsn(16): case rsn(17): case rsn(18):
+        case rsn(19): case rsn(20): case rsn(22): case rsn(23):
+        case rsn(24): case rsn(25): case dpp:
+        case wpa(1): case wpa(2): return true;
+        default: return false;
+    }
+}
+
+bool understood_data_cipher(Suite value) {
+    switch (value) {
+        case rsn(2): case rsn(4): case rsn(8): case rsn(9): case rsn(10):
+        case wpa(2): case wpa(4): return true;
+        default: return false;
+    }
+}
+
+bool understood_management_cipher(Suite value) {
+    return !value || value == rsn(6) || value == rsn(11) ||
+           value == rsn(12) || value == rsn(13);
+}
+
+bool four_way_advertisement(const Advertisement& ad) {
+    return ad.seen && ad.valid && understood_data_cipher(ad.group) &&
+           understood_management_cipher(ad.management) &&
+           std::all_of(ad.pairwise.begin(), ad.pairwise.end(), understood_data_cipher) &&
+           std::all_of(ad.akms.begin(), ad.akms.end(), known_four_way_akm);
 }
 
 std::string rsn_class(const Advertisement& ad, bool mfpr, bool mfpc) {
@@ -271,6 +314,14 @@ SecurityInfo interpret_security(bool privacy, const uint8_t* ies, std::size_t le
             info.pmf = "Not advertised";
         }
     }
+    const bool invalid_pmf = rsn_ad.seen && rsn_ad.valid && rsn_ad.has_capabilities &&
+                             (rsn_ad.capabilities & 0x40) && !(rsn_ad.capabilities & 0x80);
+    const bool valid_rsnxe = !rsnxe || (rsnxe_length &&
+        static_cast<std::size_t>((rsnxe[0] & 0x0f) + 1) == rsnxe_length);
+    info.handshake_capture_eligible = privacy && !duplicate && !truncated && !invalid_pmf && valid_rsnxe &&
+        ((four_way_advertisement(rsn_ad) && (!wpa_ad.seen || four_way_advertisement(wpa_ad))) ||
+         (!rsn_ad.seen && four_way_advertisement(wpa_ad)));
+
     if (rsnxe) {
         if (!rsnxe_length || static_cast<std::size_t>((rsnxe[0] & 0x0f) + 1) != rsnxe_length) info.rsnxe = "Malformed RSNXE";
         else {

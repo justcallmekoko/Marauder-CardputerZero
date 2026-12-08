@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.91 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.94 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -635,6 +635,8 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_test(NAME csa_attack_test COMMAND csa_attack_test)
     add_test(NAME monitor_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_session_test.py)
     add_test(NAME sustained_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/sustained_attack_ui_test.py)
+    add_test(NAME handshake_capture_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/handshake_capture_ui_test.py)
+    add_test(NAME monitor_recovery_contract_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_recovery_contract_test.py)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(radio_power_transport_test tests/radio_power_transport_test.cpp)
         target_include_directories(radio_power_transport_test PRIVATE src/platform)
@@ -694,6 +696,16 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_include_directories(pcap_capture_test PRIVATE src/platform)
     target_compile_definitions(pcap_capture_test PRIVATE USE_DESKTOP=1)
     add_test(NAME pcap_capture_test COMMAND pcap_capture_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(pcap_capture_lifecycle_test tests/pcap_capture_lifecycle_test.cpp
+            src/platform/pcap_capture.cpp src/platform/raw_wifi.cpp src/platform/wifi_security.cpp
+            src/platform/remote_id_wifi.cpp src/platform/pineapple_wifi.cpp
+            src/platform/RemoteIdDecoder.cpp src/platform/RemoteIdModel.cpp)
+        target_include_directories(pcap_capture_lifecycle_test PRIVATE src/platform)
+        target_compile_definitions(pcap_capture_lifecycle_test PRIVATE USE_DESKTOP=0)
+        target_link_libraries(pcap_capture_lifecycle_test PRIVATE Threads::Threads)
+        add_test(NAME pcap_capture_lifecycle_test COMMAND pcap_capture_lifecycle_test)
+    endif()
     add_executable(recon_session_test tests/recon_session_test.cpp src/platform/recon_session.cpp
         src/platform/pcap_capture.cpp src/platform/raw_wifi.cpp src/platform/wifi_security.cpp
         src/platform/remote_id_wifi.cpp src/platform/pineapple_wifi.cpp
@@ -743,6 +755,10 @@ if(BUILD_TESTING AND USE_DESKTOP)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
     )
     add_test(NAME wireless_capabilities_test COMMAND wireless_capabilities_test)
+    add_executable(wireless_adapters_test tests/wireless_adapters_test.cpp
+        src/platform/wireless_adapters.cpp src/platform/wireless_capabilities.cpp)
+    target_include_directories(wireless_adapters_test PRIVATE src/platform)
+    add_test(NAME wireless_adapters_test COMMAND wireless_adapters_test)
 
     add_executable(wireless_scan_test
         tests/wireless_scan_test.cpp
@@ -761,6 +777,17 @@ if(BUILD_TESTING AND USE_DESKTOP)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/model"
     )
     add_test(NAME marauder_menu_test COMMAND marauder_menu_test)
+
+    add_executable(dashboard_menu_layout_test
+        tests/dashboard_menu_layout_test.cpp
+        src/model/marauder_menu.cpp
+    )
+    target_include_directories(dashboard_menu_layout_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/model"
+    )
+    add_test(NAME dashboard_menu_layout_test COMMAND dashboard_menu_layout_test)
+    add_test(NAME dashboard_menu_render_contract_test
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_menu_render_contract_test.py)
 
     add_executable(shortcut_policy_test
         tests/shortcut_policy_test.cpp

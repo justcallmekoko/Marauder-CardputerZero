@@ -82,8 +82,13 @@ void DashboardScreen::render_menu() {
     const int columns = static_cast<int>(view_model().menu_columns());
     const int width = (308 - (columns - 1) * 4) / columns;
     lv_label_set_text(menu_title_, root ? "Launcher" : view_model().marauder_menu_title());
-    const auto position = std::to_string(view_model().marauder_menu_selected_index() + 1) + " / " +
-                          std::to_string(view_model().marauder_menu_item_count());
+    const auto item_count = view_model().marauder_menu_item_count();
+    const auto cursor = view_model().marauder_menu_selected_index();
+    std::string position = std::to_string(cursor + 1) + " / " + std::to_string(item_count);
+    if (columns > 1 && item_count > model::marauder_menu_layout::visible_capacity) {
+        position += "  P" + std::to_string(model::marauder_menu_layout::page_number(cursor, item_count)) +
+                    "/" + std::to_string(model::marauder_menu_layout::page_count(item_count));
+    }
     const char* message = view_model().settings_message();
     lv_label_set_text(footer_, *message ? message : position.c_str());
     set_key_guide(root ? "F/X Up/Down  Z/C Left/Right  Enter Open  Esc Exit" :
@@ -92,7 +97,6 @@ void DashboardScreen::render_menu() {
     lv_obj_set_style_text_color(footer_, colors.text_disabled, 0);
     const bool list = columns == 1;
     const bool edit = view_model().editing_credential();
-    const auto cursor = view_model().marauder_menu_selected_index();
     for (auto* part : {edit_title_, edit_mask_, edit_hint_}) {
         if (edit) lv_obj_remove_flag(part, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(part, LV_OBJ_FLAG_HIDDEN);
@@ -112,11 +116,12 @@ void DashboardScreen::render_menu() {
         return;
     }
     if (list) set_key_guide("F/X Browse    Enter Select    Esc Back");
-    const auto first = list && cursor >= 4 ? cursor - 3 : 0;
+    const auto first = model::marauder_menu_layout::first_visible(
+        cursor, item_count, static_cast<std::size_t>(columns));
     for (std::size_t slot = 0; slot < rows_.size(); ++slot) {
-        const auto i = first + slot;
+        const auto i = model::marauder_menu_layout::item_for_slot(first, slot, item_count);
         auto* tile = rows_[slot];
-        if ((list && slot >= 4) || i >= view_model().marauder_menu_item_count()) {
+        if (i >= item_count) {
             lv_obj_add_flag(tile, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
@@ -125,8 +130,9 @@ void DashboardScreen::render_menu() {
         const bool focused = i == view_model().marauder_menu_selected_index();
         auto ink = accent(item.color);
         if (!view_model().is_dark_mode()) ink = lv_color_mix(colors.text, ink, 128);
-        if (list) lv_obj_set_pos(tile, 6, 20 + slot * 25);
-        else lv_obj_set_pos(tile, 6 + (i % columns) * (width + 4), 20 + (i / columns) * 51);
+        lv_obj_set_pos(tile,
+            model::marauder_menu_layout::tile_x(slot, columns, width),
+            model::marauder_menu_layout::tile_y(slot, columns));
         lv_obj_set_size(tile, width, list ? 24 : 47);
         lv_obj_set_style_radius(tile, list ? 3 : 5, 0);
         lv_obj_set_style_bg_color(tile, focused ? lv_color_mix(ink, colors.button, 32) : colors.button, 0);

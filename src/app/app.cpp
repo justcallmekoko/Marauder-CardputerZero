@@ -443,8 +443,8 @@ private:
                     else show_confirmation(warning, "Enter BT Setup", DialogAction::OpenBluetoothAdapters);
                     return true;
                 }
-                const auto warning = cached ? std::string{} : view_model_.collection_warning(
-                    item.action == Action::OpenTraffic ? view_model_.traffic_requirement() : item.radio);
+                const auto warning = cached ? std::string{} : item.action == Action::OpenTraffic ?
+                    view_model_.traffic_warning() : view_model_.collection_warning(item.radio);
                 if (warning.empty()) view_model_.marauder_menu_activate();
                 else show_confirmation(warning, "Enter Adapters", DialogAction::OpenAdapters);
             }
@@ -782,7 +782,7 @@ private:
             // Attack review is deliberately stricter than the shared Primary
             // abstraction: Right/C may navigate elsewhere, but cannot transmit.
             // Do not swallow Back/Esc here; it still drives stop/result routing.
-            if ((wifi_view == 18 || wifi_view == 20) &&
+            if ((wifi_view == 18 || wifi_view == 20 || wifi_view == 25) &&
                 action == NavigationAction::Primary && key != LV_KEY_ENTER) return true;
             if (action == NavigationAction::Primary && view_model_.pcap_action_selected()) {
                 const bool was_recording = view_model_.pcap_active();

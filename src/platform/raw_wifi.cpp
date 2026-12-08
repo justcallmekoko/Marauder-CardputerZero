@@ -36,7 +36,7 @@ bool eapol_key(const uint8_t* frame, std::size_t length, unsigned control, Eapol
     if (eapol_length < 95 || eapol_length + 4 > available ||
         (key[4] != 2 && key[4] != 254)) return true;
     const auto data_length = be16(key + 97);
-    if (99 + data_length > eapol_length + 4) return true;
+    if (99 + data_length > eapol_length + 4) return false;
     const auto info = be16(key + 5);
     const bool pairwise = info & 0x0008, install = info & 0x0040;
     const bool ack = info & 0x0080, mic = info & 0x0100, secure = info & 0x0200;
@@ -53,7 +53,7 @@ bool eapol_key(const uint8_t* frame, std::size_t length, unsigned control, Eapol
     const auto end = 99 + data_length;
     for (std::size_t pos = 99; pos + 2 <= end;) {
         const auto item_length = key[pos + 1];
-        if (pos + 2 + item_length > end) break;
+        if (pos + 2 + item_length > end) return false;
         if (pairwise && key[pos] == 221 && item_length >= 20 && key[pos + 2] == 0 &&
             key[pos + 3] == 0x0F && key[pos + 4] == 0xAC && key[pos + 5] == 4)
             out.pmkid = true;
@@ -393,7 +393,8 @@ bool parse_monitor_frame(const uint8_t* bytes, std::size_t size, FrameObservatio
         client = to_ds ? frame + 10 : frame + 4;
         out.client_transmitted = to_ds;
         out.station_evidence = to_ds ? StationEvidence::Data : StationEvidence::Downlink;
-        eapol_key(frame, length, control, out.eapol);
+        EapolEvidence evidence;
+        if (eapol_key(frame, length, control, evidence)) out.eapol = evidence;
     } else return false;
     if (!bssid || !individual(bssid)) return false;
     out.bssid = address(bssid);

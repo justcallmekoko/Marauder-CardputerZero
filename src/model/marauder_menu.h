@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -104,6 +105,36 @@ enum class MarauderMenuColor {
 };
 
 enum class RadioRequirement { None, Selected, Managed, Monitor, Bluetooth };
+
+namespace marauder_menu_layout {
+
+constexpr std::size_t visible_capacity = 4;
+constexpr std::size_t page_count(std::size_t count) {
+    return count ? (count + visible_capacity - 1) / visible_capacity : 0;
+}
+constexpr std::size_t page_number(std::size_t cursor, std::size_t count) {
+    return count ? std::min(cursor, count - 1) / visible_capacity + 1 : 0;
+}
+constexpr std::size_t first_visible(std::size_t cursor, std::size_t count, std::size_t columns) {
+    if (!count) return 0;
+    cursor = std::min(cursor, count - 1);
+    return columns == 1 ? (cursor >= visible_capacity ? cursor - (visible_capacity - 1) : 0) :
+                          cursor / visible_capacity * visible_capacity;
+}
+constexpr std::size_t visible_count(std::size_t first, std::size_t count) {
+    return first < count ? std::min(visible_capacity, count - first) : 0;
+}
+constexpr std::size_t item_for_slot(std::size_t first, std::size_t slot, std::size_t count) {
+    return slot < visible_count(first, count) ? first + slot : count;
+}
+constexpr int tile_x(std::size_t slot, int columns, int width) {
+    return 6 + static_cast<int>(slot % static_cast<std::size_t>(columns)) * (width + 4);
+}
+constexpr int tile_y(std::size_t slot, int columns) {
+    return 20 + static_cast<int>(slot / static_cast<std::size_t>(columns)) * (columns == 1 ? 25 : 51);
+}
+
+} // namespace marauder_menu_layout
 
 struct MarauderMenuItem {
     const char* label;
