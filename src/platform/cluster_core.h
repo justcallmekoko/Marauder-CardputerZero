@@ -60,6 +60,7 @@ private:
     uint64_t session_{};
     uint8_t topology_version_{};
     uint32_t control_generation_{};
+    Mac ble_owner_{};
     uint64_t next_ticket_{1};
     std::array<Node, MaxNodes> nodes_{};
     std::deque<Outbound> outbound_;

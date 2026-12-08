@@ -92,11 +92,14 @@ void Core::assign(Node& node, uint32_t now) {
     desired.nodeSession = node.capability.nodeSession;
     desired.range = {topology_version_, node.index, node.count,
                      node.first, node.last};
-    const Node* ble_owner = nullptr;
-    for (const auto& other : nodes_) if (other.used && other.active && !other.external_6g &&
-        other.control && other.ble_capable &&
-        (!ble_owner || other.mac < ble_owner->mac)) ble_owner = &other;
-    desired.ble = ble_owner == &node;
+    ClusterControl::Candidate candidates[MaxNodes]{};
+    for (std::size_t i = 0; i < nodes_.size(); ++i) {
+        std::copy(nodes_[i].mac.begin(), nodes_[i].mac.end(), candidates[i].mac);
+        candidates[i].eligible = nodes_[i].used && nodes_[i].active &&
+            !nodes_[i].external_6g && nodes_[i].control && nodes_[i].ble_capable;
+    }
+    ClusterControl::elect(candidates, MaxNodes, ble_owner_.data(), ble_owner_.data());
+    desired.ble = node.mac == ble_owner_ && node.ble_capable;
     desired.generation = node.retry.assignment().generation;
     if (!desired.generation || !ClusterControl::same(desired, node.retry.assignment()) ||
         (node.retry.applied() && node.retry.due(now))) {
@@ -250,8 +253,16 @@ void Core::complete(uint64_t ticket, Delivery::Status status) {
     if (pending != awaiting_.end()) {
         auto receipt = pending->second;
         receipt.status = status;
-        if (receipts_.size() >= 4096) receipts_.pop_front();
-        receipts_.push_back(receipt);
+        // A node must be able to retry the same observation after GPS returns
+        // or storage recovers. Only terminal outcomes belong in the receipt set.
+        if (status == Delivery::Status::Persisted ||
+            status == Delivery::Status::DuplicatePersisted ||
+            status == Delivery::Status::SuppressedObservation ||
+            status == Delivery::Status::RejectedInvalid ||
+            status == Delivery::Status::RejectedGeofence) {
+            if (receipts_.size() >= 4096) receipts_.pop_front();
+            receipts_.push_back(receipt);
+        }
         awaiting_.erase(pending);
         acknowledge(receipt.source, receipt.id, status);
     }

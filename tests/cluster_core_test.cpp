@@ -103,6 +103,21 @@ int main() {
     assert(Delivery::decode(output.payload.data(), output.payload.size(), ack));
     assert(ack.status == Delivery::Status::DuplicatePersisted);
 
+    observation.id.sequence = 8;
+    const auto retry_size = Delivery::encode(observation, wire, sizeof(wire));
+    core.receive(inbound(node_mac, core_mac, wire, retry_size), 600);
+    assert(core.take_record(record));
+    core.complete(record.ticket, Delivery::Status::RejectedGps);
+    assert(core.take_outbound(output));
+    assert(Delivery::decode(output.payload.data(), output.payload.size(), ack));
+    assert(ack.status == Delivery::Status::RejectedGps);
+    core.receive(inbound(node_mac, core_mac, wire, retry_size), 700);
+    assert(core.take_record(record)); // GPS rejection cannot poison dedupe.
+    core.complete(record.ticket, Delivery::Status::Persisted);
+    assert(core.take_outbound(output));
+    assert(Delivery::decode(output.payload.data(), output.payload.size(), ack));
+    assert(ack.status == Delivery::Status::Persisted);
+
     core.service(21000);
     assert(core.active_nodes() == 1); // Pager uses the legacy 60 second liveness window.
 }
