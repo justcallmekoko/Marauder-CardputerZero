@@ -74,5 +74,35 @@ int main() {
         assert(store.open(restored) && restored.size() == 1);
         assert(restored[0].id.sequence == 7);
     }
+    {
+        ReceiptStore store;
+        assert(store.open(restored));
+        for (std::size_t i = 0; i <= ReceiptCapacity / 2; ++i)
+            assert(store.append({pager, {0x1122334455667788ULL,
+                static_cast<uint32_t>(1000 + i)}, Delivery::Status::Persisted}));
+    }
+    {
+        ReceiptStore store;
+        assert(store.open(restored) && restored.size() == ReceiptCapacity / 2 + 2);
+        Core core(core_mac, 3);
+        core.restore_receipts(restored);
+        Delivery::Frame observation;
+        observation.type = Delivery::Observation;
+        observation.id = persisted.id;
+        observation.length = 1;
+        observation.payload[0] = 'x';
+        uint8_t wire[Delivery::MaxFrame]{};
+        const auto size = Delivery::encode(observation, wire, sizeof(wire));
+        AirFrame frame;
+        frame.source = pager;
+        frame.destination = core_mac;
+        frame.payload.assign(wire, wire + size);
+        core.receive(frame, 10);
+        Outbound reply;
+        assert(core.take_outbound(reply));
+        Delivery::Frame ack;
+        assert(Delivery::decode(reply.payload.data(), reply.payload.size(), ack));
+        assert(ack.status == Delivery::Status::DuplicatePersisted);
+    }
     std::filesystem::remove_all(home);
 }

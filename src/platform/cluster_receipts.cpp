@@ -19,8 +19,7 @@
 namespace platform::cluster {
 namespace {
 constexpr std::size_t RecordSize = 40;
-constexpr std::size_t Slots = 8192;
-constexpr std::size_t RestoreLimit = 4096;
+constexpr std::size_t Slots = ReceiptCapacity;
 
 bool terminal(Delivery::Status status) {
     return status == Delivery::Status::Persisted ||
@@ -133,7 +132,7 @@ bool ReceiptStore::open(std::vector<DurableReceipt>& restored) {
     for (const auto& entry : ordered) {
         if (!seen.insert(key(entry.second)).second) continue;
         restored.push_back(entry.second);
-        if (restored.size() == RestoreLimit) break;
+        if (restored.size() == ReceiptCapacity) break;
     }
     std::reverse(restored.begin(), restored.end());
     return true;

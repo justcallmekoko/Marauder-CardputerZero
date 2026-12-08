@@ -2,10 +2,13 @@
 #pragma once
 
 #include "cluster_protocol.h"
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace platform::cluster {
+
+inline constexpr std::size_t ReceiptCapacity = 8192;
 
 struct DurableReceipt {
     Mac source{};

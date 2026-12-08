@@ -15,7 +15,7 @@ Core::Core(Mac mac, uint64_t session) : mac_(mac), session_(session ? session : 
 void Core::restore_receipts(const std::vector<DurableReceipt>& receipts) {
     receipts_.clear();
     for (const auto& item : receipts) {
-        if (receipts_.size() == 4096) receipts_.pop_front();
+        if (receipts_.size() == ReceiptCapacity) receipts_.pop_front();
         receipts_.push_back({item.source, item.id, item.status});
     }
 }
@@ -270,7 +270,7 @@ void Core::complete(uint64_t ticket, Delivery::Status status) {
             status == Delivery::Status::SuppressedObservation ||
             status == Delivery::Status::RejectedInvalid ||
             status == Delivery::Status::RejectedGeofence) {
-            if (receipts_.size() >= 4096) receipts_.pop_front();
+            if (receipts_.size() >= ReceiptCapacity) receipts_.pop_front();
             receipts_.push_back(receipt);
         }
         awaiting_.erase(pending);
