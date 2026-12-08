@@ -137,17 +137,21 @@ public:
     void refresh_pcap_files();
     void move_pcap_file(int direction);
     void move_pcap_category(int direction);
+    void open_pcap_category();
+    void pcap_files_back();
     void toggle_pcap_details();
     const auto& pcap_files() const { return pcap_files_; }
     platform::pcap::Category pcap_category() const { return pcap_category_; }
     std::size_t pcap_total_count() const { return pcap_all_files_.size(); }
+    std::size_t pcap_category_count(platform::pcap::Category category) const;
+    std::size_t pcap_complete_handshake_count() const;
     std::size_t pcap_cursor() const { return pcap_cursor_; }
     bool pcap_details() const { return pcap_details_; }
     const auto& pcap_message() const { return pcap_message_; }
     lv_subject_t* pcap_files_subject() { return pcap_files_generation_.native(); }
     std::string selected_pcap_name() const;
     std::string delete_selected_pcap();
-    enum class PcapView { Files, Devices };
+    enum class PcapView { Categories, Files, Devices };
     void pcap_show_export_devices(bool all = false);
     void pcap_cycle_export_conflict();
     void refresh_pcap_devices(bool clear_message = true);
@@ -930,11 +934,11 @@ private:
     platform::pcap::Capture pcap_capture_;
     std::vector<platform::pcap::FileInfo> pcap_files_;
     std::vector<platform::pcap::FileInfo> pcap_all_files_;
-    platform::pcap::Category pcap_category_{platform::pcap::Category::All};
+    platform::pcap::Category pcap_category_{platform::pcap::Category::Handshake};
     std::size_t pcap_cursor_{};
     bool pcap_details_{};
     std::string pcap_message_;
-    PcapView pcap_view_{PcapView::Files};
+    PcapView pcap_view_{PcapView::Categories};
     std::vector<platform::portal::UsbMount> pcap_devices_;
     std::size_t pcap_device_cursor_{};
     std::vector<platform::pcap::FileInfo> pcap_export_files_;

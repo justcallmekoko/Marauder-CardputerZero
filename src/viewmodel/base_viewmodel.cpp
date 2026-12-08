@@ -2664,9 +2664,9 @@ void BaseViewModel::recon_back() {
 
 void BaseViewModel::show_pcap_files_page() {
     stop_wifi_capture();
+    pcap_view_ = PcapView::Categories;
     refresh_pcap_files();
     pcap_details_ = false;
-    pcap_view_ = PcapView::Files;
     model_.set_current_page(model::AppPage::PcapFiles);
     publish_navigation();
 }
@@ -2686,24 +2686,50 @@ void BaseViewModel::refresh_pcap_files() {
 }
 
 void BaseViewModel::move_pcap_category(int direction) {
-    if (pcap_details_ || !direction) return;
-    constexpr int count = 6;
-    const auto next = (static_cast<int>(pcap_category_) + count + (direction < 0 ? -1 : 1)) % count;
+    if (pcap_view_ != PcapView::Categories || !direction) return;
+    const int current = static_cast<int>(pcap_category_);
+    const int next = direction > 0 ? (current == 5 ? 0 : current + 1) :
+                                     (current == 0 ? 5 : current - 1);
     pcap_category_ = static_cast<platform::pcap::Category>(next);
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::open_pcap_category() {
+    if (pcap_view_ != PcapView::Categories) return;
+    pcap_view_ = PcapView::Files;
     pcap_cursor_ = 0;
     pcap_files_.clear();
     refresh_pcap_files();
 }
 
+void BaseViewModel::pcap_files_back() {
+    if (pcap_view_ != PcapView::Files) return;
+    pcap_details_ = false;
+    pcap_view_ = PcapView::Categories;
+    pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+std::size_t BaseViewModel::pcap_category_count(platform::pcap::Category category) const {
+    if (category == platform::pcap::Category::All) return pcap_all_files_.size();
+    return static_cast<std::size_t>(std::count_if(pcap_all_files_.begin(), pcap_all_files_.end(),
+        [category](const auto& file) { return file.category == category; }));
+}
+
+std::size_t BaseViewModel::pcap_complete_handshake_count() const {
+    return static_cast<std::size_t>(std::count_if(pcap_all_files_.begin(), pcap_all_files_.end(),
+        [](const auto& file) { return file.category == platform::pcap::Category::Handshake &&
+                                    file.handshake == platform::pcap::HandshakeStatus::Complete; }));
+}
+
 void BaseViewModel::move_pcap_file(int direction) {
-    if (pcap_files_.empty() || pcap_details_) return;
+    if (pcap_view_ != PcapView::Files || pcap_files_.empty() || pcap_details_) return;
     if (direction < 0 && pcap_cursor_) --pcap_cursor_;
     if (direction > 0 && pcap_cursor_ + 1 < pcap_files_.size()) ++pcap_cursor_;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
 }
 
 void BaseViewModel::toggle_pcap_details() {
-    if (pcap_files_.empty()) return;
+    if (pcap_view_ != PcapView::Files || pcap_files_.empty()) return;
     pcap_details_ = !pcap_details_;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
 }
@@ -2729,7 +2755,8 @@ std::string BaseViewModel::delete_selected_pcap() {
 void BaseViewModel::pcap_show_export_devices(bool all) {
     pcap_export_files_.clear();
     if (all) pcap_export_files_ = pcap_all_files_;
-    else if (pcap_cursor_ < pcap_files_.size()) pcap_export_files_.push_back(pcap_files_[pcap_cursor_]);
+    else if (pcap_view_ == PcapView::Files && pcap_cursor_ < pcap_files_.size())
+        pcap_export_files_.push_back(pcap_files_[pcap_cursor_]);
     if (pcap_export_files_.empty()) { pcap_message_ = "No captures to export"; return; }
     pcap_export_all_ = all;
     pcap_export_conflict_ = platform::portal::PcapConflict::Skip;

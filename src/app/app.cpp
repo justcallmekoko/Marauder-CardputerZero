@@ -340,6 +340,11 @@ private:
                 view_model_.toggle_pcap_details();
                 return true;
             }
+            if (view_model_.current_page() == model::AppPage::PcapFiles &&
+                view_model_.pcap_view() == viewmodel::BaseViewModel::PcapView::Files) {
+                view_model_.pcap_files_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::WardriveFiles && view_model_.wardrive_details()) {
                 view_model_.toggle_wardrive_details();
                 return true;
@@ -535,15 +540,25 @@ private:
                 if (key == 'o' || key == 'O') { view_model_.pcap_cycle_export_conflict(); return true; }
                 return true;
             }
+            if (view_model_.pcap_view() == viewmodel::BaseViewModel::PcapView::Categories) {
+                if (action == NavigationAction::Previous) view_model_.move_pcap_category(-1);
+                else if (action == NavigationAction::Next) view_model_.move_pcap_category(1);
+                else if (key == LV_KEY_ENTER || key == LV_KEY_RIGHT || key == 'c' || key == 'C')
+                    view_model_.open_pcap_category();
+                else if (key == 'a' || key == 'A') view_model_.pcap_show_export_devices(true);
+                else if (key == 'z' || key == 'Z' || key == LV_KEY_LEFT) view_model_.show_dashboard_page();
+                return true;
+            }
             if (action == NavigationAction::Previous) { view_model_.move_pcap_file(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.move_pcap_file(1); return true; }
             if (key == 'z' || key == 'Z' || key == LV_KEY_LEFT) {
                 if (view_model_.pcap_details()) view_model_.toggle_pcap_details();
-                else view_model_.move_pcap_category(-1);
+                else view_model_.pcap_files_back();
                 return true;
             }
             if (key == 'c' || key == 'C' || key == LV_KEY_RIGHT) {
-                view_model_.move_pcap_category(1); return true;
+                if (!view_model_.pcap_details()) view_model_.toggle_pcap_details();
+                return true;
             }
             if (key == LV_KEY_ENTER) { view_model_.toggle_pcap_details(); return true; }
             if (key == 'e' || key == 'E') { view_model_.pcap_show_export_devices(); return true; }

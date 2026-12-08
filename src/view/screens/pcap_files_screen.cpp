@@ -5,6 +5,7 @@
 #include "theme.h"
 
 #include <algorithm>
+#include <array>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -108,6 +109,7 @@ void PcapFilesScreen::build_content(lv_obj_t* content) {
         row.meta = lv_label_create(row.box);
         lv_obj_set_pos(row.meta, 7, 12);
         lv_obj_set_width(row.meta, 294);
+        lv_label_set_long_mode(row.meta, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_font(row.meta, small ? small : LV_FONT_DEFAULT, 0);
     }
     reactive::observe_obj(content,
@@ -121,6 +123,13 @@ void PcapFilesScreen::build_content(lv_obj_t* content) {
 void PcapFilesScreen::render() {
     const auto colors = view::palette(view_model().is_dark_mode());
     const bool wardrive = view_model().current_page() == model::AppPage::WardriveFiles;
+    const bool capture_list = !wardrive && view_model().pcap_view() != viewmodel::BaseViewModel::PcapView::Devices;
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        lv_obj_set_pos(rows_[i].box, 6, 21 + static_cast<int>(i) * (capture_list ? 32 : 25));
+        lv_obj_set_size(rows_[i].box, 308, capture_list ? 30 : 23);
+        lv_obj_set_pos(rows_[i].name, 7, capture_list ? 2 : 1);
+        lv_obj_set_pos(rows_[i].meta, 7, capture_list ? 17 : 12);
+    }
     if (wardrive) {
         const auto& files = view_model().wardrive_files();
         const auto cursor = view_model().wardrive_cursor();
@@ -272,6 +281,44 @@ void PcapFilesScreen::render() {
                       "F/X Drive  O Conflict  Enter Export  R Refresh  Esc Back");
         return;
     }
+    if (view_model().pcap_view() == viewmodel::BaseViewModel::PcapView::Categories) {
+        constexpr std::array categories = {
+            platform::pcap::Category::Handshake, platform::pcap::Category::AccessPoint,
+            platform::pcap::Category::Station, platform::pcap::Category::Raw,
+            platform::pcap::Category::Other, platform::pcap::Category::All,
+        };
+        const auto selected = std::find(categories.begin(), categories.end(), view_model().pcap_category());
+        const auto cursor = static_cast<std::size_t>(selected - categories.begin());
+        constexpr std::size_t visible = 3;
+        if (cursor < first_) first_ = cursor;
+        if (cursor >= first_ + visible) first_ = cursor + 1 - visible;
+        lv_label_set_text(title_, "Saved captures");
+        const auto total = std::to_string(view_model().pcap_total_count()) + " files";
+        lv_label_set_text(count_, total.c_str());
+        lv_obj_set_style_text_color(title_, colors.text, 0);
+        lv_obj_set_style_text_color(count_, colors.error, 0);
+        lv_obj_add_flag(message_, LV_OBJ_FLAG_HIDDEN);
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            auto& row = rows_[i];
+            if (i >= visible) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
+            const auto index = first_ + i;
+            if (index >= categories.size()) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
+            lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+            const auto category = categories[index];
+            const bool focus = index == cursor;
+            lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
+            lv_obj_set_style_border_color(row.box, focus ? colors.error : colors.border, 0);
+            lv_label_set_text(row.name, category == platform::pcap::Category::All ? "All captures" : category_label(category));
+            auto meta = std::to_string(view_model().pcap_category_count(category)) + " files";
+            if (category == platform::pcap::Category::Handshake)
+                meta += "  |  " + std::to_string(view_model().pcap_complete_handshake_count()) + " complete";
+            lv_label_set_text(row.meta, meta.c_str());
+            lv_obj_set_style_text_color(row.name, colors.text, 0);
+            lv_obj_set_style_text_color(row.meta, focus ? colors.error : colors.text_disabled, 0);
+        }
+        set_key_guide("F/X Type  Enter Open  A Export all  Esc Back");
+        return;
+    }
     const auto& files = view_model().pcap_files();
     const auto category = view_model().pcap_category();
     lv_obj_set_pos(message_, 9, 25);
@@ -309,11 +356,12 @@ void PcapFilesScreen::render() {
     }
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
     if (cursor < first_) first_ = cursor;
-    if (cursor >= first_ + rows_.size()) first_ = cursor + 1 - rows_.size();
+    constexpr std::size_t visible = 3;
+    if (cursor >= first_ + visible) first_ = cursor + 1 - visible;
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         auto& row = rows_[i];
         const auto index = first_ + i;
-        if (details || index >= files.size()) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
+        if (details || i >= visible || index >= files.size()) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
         const bool focus = index == cursor;
         lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
@@ -334,6 +382,6 @@ void PcapFilesScreen::render() {
             focus ? accent : colors.text_disabled, 0);
     }
     set_key_guide(details ? "E Export  A All  DEL Remove  Esc List" :
-                            "Z/C Type  F/X Files  Enter Info  I Keys");
+                            "F/X Files  Enter Info  Z Back  I Keys");
 }
 } // namespace screen

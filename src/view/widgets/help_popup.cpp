@@ -74,9 +74,9 @@ constexpr std::array<HelpRow, 5> kDiagnosticsRows = {{
 }};
 
 constexpr std::array<HelpRow, 5> kPcapRows = {{
-    {"Z / C", "Switch capture type"},
-    {"F / X", "Browse files in this type"},
-    {"ENTER", "File information"},
+    {"F / X", "Browse capture types or files"},
+    {"ENTER", "Open type or file information"},
+    {"Z / ESC", "Back one menu level"},
     {"E / A", "Export one / all to USB"},
     {"DEL / P", "Remove file / toggle recording"},
 }};
