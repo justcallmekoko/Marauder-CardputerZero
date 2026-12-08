@@ -4810,6 +4810,14 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                 link.session = link.lease.get();
             }
             link.capture = link.session->capture_socket();
+            if (link.capture < 0 && !link.lease) {
+                link.lease = std::make_unique<platform::MonitorSession>();
+                if (link.lease->start(monitor_identity(adapter, adapter.monitor_status == "On")) ==
+                    "Monitor on") {
+                    link.session = link.lease.get();
+                    link.capture = link.session->capture_socket();
+                }
+            }
             if (link.capture < 0 || link.session->tune(platform::cluster::ControlFrequencyMHz) != "OK") {
                 if (link.capture >= 0) close(link.capture);
                 link.capture = -1;
