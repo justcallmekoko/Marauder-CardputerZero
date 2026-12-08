@@ -1,0 +1,108 @@
+#include "../src/platform/cluster_core.h"
+#include <cassert>
+#include <cstring>
+
+using namespace platform::cluster;
+
+static AirFrame inbound(const Mac& source, const Mac& destination,
+                        const uint8_t* data, std::size_t size, int rssi = -53) {
+    AirFrame frame;
+    frame.source = source;
+    frame.destination = destination;
+    frame.payload.assign(data, data + size);
+    frame.rssi = rssi;
+    frame.has_rssi = true;
+    return frame;
+}
+
+int main() {
+    Mac core_mac{}, pager{}, node_mac{};
+    assert(parse_mac("FC:22:1C:30:69:5A", core_mac));
+    assert(parse_mac("00:13:37:AE:7D:D8", pager));
+    assert(parse_mac("A0:B1:C2:D3:E4:F5", node_mac));
+    Core core(core_mac, 0x0123456789abcdefULL);
+    Outbound output;
+    PendingRecord record;
+
+    const auto request = make_legacy(LegacyType::CoreRequest, 0,
+                                     "C5P1;ROLE=EXTERNAL;BANDS=6");
+    core.receive(inbound(pager, Broadcast, request.data(), request.size()), 100);
+    assert(core.active_nodes() == 1);
+    assert(core.take_outbound(output) && output.destination == pager);
+    LegacyMessage reply;
+    assert(parse_legacy(output.payload.data(), output.payload.size(), reply));
+    assert(reply.type == LegacyType::CoreReply && reply.text == "DELIVERY=2");
+    assert(!core.take_outbound(output)); // External 6 GHz nodes have no C5 channel assignment.
+    const auto pager_nodes = core.nodes(101);
+    assert(pager_nodes.size() == 1 && pager_nodes[0].external_6g && pager_nodes[0].rssi == -53);
+
+    const auto text = make_legacy(LegacyType::Text, 81,
+        "AA:BB:CC:DD:EE:FF,Drone AP,[WPA2-PSK-CCMP][ESS],5,-60,W6");
+    core.receive(inbound(pager, core_mac, text.data(), text.size()), 105);
+    assert(core.take_record(record));
+    assert(record.observation.kind == Kind::Wifi6 && record.observation.channel == 5);
+    core.complete(record.ticket, Delivery::Status::Persisted);
+    assert(core.take_outbound(output));
+    assert(parse_legacy(output.payload.data(), output.payload.size(), reply));
+    assert(reply.type == LegacyType::RecordAck && reply.counter == 81 &&
+           reply.text == "W6,5975");
+
+    ClusterControl::Capability capability{0x8877665544332211ULL, 123, true};
+    uint8_t capability_wire[ClusterControl::CapabilitySize]{};
+    assert(ClusterControl::encodeCapability(capability, capability_wire, sizeof(capability_wire)));
+    const auto modern_request = make_legacy(LegacyType::CoreRequest, 0,
+        std::string(reinterpret_cast<const char*>(capability_wire), sizeof(capability_wire)));
+    core.receive(inbound(node_mac, Broadcast, modern_request.data(), modern_request.size()), 200);
+    assert(core.active_nodes() == 1); // C5 requests are provisional until a heartbeat.
+    assert(core.take_outbound(output));
+    assert(parse_legacy(output.payload.data(), output.payload.size(), reply));
+    assert(reply.type == LegacyType::CoreReply);
+
+    const auto heartbeat = make_legacy(LegacyType::Heartbeat, 1,
+        std::string(reinterpret_cast<const char*>(capability_wire), sizeof(capability_wire)));
+    core.receive(inbound(node_mac, core_mac, heartbeat.data(), heartbeat.size()), 300);
+    assert(core.active_nodes() == 2);
+    ClusterControl::Hello hello;
+    ClusterControl::Message assignment;
+    bool saw_hello = false, saw_assignment = false;
+    while (core.take_outbound(output)) {
+        if (ClusterControl::decodeHello(output.payload.data(), output.payload.size(), hello))
+            saw_hello = true;
+        if (ClusterControl::decode(output.payload.data(), output.payload.size(), assignment))
+            saw_assignment = true;
+    }
+    assert(saw_hello && saw_assignment);
+    assert(hello.coreSession == 0x0123456789abcdefULL && hello.nodeSession == capability.nodeSession);
+    assert(assignment.range.first == 0 && assignment.range.last == 39 && assignment.ble);
+    assignment.type = ClusterControl::Applied;
+    uint8_t applied[ClusterControl::WireSize]{};
+    assert(ClusterControl::encode(assignment, applied, sizeof(applied)));
+    core.receive(inbound(node_mac, core_mac, applied, sizeof(applied)), 400);
+    const auto status = core.nodes(401);
+    assert(status.size() == 2 && status[1].control && status[1].applied);
+
+    const std::string line = "12:34:56:78:9A:BC,Test,[WPA2-PSK-CCMP][ESS],6,-45,W";
+    Delivery::Frame observation;
+    observation.type = Delivery::Observation;
+    observation.id = {0xdeadbeefULL, 7};
+    observation.length = static_cast<uint16_t>(line.size());
+    std::memcpy(observation.payload, line.data(), line.size());
+    uint8_t wire[Delivery::MaxFrame]{};
+    const auto wire_size = Delivery::encode(observation, wire, sizeof(wire));
+    assert(wire_size);
+    core.receive(inbound(node_mac, core_mac, wire, wire_size), 500);
+    assert(core.take_record(record) && record.observation.reliable);
+    core.complete(record.ticket, Delivery::Status::Persisted);
+    assert(core.take_outbound(output));
+    Delivery::Frame ack;
+    assert(Delivery::decode(output.payload.data(), output.payload.size(), ack));
+    assert(ack.type == Delivery::Ack && ack.status == Delivery::Status::Persisted);
+    core.receive(inbound(node_mac, core_mac, wire, wire_size), 550);
+    assert(!core.take_record(record));
+    assert(core.take_outbound(output));
+    assert(Delivery::decode(output.payload.data(), output.payload.size(), ack));
+    assert(ack.status == Delivery::Status::DuplicatePersisted);
+
+    core.service(21000);
+    assert(core.active_nodes() == 1); // Pager uses the legacy 60 second liveness window.
+}

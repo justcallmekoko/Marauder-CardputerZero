@@ -24,6 +24,7 @@
 #include <system_error>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -31,6 +32,7 @@
 #if defined(__linux__) && !USE_DESKTOP
 #include <cerrno>
 #include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #endif
 
@@ -2381,6 +2383,56 @@ void BaseViewModel::add_wardrive_map_point(bool bluetooth, const std::string& ad
     wardrive_map_points_.push_back({lat, lon, bluetooth});
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
+void BaseViewModel::process_cluster_records() {
+    std::vector<platform::cluster::PendingRecord> incoming;
+    {
+        std::lock_guard<std::mutex> lock(cluster_mutex_);
+        incoming.swap(incoming_cluster_records_);
+    }
+    if (incoming.empty()) return;
+    for (const auto& pending : incoming) {
+        const auto& item = pending.observation;
+        int32_t lat{}, lon{};
+        Delivery::Status status = Delivery::Status::RejectedGps;
+        if (!gps_session_.position(lat, lon)) {
+            status = Delivery::Status::RejectedGps;
+        } else if (geofence_blocks(lat, lon)) {
+            status = Delivery::Status::RejectedGeofence;
+        } else if (!gps_log_.active()) {
+            status = Delivery::Status::RejectedStorage;
+        } else {
+            const auto before = gps_log_.count();
+            const auto address = platform::cluster::mac_string(item.address);
+            const auto frequency = platform::cluster::frequency_mhz(item.kind, item.channel);
+            const bool bluetooth = item.kind == platform::cluster::Kind::Ble;
+            const bool written = bluetooth ?
+                gps_log_.bluetooth_device(address, item.name, item.rssi, "unknown", lat, lon) :
+                gps_log_.access_point(address, item.name, item.channel, frequency, item.rssi,
+                                      item.security, lat, lon);
+            if (!written || (item.reliable && !gps_log_.sync())) {
+                status = Delivery::Status::RejectedStorage;
+                gps_tool_message_ = "Cluster log write failed";
+            } else if (gps_log_.count() == before) {
+                status = Delivery::Status::SuppressedObservation;
+            } else {
+                status = Delivery::Status::Persisted;
+                if (bluetooth) {
+                    if (bluetooth_seen_.insert("unknown:" + address).second)
+                        add_wardrive_sighting(true, item.name, address);
+                    add_wardrive_map_point(true, "unknown:" + address, lat, lon);
+                } else {
+                    if (wardrive_channels_.observe(address, frequency, true))
+                        add_wardrive_sighting(false, item.name, address);
+                    add_wardrive_map_point(false, address, lat, lon);
+                }
+            }
+        }
+        std::lock_guard<std::mutex> lock(cluster_mutex_);
+        if (cluster_completions_.size() < 128)
+            cluster_completions_.push_back({pending.ticket, status});
+    }
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
 void BaseViewModel::toggle_wardrive_view() {
     if (gps_tool_ != GpsTool::Wardrive) return;
     wardrive_view_ = (wardrive_view_ + 1) % 4;
@@ -2396,8 +2448,50 @@ void BaseViewModel::scroll_wardrive_channels(int direction) {
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radio_assignments() const {
-    std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
-    return wardrive_radio_assignments_;
+    std::vector<WardriveRadioAssignment> result;
+    {
+        std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
+        result = wardrive_radio_assignments_;
+    }
+    std::lock_guard<std::mutex> lock(cluster_mutex_);
+    if (!cluster_link_name_.empty())
+        result.push_back({cluster_link_name_, "ESP-NOW on channel 6",
+                          {platform::cluster::ControlFrequencyMHz}, "CORE LINK",
+                          cluster_link_active_ ? "FIXED / ONLINE" : "OFFLINE"});
+    static constexpr unsigned psc[] = {5, 21, 37, 53, 69, 85, 101, 117,
+                                       133, 149, 165, 181, 197, 213, 229};
+    for (const auto& node : cluster_nodes_) {
+        WardriveRadioAssignment item;
+        item.interface_name = platform::cluster::mac_string(node.mac);
+        item.role = node.external_6g ? "PAGER NODE" : "C5 NODE";
+        item.state = node.external_6g ? "6 GHz / scan only" :
+                     node.applied ? "ASSIGNED / APPLIED" : "ASSIGNING";
+        item.rssi = node.rssi;
+        item.age_ms = node.age_ms;
+        item.observations = node.observations;
+        if (node.external_6g)
+            for (const auto channel : psc)
+                item.frequencies.push_back(platform::cluster::frequency_mhz(
+                    platform::cluster::Kind::Wifi6, static_cast<int>(channel)));
+        else for (unsigned index = node.first;
+                  index <= node.last && index < platform::cluster::scan_channels().size(); ++index)
+            item.frequencies.push_back(static_cast<unsigned>(platform::cluster::frequency_mhz(
+                platform::cluster::Kind::Wifi,
+                platform::cluster::scan_channels()[index])));
+        result.push_back(std::move(item));
+    }
+    return result;
+}
+std::string BaseViewModel::wardrive_link_state() const {
+    if (model_.wardrive_mode() == model::WardriveMode::Local) return "LOCAL ONLY";
+    std::lock_guard<std::mutex> lock(cluster_mutex_);
+    if (cluster_link_active_) return "CORE " + cluster_link_name_ + " CH6";
+    if (!cluster_link_error_.empty()) return cluster_link_error_;
+    return "CORE LINK WAIT";
+}
+unsigned BaseViewModel::wardrive_node_count() const {
+    std::lock_guard<std::mutex> lock(cluster_mutex_);
+    return cluster_link_active_ ? static_cast<unsigned>(cluster_nodes_.size()) : 0;
 }
 std::size_t BaseViewModel::wardrive_assignment_index() const {
     const auto assignments = wardrive_radio_assignments();
@@ -4071,11 +4165,9 @@ bool BaseViewModel::bluetooth_cached(uint32_t filter, bool device_list) const {
 std::string BaseViewModel::wardrive_wifi_warning() const {
     if (adapters_.empty()) return "No WiFi interfaces detected";
     const auto& selected_id = model_.selected_adapter_id();
-    if (selected_id.empty()) return "Select a WiFi adapter first";
     const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& item) {
         return item.stable_id == selected_id;
     });
-    if (selected == adapters_.end()) return "Selected WiFi adapter unavailable";
     const auto eligible = [&](const auto& adapter) {
         if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported ||
             adapter.frequencies.empty()) return false;
@@ -4086,8 +4178,27 @@ std::string BaseViewModel::wardrive_wifi_warning() const {
         return use != platform::wireless::ConnectionUse::Connected &&
                use != platform::wireless::ConnectionUse::Hotspot;
     };
-    if (model_.wardrive_all_idle_adapters() ?
-        std::any_of(adapters_.begin(), adapters_.end(), eligible) : eligible(*selected)) return {};
+    const auto link_eligible = [&](const auto& adapter) {
+        return eligible(adapter) && std::find(adapter.frequencies.begin(), adapter.frequencies.end(),
+            platform::cluster::ControlFrequencyMHz) != adapter.frequencies.end();
+    };
+    bool link = false;
+    if (model_.wardrive_link_id().empty())
+        link = std::any_of(adapters_.begin(), adapters_.end(), link_eligible);
+    else {
+        const auto preferred = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
+            return adapter.stable_id == model_.wardrive_link_id();
+        });
+        link = preferred != adapters_.end() && link_eligible(*preferred);
+    }
+    if (model_.wardrive_mode() == model::WardriveMode::Cluster)
+        return link ? std::string{} : "No idle channel 6 Core link radio";
+    const bool local = model_.wardrive_all_idle_adapters() ?
+        std::any_of(adapters_.begin(), adapters_.end(), eligible) :
+        selected != adapters_.end() && eligible(*selected);
+    if (local || (model_.wardrive_mode() == model::WardriveMode::Auto && link)) return {};
+    if (selected_id.empty() && !model_.wardrive_all_idle_adapters())
+        return "Select a WiFi adapter first";
     return "No idle monitor-capable WiFi adapter";
 }
 
@@ -4139,6 +4250,25 @@ void BaseViewModel::marauder_menu_activate() {
         resource_error_ = "Could not save channel priority";
     if (action == Action::CycleWardriveAdapters && !model_.cycle_wardrive_adapters())
         resource_error_ = "Could not save adapter policy";
+    if (action == Action::CycleWardriveMode && !model_.cycle_wardrive_mode())
+        resource_error_ = "Could not save cluster mode";
+    if (action == Action::CycleWardriveLink) {
+        std::vector<std::string> candidates{""};
+        for (const auto& adapter : adapters_) {
+            if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported ||
+                std::find(adapter.frequencies.begin(), adapter.frequencies.end(),
+                          platform::cluster::ControlFrequencyMHz) == adapter.frequencies.end()) continue;
+            const auto use = platform::wireless::connection_use(adapter.interface_name);
+            if (use == platform::wireless::ConnectionUse::Connected ||
+                use == platform::wireless::ConnectionUse::Hotspot) continue;
+            candidates.push_back(adapter.stable_id);
+        }
+        const auto current = std::find(candidates.begin(), candidates.end(), model_.wardrive_link_id());
+        const auto index = current == candidates.end() ? 0 :
+            (static_cast<std::size_t>(current - candidates.begin()) + 1) % candidates.size();
+        if (!model_.set_wardrive_link_id(candidates[index]))
+            resource_error_ = "Could not save core link radio";
+    }
     marauder_menu_generation_subject_.set(marauder_menu_generation_subject_.value() + 1);
     switch (action) {
         case model::MarauderMenuAction::OpenWifiScan:
@@ -4246,6 +4376,8 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::CycleWardriveDwell:
         case Action::CycleWardrivePriority:
         case Action::CycleWardriveAdapters:
+        case Action::CycleWardriveMode:
+        case Action::CycleWardriveLink:
         case model::MarauderMenuAction::CycleBatteryDisplay:
         case model::MarauderMenuAction::None:
             break;
@@ -4267,6 +4399,16 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     if (action == Action::CycleWardriveDwell) return std::to_string(model_.wardrive_dwell_ms()) + " ms";
     if (action == Action::CycleWardriveAdapters)
         return model_.wardrive_all_idle_adapters() ? "All idle" : "Selected";
+    if (action == Action::CycleWardriveMode)
+        return model_.wardrive_mode() == model::WardriveMode::Auto ? "Auto + local" :
+               model_.wardrive_mode() == model::WardriveMode::Local ? "Local only" : "Nodes only";
+    if (action == Action::CycleWardriveLink) {
+        if (model_.wardrive_link_id().empty()) return "Auto";
+        const auto selected = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
+            return adapter.stable_id == model_.wardrive_link_id();
+        });
+        return selected == adapters_.end() ? "Missing" : selected->interface_name;
+    }
     if (action == Action::CycleWardrivePriority) {
         constexpr const char* profiles[] = {"Even", "1/6/11", "1/5/9/13", "5G low", "5G high"};
         return profiles[model_.wardrive_priority()];
@@ -4571,6 +4713,15 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
         std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
         wardrive_radio_assignments_.clear();
     }
+    {
+        std::lock_guard<std::mutex> lock(cluster_mutex_);
+        cluster_nodes_.clear();
+        incoming_cluster_records_.clear();
+        cluster_completions_.clear();
+        cluster_link_name_.clear();
+        cluster_link_error_.clear();
+    }
+    cluster_link_active_ = false;
     wardrive_assignment_index_ = 0;
     wardrive_assignment_channel_page_ = 0;
     wifi_list_builder_ = true;
@@ -4587,9 +4738,13 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     const auto all_idle = model_.wardrive_all_idle_adapters();
     const auto dwell = model_.wardrive_dwell_ms();
     const auto priority = model_.wardrive_priority();
+    const auto mode = model_.wardrive_mode();
+    const auto link_id = model_.wardrive_link_id();
     try {
-        wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions, all_idle, dwell, priority] {
-            run_wardrive_capture(adapters, selected, active_sessions, all_idle, dwell, priority);
+        wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions,
+                                         all_idle, dwell, priority, mode, link_id] {
+            run_wardrive_capture(adapters, selected, active_sessions, all_idle, dwell,
+                                 priority, mode, link_id);
         });
     } catch (const std::system_error&) {
         wifi_scan_running_ = false;
@@ -4601,7 +4756,8 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
 void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::AdapterInfo> adapters,
                                           std::string selected_id,
                                           std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
-                                          bool all_idle, unsigned dwell_ms, unsigned priority) {
+                                          bool all_idle, unsigned dwell_ms, unsigned priority,
+                                          model::WardriveMode mode, std::string link_id) {
 #if defined(__linux__) && !USE_DESKTOP
     using Clock = std::chrono::steady_clock;
     struct Radio {
@@ -4621,8 +4777,66 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     });
     std::vector<Radio> radios;
     std::set<std::string> phys;
+    Radio link;
+    std::unique_ptr<platform::cluster::Core> core;
+    if (mode != model::WardriveMode::Local) {
+        for (const auto& adapter : adapters) {
+            if (wifi_capture_stop_) break;
+            if (!link_id.empty() && adapter.stable_id != link_id) continue;
+            if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported ||
+                std::find(adapter.frequencies.begin(), adapter.frequencies.end(),
+                          platform::cluster::ControlFrequencyMHz) == adapter.frequencies.end()) continue;
+            const auto use = platform::wireless::connection_use(adapter.interface_name);
+            if (use == platform::wireless::ConnectionUse::Connected ||
+                use == platform::wireless::ConnectionUse::Hotspot) continue;
+            link.id = adapter.stable_id;
+            link.interface_name = adapter.interface_name;
+            link.product = adapter.display_name() == adapter.interface_name ? "" : adapter.display_name();
+            if (const auto active = active_sessions.find(adapter.stable_id); active != active_sessions.end())
+                link.session = active->second;
+            else {
+                link.lease = std::make_unique<platform::MonitorSession>();
+                if (link.lease->start(monitor_identity(adapter, adapter.monitor_status == "On")) !=
+                    "Monitor on") continue;
+                link.session = link.lease.get();
+            }
+            link.capture = link.session->capture_socket();
+            if (link.capture < 0 || link.session->tune(platform::cluster::ControlFrequencyMHz) != "OK") {
+                if (link.capture >= 0) close(link.capture);
+                link.capture = -1;
+                continue;
+            }
+            std::string live_mac;
+            std::ifstream("/sys/class/net/" + adapter.interface_name + "/address") >> live_mac;
+            platform::cluster::Mac mac{};
+            if (!platform::cluster::parse_mac(live_mac, mac)) {
+                close(link.capture);
+                link.capture = -1;
+                continue;
+            }
+            std::random_device entropy;
+            const auto session = (uint64_t(entropy()) << 32) | entropy();
+            core = std::make_unique<platform::cluster::Core>(mac, session);
+            phys.insert(adapter.phy_name.empty() ? adapter.interface_name : adapter.phy_name);
+            cluster_link_active_ = true;
+            {
+                std::lock_guard<std::mutex> lock(cluster_mutex_);
+                cluster_link_name_ = link.interface_name;
+            }
+            break;
+        }
+        if (!core) {
+            std::lock_guard<std::mutex> lock(cluster_mutex_);
+            cluster_link_error_ = "Core link unavailable; channel 6 radio needed";
+        }
+    }
+    if (mode == model::WardriveMode::Cluster && !core) {
+        if (!wifi_capture_stop_) wifi_capture_failed_ = true;
+        return;
+    }
     for (const auto& adapter : adapters) {
         if (wifi_capture_stop_) break;
+        if (mode == model::WardriveMode::Cluster || adapter.stable_id == link.id) continue;
         if (!all_idle && adapter.stable_id != selected_id) continue;
         if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported ||
             adapter.frequencies.empty()) continue;
@@ -4657,7 +4871,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         radio.supported = adapter.frequencies;
         radios.push_back(std::move(radio));
     }
-    if (radios.empty()) {
+    if (radios.empty() && !core) {
         if (!wifi_capture_stop_) wifi_capture_failed_ = true;
         return;
     }
@@ -4687,10 +4901,61 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     };
     rebuild_plan();
     uint8_t bytes[65535];
+    std::mt19937 random{std::random_device{}()};
+    uint16_t link_sequence{};
+    const auto started = Clock::now();
+    auto last_node_refresh = started;
+    std::deque<platform::cluster::Outbound> pending_tx;
     while (!wifi_capture_stop_) {
         const auto now = Clock::now();
+        if (core && link.capture >= 0) {
+            const auto tick = static_cast<uint32_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count() + 1);
+            core->service(tick);
+            std::deque<std::pair<uint64_t, Delivery::Status>> completed;
+            {
+                std::lock_guard<std::mutex> lock(cluster_mutex_);
+                completed.swap(cluster_completions_);
+            }
+            for (const auto& item : completed) core->complete(item.first, item.second);
+            platform::cluster::PendingRecord record;
+            while (core->take_record(record)) {
+                std::lock_guard<std::mutex> lock(cluster_mutex_);
+                if (incoming_cluster_records_.size() < 128)
+                    incoming_cluster_records_.push_back(std::move(record));
+                else core->complete(record.ticket, Delivery::Status::RejectedFull);
+            }
+            platform::cluster::Outbound outbound;
+            while (core->take_outbound(outbound)) {
+                if (pending_tx.size() == 256) pending_tx.pop_front();
+                pending_tx.push_back(std::move(outbound));
+            }
+            for (unsigned attempt = 0; attempt < 16 && !pending_tx.empty(); ++attempt) {
+                auto& packet = pending_tx.front();
+                const auto air = platform::cluster::make_air_frame(core->mac(), packet.destination,
+                    packet.payload.data(), packet.payload.size(), link_sequence++, random());
+                if (air.empty()) { pending_tx.pop_front(); continue; }
+                const auto sent = send(link.capture, air.data(), air.size(), MSG_DONTWAIT);
+                if (sent == static_cast<ssize_t>(air.size())) pending_tx.pop_front();
+                else if (sent < 0 && (errno == EAGAIN || errno == ENOBUFS)) break;
+                else {
+                    std::lock_guard<std::mutex> lock(cluster_mutex_);
+                    cluster_link_error_ = "Core link transmit failed";
+                    close(link.capture);
+                    link.capture = -1;
+                    cluster_link_active_ = false;
+                    break;
+                }
+            }
+            if (now - last_node_refresh >= std::chrono::milliseconds(500)) {
+                last_node_refresh = now;
+                std::lock_guard<std::mutex> lock(cluster_mutex_);
+                cluster_nodes_ = core->nodes(tick);
+            }
+        }
         std::vector<pollfd> ready;
-        ready.reserve(radios.size());
+        ready.reserve(radios.size() + 1);
+        if (link.capture >= 0) ready.push_back({link.capture, POLLIN, 0});
         for (auto& radio : radios) {
             if (radio.capture < 0) continue;
             if (!radio.channels.empty() && now >= radio.next_tune) {
@@ -4709,6 +4974,25 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (status == 0) continue;
         bool lost_radio = false;
         for (auto& item : ready) {
+            if (item.fd == link.capture && link.capture >= 0) {
+                if (item.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                    close(link.capture);
+                    link.capture = -1;
+                    cluster_link_active_ = false;
+                    std::lock_guard<std::mutex> lock(cluster_mutex_);
+                    cluster_link_error_ = "Core link radio disconnected";
+                } else if (item.revents & POLLIN) {
+                    const auto count = read(item.fd, bytes, sizeof(bytes));
+                    platform::cluster::AirFrame frame;
+                    if (count > 0 && platform::cluster::parse_air_frame(
+                            bytes, static_cast<std::size_t>(count), frame)) {
+                        const auto tick = static_cast<uint32_t>(
+                            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count() + 1);
+                        core->receive(frame, tick);
+                    }
+                }
+                continue;
+            }
             if (item.revents & (POLLERR | POLLHUP | POLLNVAL)) {
                 close(item.fd);
                 for (auto& radio : radios) if (radio.capture == item.fd) radio.capture = -1;
@@ -4729,8 +5013,11 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             if (incoming_frames_.size() < 1024) incoming_frames_.push_back(std::move(frame));
         }
         if (lost_radio) rebuild_plan();
+        if (mode == model::WardriveMode::Cluster && link.capture < 0) break;
     }
     for (auto& radio : radios) if (radio.capture >= 0) close(radio.capture);
+    if (link.capture >= 0) close(link.capture);
+    cluster_link_active_ = false;
     {
         std::lock_guard<std::mutex> lock(wardrive_plan_mutex_);
         wardrive_radio_assignments_.clear();
@@ -4739,7 +5026,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #else
     (void)adapters; (void)selected_id; (void)active_sessions;
-    (void)all_idle; (void)dwell_ms; (void)priority;
+    (void)all_idle; (void)dwell_ms; (void)priority; (void)mode; (void)link_id;
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #endif
 }
@@ -5982,6 +6269,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
         }
         self->update_gps_status();
         self->update_attack_session();
+        self->process_cluster_records();
         self->finish_wifi_scan_if_ready();
         const auto pcap_error = self->pcap_capture_.take_error();
         if (!pcap_error.empty()) {

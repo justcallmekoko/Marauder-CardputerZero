@@ -341,8 +341,11 @@ void GpsToolScreen::render() {
             "RADIOS " + std::to_string(vm.wardrive_active_radios()) :
             "CH " + (vm.scanning() && vm.wifi_tuned_frequency() ?
                 std::to_string(platform::wireless::channel_number(vm.wifi_tuned_frequency())) : "--");
+        const auto cluster_status = vm.wardrive_link_state();
+        const auto node_status = cluster_status.rfind("CORE ", 0) == 0 ?
+            "  N" + std::to_string(vm.wardrive_node_count()) : "";
         const auto meta = alert ? message :
-            scan_status +
+            scan_status + node_status +
             "  GPS " + fix + "  CSV " + std::to_string(vm.gps_record_count()) +
             " (W" + std::to_string(vm.gps_record_count() - vm.bluetooth_record_count()) +
             " B" + std::to_string(vm.bluetooth_record_count()) + ")";
@@ -421,7 +424,7 @@ void GpsToolScreen::render() {
             } else {
                 const auto index = std::min(vm.wardrive_assignment_index(), assignments.size() - 1);
                 const auto& assignment = assignments[index];
-                const auto name = assignment.interface_name + (assignment.product.empty() ? "" : " / " + assignment.product);
+                const auto name = assignment.role + "  " + assignment.interface_name;
                 lv_label_set_text(assignment_name_, name.c_str());
                 auto unique = assignment.frequencies;
                 std::sort(unique.begin(), unique.end());
@@ -435,11 +438,17 @@ void GpsToolScreen::render() {
                 std::vector<unsigned> scheduled;
                 for (const auto mhz : assignment.frequencies)
                     if (std::find(visible.begin(), visible.end(), mhz) != visible.end()) scheduled.push_back(mhz);
-                const auto meta = "Radio " + std::to_string(index + 1) + " / " +
-                    std::to_string(assignments.size()) + "  /  " + std::to_string(unique.size()) +
-                    " channels" + (pages > 1 ? "  /  page " + std::to_string(page + 1) +
-                                                 "/" + std::to_string(pages) : "") +
-                    (repeats ? "  / priority" : "");
+                const auto meta = "Radio " + std::to_string(index + 1) + "/" +
+                    std::to_string(assignments.size()) + "  " +
+                    (assignment.role == "LOCAL" ?
+                        (assignment.product.empty() ? std::string("LOCAL") : assignment.product) :
+                        assignment.state + (assignment.rssi > -128 ?
+                            " " + std::to_string(assignment.rssi) + "dBm" : "") +
+                        (assignment.role == "CORE LINK" ? "" :
+                            " " + std::to_string(assignment.observations) + " seen")) +
+                    (pages > 1 ? "  " + std::to_string(page + 1) + "/" +
+                                 std::to_string(pages) : "") +
+                    (repeats ? "  priority" : "");
                 lv_label_set_text(assignment_meta_, meta.c_str());
                 const auto blocks = wardrive_channel_blocks(std::move(scheduled));
                 lv_label_set_text(assignment_channels_, blocks.c_str());

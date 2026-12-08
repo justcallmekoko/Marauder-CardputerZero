@@ -19,6 +19,7 @@ public:
     bool bluetooth_device(const std::string& address, const std::string& name,
                           int rssi, const std::string& address_type,
                           int32_t latitude_e7, int32_t longitude_e7);
+    bool sync();
     void stop();
     void reset();
     bool active() const { return file_.is_open(); }

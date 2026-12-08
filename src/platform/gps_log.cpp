@@ -6,6 +6,10 @@
 #include <iomanip>
 #include <sstream>
 #include <system_error>
+#if defined(__linux__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace platform::gps {
 namespace {
@@ -115,6 +119,19 @@ bool Log::bluetooth_device(const std::string& address, const std::string& name,
     file_ << ",," << quote(address_type) << ',';
     if (!write_position(latitude_e7, longitude_e7)) return false;
     ++bluetooth_count_;
+    return true;
+}
+bool Log::sync() {
+    if (!file_.is_open()) return false;
+    file_.flush();
+    if (!file_) { stop(); return false; }
+#if defined(__linux__)
+    const int fd = open(path_.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { stop(); return false; }
+    const bool ok = fsync(fd) == 0;
+    close(fd);
+    if (!ok) { stop(); return false; }
+#endif
     return true;
 }
 void Log::stop() {

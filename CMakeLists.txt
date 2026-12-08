@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.101 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.102 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -624,6 +624,14 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    add_executable(cluster_protocol_test tests/cluster_protocol_test.cpp
+        src/platform/cluster_protocol.cpp)
+    target_include_directories(cluster_protocol_test PRIVATE src/platform)
+    add_test(NAME cluster_protocol_test COMMAND cluster_protocol_test)
+    add_executable(cluster_core_test tests/cluster_core_test.cpp
+        src/platform/cluster_protocol.cpp src/platform/cluster_core.cpp)
+    target_include_directories(cluster_core_test PRIVATE src/platform)
+    add_test(NAME cluster_core_test COMMAND cluster_core_test)
     add_executable(recon_list_test tests/recon_list_test.cpp)
     target_include_directories(recon_list_test PRIVATE src/model)
     add_test(NAME recon_list_test COMMAND recon_list_test)

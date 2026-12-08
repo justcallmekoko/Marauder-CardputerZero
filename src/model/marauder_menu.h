@@ -76,6 +76,8 @@ enum class MarauderMenuAction {
     CycleWardriveDwell,
     CycleWardrivePriority,
     CycleWardriveAdapters,
+    CycleWardriveMode,
+    CycleWardriveLink,
     OpenRadioSetup,
     CycleStorage,
     CycleCache,

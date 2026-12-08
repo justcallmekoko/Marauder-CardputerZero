@@ -164,6 +164,22 @@ bool BaseModel::cycle_wardrive_adapters() {
     wardrive_all_idle_adapters_ = !wardrive_all_idle_adapters_;
     return true;
 }
+bool BaseModel::cycle_wardrive_mode() {
+    const auto next = wardrive_mode_ == WardriveMode::Auto ? WardriveMode::Local :
+                      wardrive_mode_ == WardriveMode::Local ? WardriveMode::Cluster : WardriveMode::Auto;
+    const char* value = next == WardriveMode::Auto ? "auto" :
+                        next == WardriveMode::Local ? "local" : "cluster";
+    if (!save_value("wardrive-mode", value)) return false;
+    wardrive_mode_ = next;
+    return true;
+}
+bool BaseModel::set_wardrive_link_id(const std::string& stable_id) {
+    if (stable_id.size() > 256 || stable_id.find_first_of("\r\n") != std::string::npos ||
+        stable_id.rfind("ifindex:", 0) == 0 ||
+        !save_value("wardrive-link-adapter", stable_id)) return false;
+    wardrive_link_id_ = stable_id;
+    return true;
+}
 bool BaseModel::save_geofence(std::size_t index, const Geofence& fence) {
     if (index >= geofences_.size() || !valid_geofence(fence)) return false;
     const auto value = std::string(fence.enabled ? "1\n" : "0\n") +
@@ -213,6 +229,12 @@ BaseModel::BaseModel() {
     wardrive_dwell_ms_ = load_choice("wardrive-dwell-ms", wardrive_dwell_levels);
     wardrive_priority_ = load_choice("wardrive-priority", wardrive_priority_profiles);
     wardrive_all_idle_adapters_ = read_value("wardrive-all-idle") != "off";
+    const auto mode = read_value("wardrive-mode");
+    wardrive_mode_ = mode == "local" ? WardriveMode::Local :
+                     mode == "cluster" ? WardriveMode::Cluster : WardriveMode::Auto;
+    wardrive_link_id_ = read_value("wardrive-link-adapter");
+    if (wardrive_link_id_.size() > 256 || wardrive_link_id_.find_first_of("\r\n") != std::string::npos ||
+        wardrive_link_id_.rfind("ifindex:", 0) == 0) wardrive_link_id_.clear();
     trusted_profile_ = read_value("trusted-wifi-uuid");
     traffic_monitor_source_ = read_value("traffic-graph-source") != "adapter";
     documents_ = read_value("screenshot-folder") == "Documents";
