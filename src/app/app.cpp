@@ -537,6 +537,14 @@ private:
             }
             if (action == NavigationAction::Previous) { view_model_.move_pcap_file(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.move_pcap_file(1); return true; }
+            if (key == 'z' || key == 'Z' || key == LV_KEY_LEFT) {
+                if (view_model_.pcap_details()) view_model_.toggle_pcap_details();
+                else view_model_.move_pcap_category(-1);
+                return true;
+            }
+            if (key == 'c' || key == 'C' || key == LV_KEY_RIGHT) {
+                view_model_.move_pcap_category(1); return true;
+            }
             if (key == LV_KEY_ENTER) { view_model_.toggle_pcap_details(); return true; }
             if (key == 'e' || key == 'E') { view_model_.pcap_show_export_devices(); return true; }
             if (key == 'a' || key == 'A') { view_model_.pcap_show_export_devices(true); return true; }

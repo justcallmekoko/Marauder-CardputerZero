@@ -115,7 +115,7 @@ assert 'result.capture_result = pcap_capture_.finalize()' in vm
 assert vm.index('pcap_capture_.failed()') < vm.index('launch_attack_burst();', vm.index('void BaseViewModel::update_attack_session'))
 assert '.pcap.part' not in pcap and 'file.string() + ".part"' in pcap
 assert 'O_EXCL | O_CLOEXEC | O_NOFOLLOW' in pcap
-assert '::link(temporary.c_str(), final_path.c_str())' in pcap
+assert '::link(temporary.c_str(), committed_path.c_str())' in pcap
 
 assert 'handshake_decision(pcap_capture_.failed()' in vm
 assert vm.index('handshake_decision(pcap_capture_.failed()') < vm.index('launch_attack_burst();', vm.index('void BaseViewModel::update_attack_session'))

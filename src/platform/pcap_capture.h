@@ -14,10 +14,14 @@
 
 namespace platform::pcap {
 
+enum class Category { All, Handshake, AccessPoint, Station, Raw, Other };
+enum class HandshakeStatus { NotApplicable, Complete, NotSeen, Unverified };
 struct FileInfo {
     std::string name;
     std::uintmax_t bytes{};
     std::string modified;
+    Category category{Category::Other};
+    HandshakeStatus handshake{HandshakeStatus::NotApplicable};
 };
 
 enum class Scope { All, AccessPoint, Station, Handshake };

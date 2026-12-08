@@ -2672,9 +2672,27 @@ void BaseViewModel::show_pcap_files_page() {
 }
 
 void BaseViewModel::refresh_pcap_files() {
-    pcap_files_ = platform::pcap::list_files();
-    if (pcap_cursor_ >= pcap_files_.size()) pcap_cursor_ = pcap_files_.empty() ? 0 : pcap_files_.size() - 1;
+    const auto selected = selected_pcap_name();
+    pcap_all_files_ = platform::pcap::list_files();
+    pcap_files_.clear();
+    for (const auto& file : pcap_all_files_)
+        if (pcap_category_ == platform::pcap::Category::All || file.category == pcap_category_)
+            pcap_files_.push_back(file);
+    const auto found = std::find_if(pcap_files_.begin(), pcap_files_.end(),
+                                    [&](const auto& file) { return file.name == selected; });
+    if (found != pcap_files_.end()) pcap_cursor_ = static_cast<std::size_t>(found - pcap_files_.begin());
+    else if (pcap_cursor_ >= pcap_files_.size()) pcap_cursor_ = pcap_files_.empty() ? 0 : pcap_files_.size() - 1;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);
+}
+
+void BaseViewModel::move_pcap_category(int direction) {
+    if (pcap_details_ || !direction) return;
+    constexpr int count = 6;
+    const auto next = (static_cast<int>(pcap_category_) + count + (direction < 0 ? -1 : 1)) % count;
+    pcap_category_ = static_cast<platform::pcap::Category>(next);
+    pcap_cursor_ = 0;
+    pcap_files_.clear();
+    refresh_pcap_files();
 }
 
 void BaseViewModel::move_pcap_file(int direction) {
@@ -2710,7 +2728,7 @@ std::string BaseViewModel::delete_selected_pcap() {
 
 void BaseViewModel::pcap_show_export_devices(bool all) {
     pcap_export_files_.clear();
-    if (all) pcap_export_files_ = pcap_files_;
+    if (all) pcap_export_files_ = pcap_all_files_;
     else if (pcap_cursor_ < pcap_files_.size()) pcap_export_files_.push_back(pcap_files_[pcap_cursor_]);
     if (pcap_export_files_.empty()) { pcap_message_ = "No captures to export"; return; }
     pcap_export_all_ = all;

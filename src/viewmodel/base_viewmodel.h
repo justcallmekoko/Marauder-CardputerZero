@@ -136,8 +136,11 @@ public:
     std::size_t recon_item_cursor() const { return recon_item_cursor_; }
     void refresh_pcap_files();
     void move_pcap_file(int direction);
+    void move_pcap_category(int direction);
     void toggle_pcap_details();
     const auto& pcap_files() const { return pcap_files_; }
+    platform::pcap::Category pcap_category() const { return pcap_category_; }
+    std::size_t pcap_total_count() const { return pcap_all_files_.size(); }
     std::size_t pcap_cursor() const { return pcap_cursor_; }
     bool pcap_details() const { return pcap_details_; }
     const auto& pcap_message() const { return pcap_message_; }
@@ -926,6 +929,8 @@ private:
         std::make_shared<platform::recon::ImportProgress>()};
     platform::pcap::Capture pcap_capture_;
     std::vector<platform::pcap::FileInfo> pcap_files_;
+    std::vector<platform::pcap::FileInfo> pcap_all_files_;
+    platform::pcap::Category pcap_category_{platform::pcap::Category::All};
     std::size_t pcap_cursor_{};
     bool pcap_details_{};
     std::string pcap_message_;

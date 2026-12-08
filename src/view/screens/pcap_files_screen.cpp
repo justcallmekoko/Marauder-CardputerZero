@@ -20,6 +20,37 @@ std::string size_label(std::uintmax_t bytes) {
     if (bytes >= 1024) return std::to_string(bytes / 1024) + " KiB";
     return std::to_string(bytes) + " B";
 }
+const char* category_label(platform::pcap::Category category) {
+    using C = platform::pcap::Category;
+    switch (category) {
+        case C::All: return "All";
+        case C::Handshake: return "Handshakes";
+        case C::AccessPoint: return "Access points";
+        case C::Station: return "Stations";
+        case C::Raw: return "Raw";
+        case C::Other: return "Other";
+    }
+    return "Other";
+}
+const char* type_tag(platform::pcap::Category category) {
+    using C = platform::pcap::Category;
+    switch (category) {
+        case C::Handshake: return "HS";
+        case C::AccessPoint: return "AP";
+        case C::Station: return "STA";
+        case C::Raw: return "RAW";
+        default: return "OTHER";
+    }
+}
+const char* handshake_label(platform::pcap::HandshakeStatus status) {
+    using H = platform::pcap::HandshakeStatus;
+    switch (status) {
+        case H::Complete: return "4-WAY COMPLETE";
+        case H::NotSeen: return "NOT CONFIRMED";
+        case H::Unverified: return "UNVERIFIED";
+        default: return "";
+    }
+}
 }
 
 PcapFilesScreen::PcapFilesScreen(viewmodel::BaseViewModel& model, app::AssetManager& assets)
@@ -242,12 +273,16 @@ void PcapFilesScreen::render() {
         return;
     }
     const auto& files = view_model().pcap_files();
+    const auto category = view_model().pcap_category();
     lv_obj_set_pos(message_, 9, 25);
     lv_label_set_long_mode(message_, LV_LABEL_LONG_WRAP);
     const auto cursor = view_model().pcap_cursor();
     const bool details = view_model().pcap_details() && cursor < files.size();
-    lv_label_set_text(title_, details ? "Capture details" : "Saved captures");
-    const auto count = std::to_string(files.size()) + " files";
+    const auto title = details ? std::string("Capture details") :
+        std::string("Captures / ") + category_label(category);
+    lv_label_set_text(title_, title.c_str());
+    const auto count = std::to_string(files.size()) + "/" +
+        std::to_string(view_model().pcap_total_count());
     lv_label_set_text(count_, count.c_str());
     lv_obj_set_style_text_color(title_, colors.text, 0);
     lv_obj_set_style_text_color(count_, colors.error, 0);
@@ -255,12 +290,19 @@ void PcapFilesScreen::render() {
     else lv_obj_add_flag(message_, LV_OBJ_FLAG_HIDDEN);
     if (details) {
         const auto& item = files[cursor];
-        const auto text = view_model().screen_capture_name(item.name) + "\n\nSize  " + size_label(item.bytes) +
-            "\nSaved  " + item.modified + "\nFolder  ~/Documents/Marauder/pcap" +
+        const auto text = view_model().screen_capture_name(item.name) + "\nType  " +
+            category_label(item.category) +
+            (item.category == platform::pcap::Category::Handshake ?
+                std::string("  |  ") + handshake_label(item.handshake) : "") +
+            "\nSize  " + size_label(item.bytes) + "  |  Saved  " + item.modified +
+            "\nFolder  ~/Documents/Marauder/pcap" +
             "\nUSB  /Marauder/pcap (choose conflict rule)";
         lv_label_set_text(message_, text.c_str());
     } else if (files.empty()) {
-        lv_label_set_text(message_, "No PCAP captures saved yet.\nSelect a monitor adapter and press P to record.");
+        const auto empty = category == platform::pcap::Category::All ?
+            "No PCAP captures saved yet.\nSelect a monitor adapter and press P to record." :
+            std::string("No captures in ") + category_label(category) + ".";
+        lv_label_set_text(message_, empty.c_str());
     } else {
         const auto message = view_model().screen_capture_name(view_model().pcap_message());
         lv_label_set_text(message_, message.c_str());
@@ -275,15 +317,23 @@ void PcapFilesScreen::render() {
         lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
         const bool focus = index == cursor;
         lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
-        lv_obj_set_style_border_color(row.box, focus ? colors.error : colors.border, 0);
+        const auto accent = files[index].handshake == platform::pcap::HandshakeStatus::Complete ? colors.success :
+            files[index].category == platform::pcap::Category::Handshake ? colors.info : colors.error;
+        lv_obj_set_style_border_color(row.box, focus ? accent : colors.border, 0);
         const auto name = view_model().screen_capture_name(files[index].name);
         lv_label_set_text(row.name, name.c_str());
-        const auto meta = files[index].modified + "    " + size_label(files[index].bytes);
+        const auto meta = std::string(type_tag(files[index].category)) +
+            (files[index].category == platform::pcap::Category::Handshake ?
+                std::string("  ") + handshake_label(files[index].handshake) : "") +
+            "  " + (files[index].modified.size() > 5 ? files[index].modified.substr(5) : files[index].modified) +
+            "  " + size_label(files[index].bytes);
         lv_label_set_text(row.meta, meta.c_str());
         lv_obj_set_style_text_color(row.name, colors.text, 0);
-        lv_obj_set_style_text_color(row.meta, focus ? colors.error : colors.text_disabled, 0);
+        lv_obj_set_style_text_color(row.meta,
+            files[index].handshake == platform::pcap::HandshakeStatus::Complete ? colors.success :
+            focus ? accent : colors.text_disabled, 0);
     }
     set_key_guide(details ? "E Export  A All  DEL Remove  Esc List" :
-                            "F/X Files  E Export  A All  DEL Remove  P Rec");
+                            "Z/C Type  F/X Files  Enter Info  I Keys");
 }
 } // namespace screen

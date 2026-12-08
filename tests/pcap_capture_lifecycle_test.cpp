@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "pcap_capture.h"
+#include <algorithm>
 #include <cassert>
 #include <array>
 #include <atomic>
@@ -9,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <thread>
+#include <utility>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -76,6 +78,8 @@ int main() {
         close(sockets[0]);
         if (!failure) {
             assert(result.ok && !result.path.empty() && std::filesystem::exists(result.path));
+            const auto files = platform::pcap::list_files();
+            assert(files.size() == 1 && files[0].category == platform::pcap::Category::Raw);
             assert(!std::filesystem::exists(result.path + ".part"));
             std::filesystem::remove(result.path);
         } else {
@@ -87,6 +91,27 @@ int main() {
         }
     };
     run(nullptr);
+    {
+        const std::array<std::pair<const char*, platform::pcap::Category>, 3> samples{{
+            {"ap_102030405060_test.pcap", platform::pcap::Category::AccessPoint},
+            {"station_223344556677_test.pcap", platform::pcap::Category::Station},
+            {"imported_test.pcap", platform::pcap::Category::Other},
+        }};
+        for (const auto& sample : samples) {
+            const auto path = capture_root / sample.first;
+            platform::pcap::Writer writer;
+            assert(writer.open(path) && writer.close());
+        }
+        const auto files = platform::pcap::list_files();
+        assert(files.size() == samples.size());
+        for (const auto& sample : samples) {
+            const auto found = std::find_if(files.begin(), files.end(), [&](const auto& file) {
+                return file.name == sample.first;
+            });
+            assert(found != files.end() && found->category == sample.second);
+            std::filesystem::remove(capture_root / sample.first);
+        }
+    }
     {
         int sockets[2]{};
         assert(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sockets) == 0);
@@ -133,8 +158,16 @@ int main() {
         assert(!capture.switch_handshake_target("22:33:44:55:66:77"));
         assert(capture.target_epoch() == completion_epoch);
         const auto result = capture.finalize();
-        assert(result.ok && result.path == path && result.frames == 6);
-        std::filesystem::remove(result.path); close(sockets[0]);
+        assert(result.ok && result.path != path && result.frames == 6);
+        assert(std::filesystem::path(result.path).filename().string().rfind("handshake_complete_", 0) == 0);
+        const auto legacy = capture_root / "handshake_102030405060_legacy.pcap";
+        std::filesystem::copy_file(result.path, legacy);
+        const auto files = platform::pcap::list_files();
+        assert(files.size() == 2);
+        for (const auto& file : files)
+            assert(file.category == platform::pcap::Category::Handshake &&
+                   file.handshake == platform::pcap::HandshakeStatus::Complete);
+        std::filesystem::remove(legacy); std::filesystem::remove(result.path); close(sockets[0]);
     }
     {
         int sockets[2]{};
@@ -163,6 +196,25 @@ int main() {
         assert(!capture.switch_handshake_target("32:43:54:65:76:87"));
         const auto result = capture.finalize();
         assert(result.ok && result.frames == 6);
+        assert(std::filesystem::path(result.path).filename().string().rfind("handshake_complete_", 0) == 0);
+        std::filesystem::remove(result.path); close(sockets[0]);
+    }
+    {
+        int sockets[2]{};
+        assert(socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        const std::array<uint8_t, 6> ap{{0x10,0x20,0x30,0x40,0x50,0x60}};
+        const std::array<uint8_t, 6> station{{0x22,0x33,0x44,0x55,0x66,0x77}};
+        platform::pcap::Capture capture;
+        assert(capture.start(sockets[1], 0, {platform::pcap::Scope::Handshake,
+            "10:20:30:40:50:60", 2412, "22:33:44:55:66:77"}).empty());
+        const auto m1 = key_frame(ap, station, 0x008A, true, 5);
+        assert(write(sockets[0], m1.data(), m1.size()) == static_cast<ssize_t>(m1.size()));
+        usleep(200000);
+        const auto result = capture.finalize();
+        assert(result.ok && !capture.handshake_complete());
+        const auto files = platform::pcap::list_files();
+        assert(files.size() == 1 && files[0].category == platform::pcap::Category::Handshake &&
+               files[0].handshake == platform::pcap::HandshakeStatus::NotSeen);
         std::filesystem::remove(result.path); close(sockets[0]);
     }
     {

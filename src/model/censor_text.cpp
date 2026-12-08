@@ -62,7 +62,10 @@ std::string coordinate(const std::string& value) {
 
 std::string capture_name(const std::string& value) {
     std::string result = value;
-    const auto prefix = result.find("ap_") != std::string::npos ? result.find("ap_") + 3 :
+    const auto prefix = result.find("handshake_complete_") != std::string::npos ?
+        result.find("handshake_complete_") + 19 :
+        result.find("handshake_") != std::string::npos ? result.find("handshake_") + 10 :
+        result.find("ap_") != std::string::npos ? result.find("ap_") + 3 :
         result.find("station_") != std::string::npos ? result.find("station_") + 8 : std::string::npos;
     if (prefix == std::string::npos || result.size() < prefix + 13 || result[prefix + 12] != '_') return result;
     for (std::size_t i = prefix + 4; i < prefix + 12; ++i)
