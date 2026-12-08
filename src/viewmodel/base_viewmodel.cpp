@@ -4749,6 +4749,10 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     const auto priority = model_.wardrive_priority();
     const auto mode = model_.wardrive_mode();
     const auto link_id = model_.wardrive_link_id();
+    // Pager's legacy record ACK window is only 150 ms. Drain the UI-owned GPS
+    // log queue sooner while a Core link is possible.
+    if (wifi_scan_timer_ && mode != model::WardriveMode::Local)
+        lv_timer_set_period(wifi_scan_timer_, 40);
     try {
         wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions,
                                          all_idle, dwell, priority, mode, link_id] {
@@ -4986,7 +4990,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             ready.push_back({radio.capture, POLLIN, 0});
         }
         if (ready.empty()) break;
-        const int status = poll(ready.data(), ready.size(), 100);
+        const int status = poll(ready.data(), ready.size(), core ? 25 : 100);
         if (status < 0) { if (errno == EINTR) continue; break; }
         if (status == 0) continue;
         bool lost_radio = false;
@@ -5254,6 +5258,7 @@ void BaseViewModel::restart_wifi_scan() {
 void BaseViewModel::stop_wifi_capture() {
     wifi_capture_stop_ = true;
     if (wifi_scan_thread_.joinable()) wifi_scan_thread_.join();
+    if (wifi_scan_timer_) lv_timer_set_period(wifi_scan_timer_, 100);
     if (wifi_hop_job_.valid()) {
         wifi_hop_job_.wait();
         wifi_hop_job_ = {}; // A later scan must not consume this session's tune result.
