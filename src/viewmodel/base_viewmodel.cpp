@@ -2760,6 +2760,7 @@ void BaseViewModel::pcap_show_export_devices(bool all) {
     if (pcap_export_files_.empty()) { pcap_message_ = "No captures to export"; return; }
     pcap_export_all_ = all;
     pcap_export_conflict_ = platform::portal::PcapConflict::Skip;
+    pcap_export_return_view_ = pcap_view_;
     pcap_view_ = PcapView::Devices;
     pcap_details_ = false;
     pcap_device_cursor_ = 0;
@@ -2860,7 +2861,7 @@ void BaseViewModel::pcap_export_activate() {
 void BaseViewModel::pcap_export_back() {
     if (pcap_export_job_.valid()) { pcap_cancel_export(); return; }
     if (pcap_mount_job_.valid() || pcap_devices_job_.valid()) return;
-    pcap_view_ = PcapView::Files;
+    pcap_view_ = pcap_export_return_view_;
     pcap_message_.clear();
     pcap_export_result_visible_ = false;
     pcap_files_generation_.set(pcap_files_generation_.value() + 1);

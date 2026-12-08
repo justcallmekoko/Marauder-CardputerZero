@@ -939,6 +939,7 @@ private:
     bool pcap_details_{};
     std::string pcap_message_;
     PcapView pcap_view_{PcapView::Categories};
+    PcapView pcap_export_return_view_{PcapView::Files};
     std::vector<platform::portal::UsbMount> pcap_devices_;
     std::size_t pcap_device_cursor_{};
     std::vector<platform::pcap::FileInfo> pcap_export_files_;
