@@ -368,7 +368,8 @@ std::string MonitorSession::handshake_deauthenticate(const std::string& bssid,
     };
     lower(ap); lower(station);
     if (!platform::wireless::valid_unicast_mac(ap) ||
-        !platform::wireless::valid_unicast_mac(station) || rounds < 1 || rounds > 3)
+        (station != "ff:ff:ff:ff:ff:ff" && !platform::wireless::valid_unicast_mac(station)) ||
+        rounds < 1 || rounds > 3)
         return "Invalid deauth request";
     const auto command = "HANDSHAKE_DEAUTH " + ap + " " + station + " " +
                          std::to_string(rounds) + "\n";

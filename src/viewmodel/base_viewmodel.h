@@ -614,6 +614,11 @@ public:
     bool deauth_sent() const { return deauth_sent_; }
     bool deauth_running() const { return attack_kind_ == AttackKind::Deauth && attack_active(); }
     const auto& handshake_targets() const { return handshake_targets_; }
+    const auto& handshake_selected() const { return handshake_selected_; }
+    std::size_t handshake_selected_count() const {
+        return static_cast<std::size_t>(std::count(handshake_selected_.begin(), handshake_selected_.end(), true));
+    }
+    bool handshake_broadcast() const { return handshake_station_ == "ff:ff:ff:ff:ff:ff"; }
     std::size_t handshake_cursor() const { return handshake_cursor_; }
     const auto& handshake_message() const { return handshake_message_; }
     const auto& handshake_ap_ssid() const { return handshake_ap_ssid_; }
@@ -623,7 +628,7 @@ public:
     const auto& handshake_station_vendor() const { return handshake_station_vendor_; }
     const auto& handshake_station_evidence() const { return handshake_station_evidence_; }
     std::size_t handshake_target_ordinal() const { return handshake_active_index_ + 1; }
-    std::size_t handshake_target_total() const { return handshake_targets_.size(); }
+    std::size_t handshake_target_total() const { return handshake_session_targets_.size(); }
     const auto& handshake_completed_station() const { return handshake_completed_station_; }
     platform::pcap::HandshakeTargetSummary handshake_target_summary() const {
         return pcap_capture_.handshake_target_summary();
@@ -715,7 +720,7 @@ private:
     void prepare_deauth(platform::wireless::DeauthScope scope, std::size_t station = static_cast<std::size_t>(-1));
     void execute_deauth();
     void open_handshake_targets();
-    void prepare_handshake(std::size_t station);
+    void prepare_handshake(bool broadcast);
     void execute_handshake();
     void request_handshake_switch(int direction);
     void apply_handshake_switch();
@@ -1064,6 +1069,8 @@ private:
     bool deauth_entry_{};
     bool deauth_from_station_{};
     std::vector<platform::wireless::WifiNetwork::Client> handshake_targets_;
+    std::vector<bool> handshake_selected_;
+    std::vector<platform::wireless::WifiNetwork::Client> handshake_session_targets_;
     std::size_t handshake_cursor_{};
     std::string handshake_message_, handshake_ap_ssid_, handshake_ap_bssid_, handshake_ap_security_;
     std::string handshake_station_, handshake_station_vendor_, handshake_station_evidence_;

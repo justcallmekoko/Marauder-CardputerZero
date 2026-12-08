@@ -79,13 +79,13 @@ assert '{title_, channel_, builder_, count_, message_}' in mode25
 assert 'for (auto& row : rows_) lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN)' in mode25
 assert 'render_handshake_dashboard()' in mode25 and 'return;' in mode25
 for guide in ('Enter Back  Esc AP', 'Press Enter to re-arm • Esc Stop',
-              'F/X Station  Esc Stop', 'Enter Start  Esc Target'):
+              'F/X Focus  Esc Stop', 'Enter Start  Esc Target'):
     assert guide in mode25
 assert 'accepted total ' in vm and 'over-air delivery unverified' in vm
 assert 'DEAUTH PAUSED • CAPTURING' in vm
 assert 'Press Enter to re-arm • Esc Stop' in vm and 'Press Enter to re-arm • Esc Stop' in screen
 assert 'AttackState::WaitingRearm' in vm and 'AttackState::Rearming' in vm
-assert 'broadcast is not permitted' in screen
+assert 'Broadcast to all clients' in screen and 'Use selected stations' in screen
 assert 'handshake_' in pcap and 'HandshakePacket::Beacon' in pcap and 'HandshakePacket::Eapol' in pcap
 assert 'static constexpr uint8_t llc[8]{0xaa,0xaa,0x03,0,0,0,0x88,0x8e}' in pcap
 assert 'subtype != 0 && subtype != 8' in pcap and 'payload_offset += 2' in pcap
@@ -122,7 +122,7 @@ decision = pcap[pcap.index('HandshakeDecision handshake_decision'):pcap.index('s
 assert 'elapsed_seconds >= limit_seconds' not in decision
 assert 'retrying cleanup' in vm and 'quit_after_attack_' in header
 
-assert 'F/X Station  Esc Stop' in screen
+assert 'F/X Focus  Esc Stop' in screen
 assert 'handshake_target_ordinal()' in screen and 'handshake_target_total()' in screen
 assert 'const auto target_summary = vm.handshake_target_summary()' in screen
 assert 'TARGET ' in screen and 'handshake_target_total() > 1' in screen
@@ -135,7 +135,7 @@ assert "handshake_switch_pending_ = false;\n    attack_state_ = AttackState::Sto
 assert 'seen_stations.insert(target.mac).second' in vm and 'valid_unicast_mac(target.mac)' in vm
 
 switch_action = vm[vm.index('void BaseViewModel::request_handshake_switch'):vm.index('void BaseViewModel::apply_handshake_switch')]
-assert 'if (handshake_targets_.size() <= 1) return;' in switch_action
+assert 'if (handshake_session_targets_.size() <= 1) return;' in switch_action
 assert 'AttackState::WaitingRearm' in switch_action
 assert 'handshake_switch_pending_ ? handshake_pending_index_ : handshake_active_index_' in switch_action
 assert 'attack_state_ == AttackState::WaitingRearm && !attack_job_.valid()' in switch_action
@@ -144,7 +144,7 @@ apply_switch = vm[vm.index('void BaseViewModel::apply_handshake_switch'):vm.inde
 for forbidden_reset in ('attack_started_tick_ =', 'attack_granted_seconds_ =',
                         'attack_granted_frames_ =', 'attack_accepted_ =', 'pcap_capture_.start'):
     assert forbidden_reset not in apply_switch
-assert 'attack_deauth_targets_ = {target.mac}' in apply_switch
+assert 'attack_target_index_ = target_index' in apply_switch
 assert 'handshake_station_evidence_' in apply_switch
 assert 'session->begin_attack' not in apply_switch and 'pcap_capture_.start' not in apply_switch
 burst_result = vm[vm.index('} else if (result.task == AttackTask::Burst)'):vm.index('} else if (result.task == AttackTask::End)')]

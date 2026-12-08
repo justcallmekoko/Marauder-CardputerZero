@@ -392,8 +392,6 @@ def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, r
                     try:
                         canonical = request.replace(b"HANDSHAKE_DEAUTH", b"DEAUTH", 1)
                         bssid, target, rounds, expected = parse_deauth_request(canonical, HANDSHAKE_FRAMES)
-                        if target == b"ff:ff:ff:ff:ff:ff":
-                            raise ValueError("Invalid handshake target")
                         if not re.search(r"^\s*type monitor$", run(IW, "dev", name, "info"), re.M):
                             raise ValueError("Monitor mode required")
                         limiter.charge(expected, "handshake_deauth")

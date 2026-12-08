@@ -108,6 +108,11 @@ void test_all_commands_share_transport() {
                         return session.handshake_deauthenticate("02:00:00:00:00:01",
                                                                 "02:00:00:00:00:02", 3);
                     });
+    expect_exchange("HANDSHAKE_DEAUTH 02:00:00:00:00:01 ff:ff:ff:ff:ff:ff 3\n",
+                    "SENT 3\n", "SENT 3", [](auto& session) {
+                        return session.handshake_deauthenticate("02:00:00:00:00:01",
+                                                                "FF:FF:FF:FF:FF:FF", 3);
+                    });
     expect_exchange("CSA 02:00:00:00:00:01 2412 2437 100 1 74657374 3\n", "SENT 12\n", "SENT 12",
                     [](auto& session) { return session.channel_switch("02:00:00:00:00:01", "test", 2412, 2437, 100, 1, 3); });
 
