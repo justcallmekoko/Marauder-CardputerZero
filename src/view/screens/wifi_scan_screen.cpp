@@ -222,14 +222,16 @@ void WifiScanScreen::render_handshake_dashboard() {
     if (status.empty()) status = state == "REVIEW" ? "Enter starts capture" :
                                  state == "PAUSED" ? "Enter re-arms; Esc stops" :
                                  state == "CAPTURING" ? "Listening for handshake frames" : state;
-    const std::string status_line = summary.complete && !error ?
+    const std::string status_line = vm.handshake_broadcast() && state == "REVIEW" ?
+        "BROADCAST: ALL AP CLIENTS MAY DISCONNECT" : summary.complete && !error ?
         "AP COMPLETE " + vm.screen_mac(summary.completion_station) +
             "  PCAP " + std::to_string(summary.frames) :
         std::string(vm.handshake_broadcast() ? "BROADCAST  " : "TARGET ") +
             std::to_string(vm.handshake_target_ordinal()) + "/" +
             std::to_string(vm.handshake_target_total()) + "  " + pcap_name + "  |  " + status;
     lv_label_set_text(handshake_.status, status_line.c_str());
-    lv_obj_set_style_text_color(handshake_.status, colors.text, 0);
+    lv_obj_set_style_text_color(handshake_.status,
+        vm.handshake_broadcast() && state == "REVIEW" ? colors.warning : colors.text, 0);
 }
 
 void WifiScanScreen::render() {

@@ -86,6 +86,7 @@ assert 'DEAUTH PAUSED • CAPTURING' in vm
 assert 'Press Enter to re-arm • Esc Stop' in vm and 'Press Enter to re-arm • Esc Stop' in screen
 assert 'AttackState::WaitingRearm' in vm and 'AttackState::Rearming' in vm
 assert 'Broadcast to all clients' in screen and 'Use selected stations' in screen
+assert 'BROADCAST: ALL AP CLIENTS MAY DISCONNECT' in render_dashboard_source
 assert 'handshake_' in pcap and 'HandshakePacket::Beacon' in pcap and 'HandshakePacket::Eapol' in pcap
 assert 'static constexpr uint8_t llc[8]{0xaa,0xaa,0x03,0,0,0,0x88,0x8e}' in pcap
 assert 'subtype != 0 && subtype != 8' in pcap and 'payload_offset += 2' in pcap
