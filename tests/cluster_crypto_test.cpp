@@ -48,6 +48,15 @@ int main() {
            parsed.packet_number == 0x010203040506 &&
            std::equal(parsed.payload.begin(), parsed.payload.end(), std::begin(payload)));
 
+    // Independent AES-CCM vector with a v2 single-element ESP-NOW header.
+    auto v2_packet = packet;
+    const auto v2_crypt = hex_bytes(
+        "c57f884082d213ec0e3b562d7266710cacaba38b723537708e333a95363f7566");
+    std::copy(v2_crypt.begin(), v2_crypt.end(), v2_packet.begin() + 44);
+    assert(parse_air_frame(v2_packet.data(), v2_packet.size(), parsed, &key));
+    assert(parsed.payload.size() == sizeof(payload) &&
+           std::equal(parsed.payload.begin(), parsed.payload.end(), std::begin(payload)));
+
     packet.back() ^= 0x01;
     assert(!decrypt_secure_action(packet.data() + 12, packet.size() - 12, key, body));
     assert(body.empty());

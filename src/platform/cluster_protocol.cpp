@@ -104,7 +104,8 @@ bool parse_air_frame(const uint8_t* bytes, std::size_t length, AirFrame& frame,
         std::memcmp(body + 1, Oui, 3) != 0 || body[8] != 0xdd ||
         body[9] < 5 || body_length < 10u + body[9] ||
         std::memcmp(body + 10, Oui, 3) != 0 || body[13] != 4 ||
-        (body[14] & 0x0f) != 1) return false;
+        ((body[14] & 0x0f) != 1 &&
+         ((body[14] & 0x0f) != 2 || (body[14] & 0x10)))) return false;
     frame.payload.assign(body + 15, body + 10 + body[9]);
     return true;
 }

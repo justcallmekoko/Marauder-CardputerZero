@@ -29,6 +29,14 @@ int main() {
     assert(decoded.source == pager && decoded.destination == Broadcast);
     assert(decoded.payload.size() == request.size());
     assert(std::memcmp(decoded.payload.data(), request.data(), request.size()) == 0);
+    auto v2 = air;
+    v2[12 + 24 + 14] = 2; // ESP-NOW v2 single vendor element.
+    assert(parse_air_frame(v2.data(), v2.size(), decoded));
+    assert(decoded.source == pager && decoded.payload.size() == request.size());
+    v2[12 + 24 + 14] = 0x12; // Fragmented v2 data needs reassembly; reject it.
+    assert(!parse_air_frame(v2.data(), v2.size(), decoded));
+    v2[12 + 24 + 14] = 3;
+    assert(!parse_air_frame(v2.data(), v2.size(), decoded));
     auto invalid = air;
     invalid[36] = 0x00;
     assert(!parse_air_frame(invalid.data(), invalid.size(), decoded));

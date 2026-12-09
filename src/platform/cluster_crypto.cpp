@@ -122,7 +122,8 @@ bool decrypt_secure_action(const uint8_t* frame, std::size_t length,
     if (plain[0] != 0x7f || std::memcmp(plain.data() + 1, "\x18\xfe\x34", 3) != 0 ||
         plain[8] != 0xdd || plain[9] < 5 || size < 10u + plain[9] ||
         std::memcmp(plain.data() + 10, "\x18\xfe\x34", 3) != 0 ||
-        plain[13] != 4 || (plain[14] & 0x0f) != 1) return false;
+        plain[13] != 4 || ((plain[14] & 0x0f) != 1 &&
+                           ((plain[14] & 0x0f) != 2 || (plain[14] & 0x10)))) return false;
     plaintext_body = std::move(plain);
     return true;
 }
