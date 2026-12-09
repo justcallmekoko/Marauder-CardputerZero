@@ -51,6 +51,17 @@ int main() {
     assert(reply.type == LegacyType::RecordAck && reply.counter == 81 &&
            reply.text == "W6,5975");
 
+    const auto fast_text = make_legacy(LegacyType::Text, 82,
+        "AA:BB:CC:DD:EE:FE,Nearby AP,[OPEN],5,-61,W6");
+    core.receive(inbound(pager, core_mac, fast_text.data(), fast_text.size()), 106, true);
+    assert(core.take_outbound(output));
+    assert(parse_legacy(output.payload.data(), output.payload.size(), reply));
+    assert(reply.type == LegacyType::RecordAck && reply.counter == 82 &&
+           reply.text == "W6,5975");
+    assert(core.take_record(record));
+    core.complete(record.ticket, Delivery::Status::RejectedGps);
+    assert(!core.take_outbound(output)); // A later storage outcome cannot double ACK.
+
     ClusterControl::Capability capability{0x8877665544332211ULL, 123, true};
     uint8_t capability_wire[ClusterControl::CapabilitySize]{};
     assert(ClusterControl::encodeCapability(capability, capability_wire, sizeof(capability_wire)));

@@ -4785,6 +4785,8 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     const auto dwell = model_.wardrive_dwell_ms();
     const auto priority = model_.wardrive_priority();
     const auto link_id = model_.wardrive_link_id();
+    const bool fast_legacy_ack = std::none_of(model_.geofences().begin(),
+        model_.geofences().end(), [](const auto& fence) { return fence.enabled; });
     const auto packet_number_path = model::cluster_packet_number_path();
     std::vector<platform::cluster::DurableReceipt> restored_receipts;
     if (mode != model::WardriveMode::Local && !cluster_receipts_.open(restored_receipts))
@@ -4796,10 +4798,10 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
     try {
         wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions,
                                          all_idle, dwell, priority, mode, link_id,
-                                         encrypt_c5, lmk, packet_number_path,
+                                         encrypt_c5, fast_legacy_ack, lmk, packet_number_path,
                                          restored_receipts = std::move(restored_receipts)] {
             run_wardrive_capture(adapters, selected, active_sessions, all_idle, dwell,
-                                 priority, mode, link_id, encrypt_c5, lmk,
+                                 priority, mode, link_id, encrypt_c5, fast_legacy_ack, lmk,
                                  packet_number_path, restored_receipts);
         });
     } catch (const std::system_error&) {
@@ -4814,7 +4816,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                                           std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
                                           bool all_idle, unsigned dwell_ms, unsigned priority,
                                           model::WardriveMode mode, std::string link_id,
-                                          bool encrypt_c5, platform::cluster::Lmk lmk,
+                                          bool encrypt_c5, bool fast_legacy_ack,
+                                          platform::cluster::Lmk lmk,
                                           std::string packet_number_path,
                                           std::vector<platform::cluster::DurableReceipt> restored_receipts) {
 #if defined(__linux__) && !USE_DESKTOP
@@ -5090,7 +5093,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                             encrypt_c5 ? &lmk : nullptr)) {
                         const auto tick = static_cast<uint32_t>(
                             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count() + 1);
-                        core->receive(frame, tick);
+                        core->receive(frame, tick, fast_legacy_ack);
                     }
                 }
                 continue;

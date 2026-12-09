@@ -136,7 +136,7 @@ void Core::assign(Node& node, uint32_t now) {
     }
 }
 
-void Core::receive(const AirFrame& frame, uint32_t now) {
+void Core::receive(const AirFrame& frame, uint32_t now, bool fast_legacy_ack) {
     if (frame.source == mac_ || (frame.destination != mac_ && frame.destination != Broadcast) ||
         frame.payload.size() < 5 || std::memcmp(frame.payload.data(), "ENOW", 4)) return;
     const auto* data = frame.payload.data();
@@ -233,8 +233,15 @@ void Core::receive(const AirFrame& frame, uint32_t now) {
         const auto type_label = observation.kind == Kind::Wifi6 ? "W6" :
                                 observation.kind == Kind::Ble ? "B" : "W";
         const auto frequency = frequency_mhz(observation.kind, observation.channel);
-        awaiting_legacy_.emplace(ticket, LegacyReceipt{frame.source, legacy.counter,
-                                                        type_label, frequency});
+        if (fast_legacy_ack && !encryption_) {
+            // The plaintext Pager protocol confirms parsing, not durable storage.
+            // Match the C5 Core's receipt timing when no geofence can suppress it.
+            send_legacy(frame.source, LegacyType::RecordAck, legacy.counter,
+                        std::string(type_label) + "," + std::to_string(frequency));
+        } else {
+            awaiting_legacy_.emplace(ticket, LegacyReceipt{frame.source, legacy.counter,
+                                                            type_label, frequency});
+        }
         records_.push_back({std::move(observation), legacy.text, ticket});
         if (auto* node = find(frame.source)) ++node->observations;
     }

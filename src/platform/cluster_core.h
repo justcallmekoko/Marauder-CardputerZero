@@ -38,7 +38,8 @@ struct NodeView {
 class Core {
 public:
     Core(Mac mac, uint64_t session, bool encryption = false);
-    void receive(const AirFrame& frame, uint32_t now_ms);
+    void receive(const AirFrame& frame, uint32_t now_ms,
+                 bool fast_legacy_ack = false);
     void service(uint32_t now_ms);
     bool take_outbound(Outbound& frame);
     bool take_record(PendingRecord& record);

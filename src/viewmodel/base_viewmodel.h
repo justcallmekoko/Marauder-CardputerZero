@@ -773,7 +773,8 @@ private:
                               std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
                               bool all_idle, unsigned dwell_ms, unsigned priority,
                               model::WardriveMode mode, std::string link_id,
-                              bool encrypt_c5, platform::cluster::Lmk lmk,
+                              bool encrypt_c5, bool fast_legacy_ack,
+                              platform::cluster::Lmk lmk,
                               std::string packet_number_path,
                               std::vector<platform::cluster::DurableReceipt> restored_receipts);
     void process_cluster_records();
