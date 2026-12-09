@@ -452,7 +452,31 @@ void GpsToolScreen::render() {
                     (repeats ? "  priority" : "");
                 lv_label_set_text(assignment_meta_, meta.c_str());
                 const auto blocks = wardrive_channel_blocks(std::move(scheduled));
-                lv_label_set_text(assignment_channels_, blocks.c_str());
+                if (assignment.role == "C5 NODE" && !unique.empty()) {
+                    const auto band_span = [&](bool five_ghz) {
+                        std::vector<unsigned> band;
+                        for (const auto mhz : unique)
+                            if ((mhz >= 5000) == five_ghz) band.push_back(mhz);
+                        if (band.empty()) return std::string{};
+                        const auto first = wardrive_channel_label(band.front());
+                        const auto last = wardrive_channel_label(band.back());
+                        return std::string(five_ghz ? "5G " : "2.4G ") + first +
+                            (first == last ? "" : ".." + last) +
+                            " (" + std::to_string(band.size()) + ")";
+                    };
+                    auto coverage = band_span(false);
+                    const auto five_ghz = band_span(true);
+                    if (!coverage.empty() && !five_ghz.empty()) coverage += "  ";
+                    coverage += five_ghz;
+                    const auto summary = "FULL PLAN  " + std::to_string(unique.size()) +
+                        "/" + std::to_string(platform::cluster::scan_channels().size()) +
+                        " channels\n" + coverage + "\nDetail " +
+                        std::to_string(page + 1) + "/" + std::to_string(pages) +
+                        "  " + blocks;
+                    lv_label_set_text(assignment_channels_, summary.c_str());
+                } else {
+                    lv_label_set_text(assignment_channels_, blocks.c_str());
+                }
             }
         }
     } else if (track) detail = std::to_string(vm.gps_record_count()) + " positions saved";

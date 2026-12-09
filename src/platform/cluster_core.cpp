@@ -156,12 +156,22 @@ void Core::receive(const AirFrame& frame, uint32_t now, bool fast_legacy_ack) {
         ClusterControl::Message applied;
         auto* node = find(frame.source);
         if (node && ClusterControl::decode(data, length, applied) &&
-            node->retry.acknowledge(applied, now)) node->applied = true;
+            node->retry.acknowledge(applied, now)) {
+            node->applied = true;
+            node->last_seen = now;
+            node->rssi = frame.rssi;
+        }
         return;
     }
     if (type == Delivery::Observation) {
         Delivery::Frame delivery;
         if (!Delivery::decode(data, length, delivery) || delivery.type != Delivery::Observation) return;
+        // A valid frame from an already joined node proves the link is alive,
+        // including when its next heartbeat is lost during channel scanning.
+        if (auto* node = find(frame.source); node && node->active) {
+            node->last_seen = now;
+            node->rssi = frame.rssi;
+        }
         const auto old = std::find_if(receipts_.begin(), receipts_.end(), [&](const auto& receipt) {
             return receipt.source == frame.source && Delivery::sameRecord(receipt.id, delivery.id);
         });
@@ -227,6 +237,10 @@ void Core::receive(const AirFrame& frame, uint32_t now, bool fast_legacy_ack) {
         Observation observation;
         if (!parse_observation(reinterpret_cast<const uint8_t*>(legacy.text.data()),
                                legacy.text.size(), observation)) return;
+        if (auto* node = find(frame.source); node && node->active) {
+            node->last_seen = now;
+            node->rssi = frame.rssi;
+        }
         observation.source = frame.source;
         observation.legacy_counter = legacy.counter;
         const auto ticket = next_ticket_++;

@@ -192,4 +192,43 @@ int main() {
 
     core.service(21000);
     assert(core.active_nodes() == 1); // Pager uses the legacy 60 second liveness window.
+
+    // A busy C5 can spend longer than one heartbeat interval scanning away
+    // from channel 6. A valid observation proves it is still present.
+    Core busy_core(core_mac, 0x3000);
+    busy_core.receive(inbound(node_mac, Broadcast, modern_request.data(),
+                              modern_request.size()), 100);
+    busy_core.receive(inbound(node_mac, core_mac, heartbeat.data(), heartbeat.size()), 200);
+    assert(busy_core.active_nodes() == 1);
+    busy_core.receive(inbound(node_mac, core_mac, wire, retry_size), 19000);
+    busy_core.service(20500);
+    assert(busy_core.active_nodes() == 1);
+    busy_core.service(40001);
+    assert(busy_core.active_nodes() == 0);
+
+    // Four C5 nodes must cover the entire shared 2.4/5 GHz scan table once.
+    Core coverage_core(core_mac, 0x4000);
+    for (uint8_t index = 0; index < 4; ++index) {
+        Mac peer = node_mac;
+        peer[5] = index;
+        ClusterControl::Capability peer_capability{capability.nodeSession + index + 1,
+                                                    capability.request + index + 1, true};
+        uint8_t peer_wire[ClusterControl::CapabilitySize]{};
+        assert(ClusterControl::encodeCapability(peer_capability, peer_wire, sizeof(peer_wire)));
+        const auto peer_text = std::string(reinterpret_cast<const char*>(peer_wire), sizeof(peer_wire));
+        const auto peer_request = make_legacy(LegacyType::CoreRequest, 0, peer_text);
+        const auto peer_heartbeat = make_legacy(LegacyType::Heartbeat, 1, peer_text);
+        coverage_core.receive(inbound(peer, Broadcast, peer_request.data(), peer_request.size()),
+                              100 + index);
+        coverage_core.receive(inbound(peer, core_mac, peer_heartbeat.data(), peer_heartbeat.size()),
+                              200 + index);
+    }
+    const auto coverage_nodes = coverage_core.nodes(300);
+    assert(coverage_nodes.size() == 4);
+    std::array<unsigned, 40> coverage{};
+    for (const auto& node : coverage_nodes) {
+        assert(node.last >= node.first && node.last - node.first + 1 == 10);
+        for (unsigned channel = node.first; channel <= node.last; ++channel) ++coverage[channel];
+    }
+    for (const auto count : coverage) assert(count == 1);
 }
