@@ -440,12 +440,13 @@ void GpsToolScreen::render() {
                     if (std::find(visible.begin(), visible.end(), mhz) != visible.end()) scheduled.push_back(mhz);
                 const auto meta = "Radio " + std::to_string(index + 1) + "/" +
                     std::to_string(assignments.size()) + "  " +
-                    (assignment.role == "LOCAL" ?
+                    (assignment.role == "CORE LINK" ?
+                        ("CH6 " + assignment.product + "  " + vm.screen_mac(assignment.state)) :
+                     assignment.role == "LOCAL" ?
                         (assignment.product.empty() ? std::string("LOCAL") : assignment.product) :
                         assignment.state + (assignment.rssi > -128 ?
                             " " + std::to_string(assignment.rssi) + "dBm" : "") +
-                        (assignment.role == "CORE LINK" ? "" :
-                            " " + std::to_string(assignment.observations) + " seen")) +
+                        " " + std::to_string(assignment.observations) + " seen") +
                     (pages > 1 ? "  " + std::to_string(page + 1) + "/" +
                                  std::to_string(pages) : "") +
                     (repeats ? "  priority" : "");

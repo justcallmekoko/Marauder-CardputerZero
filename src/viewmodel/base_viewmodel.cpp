@@ -2470,11 +2470,11 @@ std::vector<BaseViewModel::WardriveRadioAssignment> BaseViewModel::wardrive_radi
     }
     std::lock_guard<std::mutex> lock(cluster_mutex_);
     if (!cluster_link_name_.empty())
-        result.push_back({cluster_link_name_, "ESP-NOW on channel 6",
-                          {platform::cluster::ControlFrequencyMHz}, "CORE LINK",
+        result.push_back({cluster_link_name_,
                           cluster_link_active_ ?
-                              (model_.cluster_encryption() ? "CH6 / ENCRYPTED" : "CH6 / LISTEN") :
-                              "OFFLINE"});
+                              (model_.cluster_encryption() ? "ENC" : "LISTEN") : "OFFLINE",
+                          {platform::cluster::ControlFrequencyMHz}, "CORE LINK",
+                          cluster_link_mac_});
     static constexpr unsigned psc[] = {5, 21, 37, 53, 69, 85, 101, 117,
                                        133, 149, 165, 181, 197, 213, 229};
     for (const auto& node : cluster_nodes_) {
@@ -4765,6 +4765,7 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
         incoming_cluster_records_.clear();
         cluster_completions_.clear();
         cluster_link_name_.clear();
+        cluster_link_mac_.clear();
         cluster_link_error_.clear();
     }
     cluster_link_active_ = false;
@@ -4902,6 +4903,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             {
                 std::lock_guard<std::mutex> lock(cluster_mutex_);
                 cluster_link_name_ = link.interface_name;
+                cluster_link_mac_ = platform::cluster::mac_string(mac);
             }
             break;
         }

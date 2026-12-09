@@ -880,7 +880,7 @@ private:
     std::vector<platform::cluster::NodeView> cluster_nodes_;
     std::vector<platform::cluster::PendingRecord> incoming_cluster_records_;
     std::deque<std::pair<uint64_t, Delivery::Status>> cluster_completions_;
-    std::string cluster_link_name_, cluster_link_error_;
+    std::string cluster_link_name_, cluster_link_mac_, cluster_link_error_;
     std::atomic<bool> cluster_link_active_{false};
     platform::cluster::ReceiptStore cluster_receipts_;
     std::string gps_id_, radio_session_;
