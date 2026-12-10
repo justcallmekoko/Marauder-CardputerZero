@@ -350,6 +350,7 @@ void BaseModel::toggle_page() {
         case AppPage::WifiChannels:
         case AppPage::Pwnagotchi:
         case AppPage::BluetoothActivity:
+        case AppPage::BluetoothAttack:
         case AppPage::EvilPortal:
         case AppPage::PortalCredentials:
         case AppPage::RadioSetup:

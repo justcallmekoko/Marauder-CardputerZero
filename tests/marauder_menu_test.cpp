@@ -143,7 +143,13 @@ int main() {
     menu.back();
     select_index(menu, 2);
     menu.activate();
-    if (menu.item_count() != 2 || menu.item(0).available || menu.item(1).available) return 54;
+    if (menu.item_count() != 2 || !menu.item(0).available || !menu.item(0).opens_submenu ||
+        menu.item(1).available) return 54;
+    menu.activate();
+    if (menu.item_count() != 1 || std::string(menu.title()) != "Bluetooth > Attacks > Advertisements" ||
+        menu.item(0).radio != model::RadioRequirement::Bluetooth ||
+        menu.activate() != MarauderMenuAction::OpenBluetoothSwiftPair) return 54;
+    menu.back();
     menu.back();
     select_index(menu, 3);
     menu.activate();
