@@ -1599,6 +1599,7 @@ void BaseViewModel::bluetooth_attack_enter() {
     if (bluetooth_attack_state_ == BluetoothAttackState::Starting ||
         bluetooth_attack_state_ == BluetoothAttackState::Running) {
         bluetooth_advertise_session_.stop();
+        bluetooth_attack_started_ = std::chrono::steady_clock::now();
         bluetooth_attack_state_ = BluetoothAttackState::Stopping;
         bluetooth_attack_status_ = "Stopping and unregistering";
         return;
@@ -1620,7 +1621,7 @@ void BaseViewModel::bluetooth_attack_enter() {
     }
     if (bluetooth_attack_state_ == BluetoothAttackState::Review) {
         bluetooth_attack_state_ = BluetoothAttackState::Armed;
-        bluetooth_attack_status_ = "Press Enter again to transmit for 10 seconds";
+        bluetooth_attack_status_ = "Press Enter again to transmit until stopped";
         return;
     }
     bluetooth_session_.stop();
@@ -1630,7 +1631,7 @@ void BaseViewModel::bluetooth_attack_enter() {
     platform::ble_attack::Generator generator(seed);
     const auto payload = generator.next(platform::ble_attack::Kind::SwiftPair);
     bluetooth_attack_name_.assign(payload.data.begin() + 7, payload.data.end());
-    if (!bluetooth_advertise_session_.start(radio->name, radio->id, bluetooth_attack_name_, 10)) {
+    if (!bluetooth_advertise_session_.start(radio->name, radio->id, bluetooth_attack_name_)) {
         bluetooth_attack_state_ = BluetoothAttackState::Error;
         bluetooth_attack_status_ = "Bluetooth advertiser unavailable";
         bluetooth_attack_name_.clear();
@@ -1638,7 +1639,7 @@ void BaseViewModel::bluetooth_attack_enter() {
     }
     bluetooth_attack_started_ = std::chrono::steady_clock::now();
     bluetooth_attack_state_ = BluetoothAttackState::Starting;
-    bluetooth_attack_status_ = "Registering bounded advertisement";
+    bluetooth_attack_status_ = "Registering advertisement";
 }
 
 void BaseViewModel::bluetooth_attack_back() {
@@ -1649,7 +1650,7 @@ void BaseViewModel::bluetooth_attack_back() {
 void BaseViewModel::update_bluetooth_attack() {
     if (!bluetooth_advertise_session_.active()) return;
     const auto message = bluetooth_advertise_session_.poll();
-    if (message == "Advertising") {
+    if (message == "Advertising" && bluetooth_attack_state_ == BluetoothAttackState::Starting) {
         bluetooth_attack_state_ = BluetoothAttackState::Running;
         bluetooth_attack_status_ = "Transmitting; Enter or Esc stops";
     } else if (message == "Finished") {
@@ -1662,8 +1663,9 @@ void BaseViewModel::update_bluetooth_attack() {
     if (!bluetooth_advertise_session_.active()) return;
     const auto elapsed = std::chrono::steady_clock::now() - bluetooth_attack_started_;
     const bool starting = bluetooth_attack_state_ == BluetoothAttackState::Starting;
-    const auto deadline = starting ? std::chrono::seconds(5) : std::chrono::seconds(12);
-    if (elapsed > deadline) {
+    const bool stopping = bluetooth_attack_state_ == BluetoothAttackState::Stopping;
+    const auto deadline = starting ? std::chrono::seconds(5) : std::chrono::seconds(3);
+    if ((starting || stopping) && elapsed > deadline) {
         bluetooth_advertise_session_.stop();
         bluetooth_attack_state_ = BluetoothAttackState::Error;
         bluetooth_attack_status_ = starting ? "Bluetooth advertiser startup timeout" :

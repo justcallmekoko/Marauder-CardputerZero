@@ -383,7 +383,7 @@ void HelpPopup::update_rows(model::AppPage page) {
         badge = "BT SWIFT PAIR";
         entries = {{"ENTER", "Arm, explicitly start, or stop"},
                    {"ESC", "Stop and return to menu"},
-                   {"LIMIT", "One broadcast instance; 10 seconds maximum"},
+                   {"LIMIT", "One broadcast instance; runs until explicitly stopped"},
                    {"SCOPE", "Authorized isolated testing only"}};
     } else if (page == model::AppPage::BluetoothActivity) {
         badge = "BT ACTIVITY";

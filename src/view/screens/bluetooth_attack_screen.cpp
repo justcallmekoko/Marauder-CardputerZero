@@ -24,7 +24,7 @@ void BluetoothAttackScreen::build_content(lv_obj_t* content) {
     lv_label_set_text(profile_, "Swift Pair advertisement");
     adapter_ = label(9, 29, 302, 11);
     limits_ = label(9, 48, 302, 11);
-    lv_label_set_text(limits_, "Broadcast only | one instance | 10 second maximum");
+    lv_label_set_text(limits_, "Broadcast only | one instance | explicit stop");
     warning_ = label(9, 70, 302, 11);
     lv_obj_set_style_text_color(warning_, colors.warning, 0);
     lv_label_set_text(warning_, "TRANSMITS BLE. Authorized isolated testing only.");

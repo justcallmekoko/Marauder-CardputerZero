@@ -169,7 +169,7 @@ public:
     BluetoothAdvertiseSession& operator=(const BluetoothAdvertiseSession&) = delete;
     ~BluetoothAdvertiseSession();
     bool start(const std::string& adapter, const std::string& stable_id,
-               const std::string& swift_name, unsigned seconds = 10);
+               const std::string& swift_name);
     void stop();
     std::string poll();
     bool active() const { return socket_ >= 0; }

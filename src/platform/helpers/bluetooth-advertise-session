@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Run one bounded, allowlisted Swift Pair advertisement on a selected controller."""
+"""Run one explicit-stop, allowlisted Swift Pair advertisement on a selected controller."""
 from pathlib import Path
 import hashlib
 import re
@@ -10,7 +10,6 @@ import sys
 ADAPTER = re.compile(r"hci[0-9]{1,3}")
 STABLE_ID = re.compile(r"[0-9a-f]{64}")
 SWIFT_NAME = re.compile(r"[A-Za-z]{1,10}")
-MAX_SECONDS = 10
 
 
 def clean(value):
@@ -49,18 +48,16 @@ def adapter_stable_id(adapter, sys_class=Path("/sys/class")):
 
 
 def validate_args(args, sys_class=Path("/sys/class")):
-    if len(args) != 4:
-        raise ValueError("Adapter, stable identity, profile name, and duration required")
-    adapter, expected_id, name, raw_seconds = args
+    if len(args) != 3:
+        raise ValueError("Adapter, stable identity, and profile name required")
+    adapter, expected_id, name = args
     if not ADAPTER.fullmatch(adapter) or not STABLE_ID.fullmatch(expected_id):
         raise ValueError("Invalid Bluetooth adapter identity")
     if not SWIFT_NAME.fullmatch(name):
         raise ValueError("Invalid Swift Pair name")
-    if raw_seconds != str(MAX_SECONDS):
-        raise ValueError("Invalid advertisement duration")
     if adapter_stable_id(adapter, sys_class) != expected_id:
         raise ValueError("Bluetooth adapter identity changed")
-    return adapter, expected_id, name, MAX_SECONDS
+    return adapter, expected_id, name
 
 
 def validate_controller(powered, discovering, supported, active):
@@ -77,29 +74,104 @@ def dbus_error_name(error):
     return getter() if getter else ""
 
 
-def run_registered(manager, path, options, run_loop, emit, identity_ok,
-                   released=lambda: False):
-    registered = False
+def run_registered(manager, path, options, run_loop, quit_loop, emit, identity_ok,
+                   released=lambda: False, install_stop=lambda _stop: None):
+    """Register asynchronously so BlueZ can call GetAll on our exported object."""
+    state = {"registering": True, "registered": False, "unregistering": False,
+             "stopping": False, "done": False, "error": None}
+
+    def complete(error=None):
+        if state["done"]:
+            return
+        state["done"] = True
+        if error is not None and state["error"] is None:
+            state["error"] = error
+        try:
+            if state["error"] is None:
+                emit("status\tDone")
+        except Exception as emit_error:
+            state["error"] = emit_error
+        finally:
+            quit_loop()
+
+    def unregister():
+        if state["done"] or state["unregistering"]:
+            return
+        if not state["registered"] or released():
+            complete(state["error"])
+            return
+        state["unregistering"] = True
+
+        def unregistered():
+            state["registered"] = False
+            complete(state["error"])
+
+        def unregister_failed(error):
+            if released() and dbus_error_name(error) == "org.bluez.Error.DoesNotExist":
+                state["registered"] = False
+                complete(state["error"])
+            else:
+                complete(error)
+
+        try:
+            manager.UnregisterAdvertisement(
+                path, reply_handler=unregistered, error_handler=unregister_failed)
+        except Exception as error:
+            complete(error)
+
+    def request_stop(*_unused):
+        if state["done"]:
+            return False
+        state["stopping"] = True
+        if not state["registering"]:
+            unregister()
+        return False
+
+    def registered():
+        state["registering"] = False
+        state["registered"] = True
+        try:
+            identity_matches = identity_ok()
+        except Exception as error:
+            state["error"] = error
+            identity_matches = False
+        if not identity_matches and state["error"] is None:
+            state["error"] = ValueError("Bluetooth adapter identity changed")
+        if state["stopping"] or state["error"] is not None:
+            unregister()
+            return
+        try:
+            emit("status\tReady")
+        except Exception as error:
+            state["error"] = error
+            unregister()
+
+    def register_failed(error):
+        state["registering"] = False
+        complete(error)
+
+    if not identity_ok():
+        raise ValueError("Bluetooth adapter identity changed")
+    install_stop(request_stop)
     try:
-        if not identity_ok():
-            raise ValueError("Bluetooth adapter identity changed")
-        manager.RegisterAdvertisement(path, options)
-        registered = True
-        if not identity_ok():
-            raise ValueError("Bluetooth adapter identity changed")
-        emit("status\tReady")
-        run_loop()
-    finally:
-        if registered and not released():
-            try:
-                manager.UnregisterAdvertisement(path)
-            except Exception as error:
-                if not (released() and dbus_error_name(error) == "org.bluez.Error.DoesNotExist"):
-                    raise
-    emit("status\tDone")
+        manager.RegisterAdvertisement(
+            path, options, reply_handler=registered, error_handler=register_failed)
+    except Exception as error:
+        register_failed(error)
+    try:
+        if not state["done"]:
+            run_loop()
+    except Exception as error:
+        if state["error"] is None:
+            state["error"] = error
+        request_stop()
+        if not state["done"]:
+            run_loop()
+    if state["error"] is not None:
+        raise state["error"]
 
 
-def make_advertisement_class(dbus, bus, object_path, name, seconds, stop):
+def make_advertisement_class(dbus, bus, object_path, name, stop):
     class SwiftPairAdvertisement(dbus.service.Object):
         def __init__(self):
             super().__init__(bus, object_path)
@@ -111,7 +183,6 @@ def make_advertisement_class(dbus, bus, object_path, name, seconds, stop):
                         [dbus.Byte(0x03), dbus.Byte(0x00), dbus.Byte(0x80)] +
                         [dbus.Byte(value) for value in name.encode("ascii")], signature="y")
                 }, signature="qv"),
-                "Timeout": dbus.UInt16(seconds),
             }
 
         @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
@@ -135,7 +206,7 @@ def make_advertisement_class(dbus, bus, object_path, name, seconds, stop):
 
 
 def main(args):
-    adapter, expected_id, name, seconds = validate_args(args)
+    adapter, expected_id, name = validate_args(args)
     import dbus
     import dbus.mainloop.glib
     import dbus.service
@@ -158,33 +229,29 @@ def main(args):
     object_path = "/com/justcallmekoko/marauder/swift_pair"
 
     loop = GLib.MainLoop()
-    closed = {"value": False}
-
-    def stop(*_unused):
-        if not closed["value"]:
-            closed["value"] = True
-            loop.quit()
-        return False
-
+    stop_request = {"call": lambda: None}
     SwiftPairAdvertisement = make_advertisement_class(
-        dbus, bus, object_path, name, seconds, stop)
+        dbus, bus, object_path, name, lambda: stop_request["call"]())
     advertisement = SwiftPairAdvertisement()
 
-    def stdin_event(_source, condition):
-        if condition & (GLib.IO_HUP | GLib.IO_ERR) or not sys.stdin.buffer.read(1):
-            return stop()
-        return True
+    def install_stop(request_stop):
+        stop_request["call"] = request_stop
 
-    GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, stdin_event)
-    GLib.timeout_add_seconds(seconds, stop)
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+        def stdin_event(_source, condition):
+            if condition & (GLib.IO_HUP | GLib.IO_ERR) or not sys.stdin.buffer.read(1):
+                return request_stop()
+            return True
+
+        GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, stdin_event)
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+
     try:
         run_registered(
-            manager, dbus.ObjectPath(object_path), {}, loop.run,
+            manager, dbus.ObjectPath(object_path), {}, loop.run, loop.quit,
             lambda line: print(line, flush=True),
             lambda: adapter_stable_id(adapter) == expected_id,
-            lambda: advertisement.released)
+            lambda: advertisement.released, install_stop)
     finally:
         advertisement.remove_from_connection()
 

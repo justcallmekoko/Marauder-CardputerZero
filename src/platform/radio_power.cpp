@@ -784,7 +784,7 @@ void BluetoothAdvertiseSession::stop() {
 #endif
 }
 bool BluetoothAdvertiseSession::start(const std::string& adapter, const std::string& stable_id,
-                                        const std::string& swift_name, unsigned seconds) {
+                                        const std::string& swift_name) {
     stop();
     if (child_ > 0 || socket_ >= 0) return false;
     const bool adapter_ok = adapter.size() >= 4 && adapter.size() <= 6 &&
@@ -797,7 +797,7 @@ bool BluetoothAdvertiseSession::start(const std::string& adapter, const std::str
     const bool name_ok = !swift_name.empty() && swift_name.size() <= 10 &&
         std::all_of(swift_name.begin(), swift_name.end(),
                     [](unsigned char c) { return std::isalpha(c) != 0; });
-    if (!adapter_ok || !id_ok || !name_ok || seconds != 10) return false;
+    if (!adapter_ok || !id_ok || !name_ok) return false;
 #if defined(__linux__) && !USE_DESKTOP
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) return false;
@@ -807,9 +807,8 @@ bool BluetoothAdvertiseSession::start(const std::string& adapter, const std::str
         err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
         char program[] = "/usr/lib/marauder/bluetooth-advertise-session";
-        const auto duration = std::to_string(seconds);
         char* args[] = {program, const_cast<char*>(adapter.c_str()), const_cast<char*>(stable_id.c_str()),
-                        const_cast<char*>(swift_name.c_str()), const_cast<char*>(duration.c_str()), nullptr};
+                        const_cast<char*>(swift_name.c_str()), nullptr};
         if (!err) err = posix_spawn(&child_, program, &actions, nullptr, args, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
@@ -865,7 +864,11 @@ std::string BluetoothAdvertiseSession::poll() {
         while ((end = pending_.find('\n')) != std::string::npos) {
             const auto line = pending_.substr(0, end);
             pending_.erase(0, end + 1);
-            if (line == "status\tReady") { ready_ = true; return "Advertising"; }
+            if (line == "status\tReady") {
+                ready_ = true;
+                if (!stopping_) return "Advertising";
+                continue;
+            }
             if (line == "status\tDone") { stop(); return "Finished"; }
             if (line.compare(0, 7, "status\t") == 0) {
                 const auto message = line.substr(7, 80);

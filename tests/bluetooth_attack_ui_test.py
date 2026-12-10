@@ -22,14 +22,16 @@ assert "bluetooth_advertise_session_.start" not in show, "opening the page must 
 assert "BluetoothAttackState::Review" in show
 assert "BluetoothAttackState::Armed" in enter
 assert enter.index("BluetoothAttackState::Armed") < enter.index("bluetooth_advertise_session_.start")
-assert "seconds != 10" in radio
 advertiser = radio[radio.index("BluetoothAdvertiseSession::~BluetoothAdvertiseSession"):
                    radio.index("BluetoothHciSession::~BluetoothHciSession")]
 assert "waitpid(child_, &status, WNOHANG)" in advertiser
 assert "elapsed > std::chrono::seconds(1)" in advertiser
 assert "elapsed > std::chrono::seconds(2)" in advertiser
 assert advertiser.index("SIGTERM") < advertiser.index("SIGKILL")
-assert "std::chrono::seconds(5)" in update and "std::chrono::seconds(12)" in update
+assert 'if (!stopping_) return "Advertising";' in advertiser
+assert 'message == "Advertising" && bluetooth_attack_state_ == BluetoothAttackState::Starting' in update
+assert "std::chrono::seconds(5)" in update and "std::chrono::seconds(3)" in update
+assert "(starting || stopping)" in update
 assert "bluetooth_advertise_session_.stop();" in vm[vm.index("void BaseViewModel::bluetooth_attack_back()"):
                                                        vm.index("void BaseViewModel::update_bluetooth_attack()")]
 assert "model_.current_page() != model::AppPage::BluetoothAttack" in vm
@@ -41,7 +43,9 @@ assert "RadioRequirement::Bluetooth" in menu
 assert "TRANSMITS BLE" in screen and "Authorized isolated testing only" in screen
 assert '"Type": dbus.String("broadcast")' in helper
 assert 'dbus.UInt16(0x0006)' in helper
-assert '"Timeout": dbus.UInt16(seconds)' in helper
+assert '"Timeout"' not in helper
+assert "reply_handler=registered" in helper and "error_handler=register_failed" in helper
+assert "GLib.timeout_add" not in helper
 assert "ActiveInstances" in helper and "SupportedInstances" in helper
 assert "Discovering" in helper
 assert "UnregisterAdvertisement" in helper

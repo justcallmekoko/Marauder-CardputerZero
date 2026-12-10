@@ -23,20 +23,32 @@ def expect_error(call, text):
 
 
 class Manager:
-    def __init__(self, fail=False, unregister_error=None):
+    def __init__(self, fail=False, unregister_error=None, auto_reply=True,
+                 release_on_unregister=None):
         self.events = []
         self.fail = fail
         self.unregister_error = unregister_error
+        self.auto_reply = auto_reply
+        self.release_on_unregister = release_on_unregister
+        self.register_reply = self.register_error = None
 
-    def RegisterAdvertisement(self, path, options):
+    def RegisterAdvertisement(self, path, options, reply_handler, error_handler):
         self.events.append(("register", path, options))
         if self.fail:
-            raise RuntimeError("busy")
+            error_handler(RuntimeError("busy"))
+        elif self.auto_reply:
+            reply_handler()
+        else:
+            self.register_reply, self.register_error = reply_handler, error_handler
 
-    def UnregisterAdvertisement(self, path):
+    def UnregisterAdvertisement(self, path, reply_handler, error_handler):
         self.events.append(("unregister", path))
+        if self.release_on_unregister:
+            self.release_on_unregister()
         if self.unregister_error:
-            raise self.unregister_error
+            error_handler(self.unregister_error)
+        else:
+            reply_handler()
 
 
 class NamedError(RuntimeError):
@@ -103,13 +115,13 @@ def test_identity_and_arguments():
         (node / "device").symlink_to(physical, target_is_directory=True)
         stable = module.adapter_stable_id("hci7", sys_class)
         assert len(stable) == 64
-        assert module.validate_args(["hci7", stable, "AbCd", "10"], sys_class) == ("hci7", stable, "AbCd", 10)
-        expect_error(lambda: module.validate_args(["hci7", "0" * 64, "AbCd", "10"], sys_class),
+        assert module.validate_args(["hci7", stable, "AbCd"], sys_class) == ("hci7", stable, "AbCd")
+        expect_error(lambda: module.validate_args(["hci7", "0" * 64, "AbCd"], sys_class),
                      "identity changed")
-        expect_error(lambda: module.validate_args(["hci7", stable, "bad name", "10"], sys_class),
+        expect_error(lambda: module.validate_args(["hci7", stable, "bad name"], sys_class),
                      "Invalid Swift Pair name")
-        expect_error(lambda: module.validate_args(["hci7", stable, "Valid", "11"], sys_class),
-                     "Invalid advertisement duration")
+        expect_error(lambda: module.validate_args(["hci7", stable, "Valid", "10"], sys_class),
+                     "profile name required")
 
         moved = root / "devices/platform/another-port/uart-bluetooth"
         moved.mkdir(parents=True)
@@ -128,59 +140,92 @@ def test_controller_limits():
 
 def test_lifecycle_cleanup():
     emitted = []
+    stopped = {}
     manager = Manager()
     identities = iter((True, True))
-    module.run_registered(manager, "/ad", {}, lambda: None, emitted.append,
-                          lambda: next(identities))
+    module.run_registered(
+        manager, "/ad", {}, lambda: stopped["call"](), lambda: None,
+        emitted.append, lambda: next(identities),
+        install_stop=lambda stop: stopped.update(call=stop))
     assert manager.events == [("register", "/ad", {}), ("unregister", "/ad")]
     assert emitted == ["status\tReady", "status\tDone"]
 
-    manager = Manager()
-    expect_error(lambda: module.run_registered(manager, "/ad", {},
-                                               lambda: (_ for _ in ()).throw(RuntimeError("loop failed")),
-                                               emitted.append, lambda: True), "loop failed")
-    assert manager.events == [("register", "/ad", {}), ("unregister", "/ad")]
-
     manager = Manager(fail=True)
-    expect_error(lambda: module.run_registered(manager, "/ad", {}, lambda: None,
-                                               emitted.append, lambda: True), "busy")
+    expect_error(lambda: module.run_registered(
+        manager, "/ad", {}, lambda: None, lambda: None,
+        emitted.append, lambda: True), "busy")
     assert manager.events == [("register", "/ad", {})]
 
     manager = Manager()
     identities = iter((True, False))
-    expect_error(lambda: module.run_registered(manager, "/ad", {}, lambda: None,
-                                               emitted.append, lambda: next(identities)),
-                 "identity changed")
+    expect_error(lambda: module.run_registered(
+        manager, "/ad", {}, lambda: None, lambda: None,
+        emitted.append, lambda: next(identities)), "identity changed")
+    assert manager.events == [("register", "/ad", {}), ("unregister", "/ad")]
+
+    manager = Manager()
+    identities = iter((True, RuntimeError("adapter disappeared")))
+    def identity_or_raise():
+        value = next(identities)
+        if isinstance(value, Exception):
+            raise value
+        return value
+    expect_error(lambda: module.run_registered(
+        manager, "/ad", {}, lambda: None, lambda: None,
+        emitted.append, identity_or_raise), "adapter disappeared")
+    assert manager.events == [("register", "/ad", {}), ("unregister", "/ad")]
+
+    manager = Manager()
+    expect_error(lambda: module.run_registered(
+        manager, "/ad", {}, lambda: None, lambda: None,
+        lambda _message: (_ for _ in ()).throw(RuntimeError("output closed")),
+        lambda: True), "output closed")
     assert manager.events == [("register", "/ad", {}), ("unregister", "/ad")]
 
     released = {"value": False}
+    stopped = {}
     manager = Manager()
-    module.run_registered(manager, "/ad", {}, lambda: released.update(value=True),
-                          emitted.append, lambda: True, lambda: released["value"])
+    module.run_registered(
+        manager, "/ad", {},
+        lambda: (released.update(value=True), stopped["call"]()), lambda: None,
+        emitted.append, lambda: True, lambda: released["value"],
+        lambda stop: stopped.update(call=stop))
     assert manager.events == [("register", "/ad", {})]
 
-    class ReleaseRaceManager(Manager):
-        def UnregisterAdvertisement(self, path):
-            released["value"] = True
-            super().UnregisterAdvertisement(path)
+    released["value"] = False
+    stopped = {}
+    manager = Manager(
+        unregister_error=NamedError("org.bluez.Error.DoesNotExist"),
+        release_on_unregister=lambda: released.update(value=True))
+    module.run_registered(
+        manager, "/ad", {}, lambda: stopped["call"](), lambda: None,
+        emitted.append, lambda: True, lambda: released["value"],
+        lambda stop: stopped.update(call=stop))
 
     released["value"] = False
-    manager = ReleaseRaceManager(
-        unregister_error=NamedError("org.bluez.Error.DoesNotExist"))
-    module.run_registered(manager, "/ad", {}, lambda: None, emitted.append,
-                          lambda: True, lambda: released["value"])
+    stopped = {}
+    manager = Manager(
+        unregister_error=NamedError("org.bluez.Error.Failed"),
+        release_on_unregister=lambda: released.update(value=True))
+    expect_error(lambda: module.run_registered(
+        manager, "/ad", {}, lambda: stopped["call"](), lambda: None,
+        emitted.append, lambda: True, lambda: released["value"],
+        lambda stop: stopped.update(call=stop)), "Failed")
 
-    released["value"] = False
-    manager = ReleaseRaceManager(unregister_error=NamedError("org.bluez.Error.Failed"))
-    expect_error(lambda: module.run_registered(manager, "/ad", {}, lambda: None,
-                                               emitted.append, lambda: True,
-                                               lambda: released["value"]), "Failed")
+    stopped = {}
+    manager = Manager(auto_reply=False)
+    module.run_registered(
+        manager, "/ad", {},
+        lambda: (stopped["call"](), manager.register_reply()), lambda: None,
+        emitted.append, lambda: True,
+        install_stop=lambda stop: stopped.update(call=stop))
+    assert manager.events == [("register", "/ad", {}), ("unregister", "/ad")]
 
 
 def test_advertisement_contract_and_release():
     stopped = []
     cls = module.make_advertisement_class(
-        FakeDbus, object(), "/ad", "AbCd", 10, lambda: stopped.append(True))
+        FakeDbus, object(), "/ad", "AbCd", lambda: stopped.append(True))
     advertisement = cls()
     assert advertisement.values["Type"] == "broadcast"
     manufacturer = advertisement.values["ManufacturerData"]
@@ -189,7 +234,7 @@ def test_advertisement_contract_and_release():
     value = manufacturer[0x0006]
     assert value.signature == "y"
     assert bytes(value) == b"\x03\x00\x80AbCd"
-    assert advertisement.values["Timeout"] == 10
+    assert "Timeout" not in advertisement.values
     assert cls.Get.dbus_contract == ("org.freedesktop.DBus.Properties", "ss", "v")
     assert cls.GetAll.dbus_contract == ("org.freedesktop.DBus.Properties", "s", "a{sv}")
     assert cls.Release.dbus_contract == ("org.bluez.LEAdvertisement1", "", "")
