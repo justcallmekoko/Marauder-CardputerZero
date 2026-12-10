@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.101 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.104 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -634,6 +634,8 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_include_directories(csa_attack_test PRIVATE src/platform)
     add_test(NAME csa_attack_test COMMAND csa_attack_test)
     add_test(NAME monitor_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_session_test.py)
+    add_test(NAME bluetooth_advertise_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_advertise_session_test.py)
+    add_test(NAME bluetooth_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_attack_ui_test.py)
     add_test(NAME sustained_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/sustained_attack_ui_test.py)
     add_test(NAME handshake_capture_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/handshake_capture_ui_test.py)
     add_test(NAME monitor_recovery_contract_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_recovery_contract_test.py)
@@ -745,6 +747,12 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_executable(ble_classify_test tests/ble_classify_test.cpp src/platform/ble_classify.cpp)
     target_include_directories(ble_classify_test PRIVATE src/platform)
     add_test(NAME ble_classify_test COMMAND ble_classify_test)
+    add_executable(ble_attack_payload_test
+        tests/ble_attack_payload_test.cpp
+        src/platform/ble_attack_payload.cpp
+    )
+    target_include_directories(ble_attack_payload_test PRIVATE src/platform)
+    add_test(NAME ble_attack_payload_test COMMAND ble_attack_payload_test)
     target_include_directories(wifi_security_test PRIVATE src/platform)
     add_test(NAME wifi_security_test COMMAND wifi_security_test)
     add_executable(wireless_capabilities_test

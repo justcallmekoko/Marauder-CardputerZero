@@ -738,6 +738,149 @@ std::vector<BluetoothObservation> BluetoothSession::poll(std::string& status) {
     return found;
 }
 
+BluetoothAdvertiseSession::~BluetoothAdvertiseSession() {
+    stop();
+#if defined(__linux__) && !USE_DESKTOP
+    if (child_ > 0) {
+        (void)kill(child_, SIGTERM);
+        int status{};
+        bool reaped = false;
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            const auto result = waitpid(child_, &status, WNOHANG);
+            if (result == child_ || (result < 0 && errno == ECHILD)) {
+                reaped = true;
+                break;
+            }
+            if (result < 0 && errno != EINTR) break;
+            usleep(10000);
+        }
+        if (!reaped) {
+            (void)kill(child_, SIGKILL);
+            while (waitpid(child_, &status, 0) < 0 && errno == EINTR) {}
+        }
+        child_ = -1;
+    }
+#endif
+    finish_stop();
+}
+void BluetoothAdvertiseSession::finish_stop() {
+#if defined(__linux__) && !USE_DESKTOP
+    if (socket_ >= 0) close(socket_);
+#endif
+    socket_ = -1;
+    child_ = -1;
+    ready_ = stopping_ = term_sent_ = kill_sent_ = false;
+    pending_.clear();
+}
+void BluetoothAdvertiseSession::stop() {
+#if defined(__linux__) && !USE_DESKTOP
+    if (!stopping_ && socket_ >= 0) {
+        stopping_ = true;
+        stop_started_ = std::chrono::steady_clock::now();
+        shutdown(socket_, SHUT_WR);
+    }
+#else
+    finish_stop();
+#endif
+}
+bool BluetoothAdvertiseSession::start(const std::string& adapter, const std::string& stable_id,
+                                        const std::string& swift_name) {
+    stop();
+    if (child_ > 0 || socket_ >= 0) return false;
+    const bool adapter_ok = adapter.size() >= 4 && adapter.size() <= 6 &&
+        adapter.compare(0, 3, "hci") == 0 &&
+        std::all_of(adapter.begin() + 3, adapter.end(),
+                    [](unsigned char c) { return c >= '0' && c <= '9'; });
+    const bool id_ok = stable_id.size() == 64 &&
+        std::all_of(stable_id.begin(), stable_id.end(),
+                    [](unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    const bool name_ok = !swift_name.empty() && swift_name.size() <= 10 &&
+        std::all_of(swift_name.begin(), swift_name.end(),
+                    [](unsigned char c) { return std::isalpha(c) != 0; });
+    if (!adapter_ok || !id_ok || !name_ok) return false;
+#if defined(__linux__) && !USE_DESKTOP
+    int ends[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) return false;
+    posix_spawn_file_actions_t actions;
+    int err = posix_spawn_file_actions_init(&actions);
+    if (!err) {
+        err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
+        if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
+        char program[] = "/usr/lib/marauder/bluetooth-advertise-session";
+        char* args[] = {program, const_cast<char*>(adapter.c_str()), const_cast<char*>(stable_id.c_str()),
+                        const_cast<char*>(swift_name.c_str()), nullptr};
+        if (!err) err = posix_spawn(&child_, program, &actions, nullptr, args, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(ends[1]);
+    if (!err) {
+        socket_ = ends[0];
+        stopping_ = term_sent_ = kill_sent_ = false;
+        return true;
+    }
+    close(ends[0]);
+#endif
+    return false;
+}
+std::string BluetoothAdvertiseSession::poll() {
+#if defined(__linux__) && !USE_DESKTOP
+    if (child_ > 0) {
+        int status{};
+        const auto reaped = waitpid(child_, &status, WNOHANG);
+        if (reaped == child_ || (reaped < 0 && errno == ECHILD)) {
+            const auto result = (ready_ || stopping_) ? "Finished" : "Bluetooth advertiser unavailable";
+            finish_stop();
+            return result;
+        }
+        if (reaped < 0 && errno != EINTR) {
+            finish_stop();
+            return "Bluetooth advertiser cleanup failed";
+        }
+        if (stopping_) {
+            const auto elapsed = std::chrono::steady_clock::now() - stop_started_;
+            if (!term_sent_ && elapsed > std::chrono::seconds(1)) {
+                (void)kill(child_, SIGTERM);
+                term_sent_ = true;
+            } else if (!kill_sent_ && elapsed > std::chrono::seconds(2)) {
+                (void)kill(child_, SIGKILL);
+                kill_sent_ = true;
+            }
+        }
+    }
+    if (socket_ < 0) return {};
+    char buffer[256];
+    for (int reads = 0; reads < 4; ++reads) {
+        const auto count = recv(socket_, buffer, sizeof(buffer), MSG_DONTWAIT);
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            const auto result = (ready_ || stopping_) ? "Finished" : "Bluetooth advertiser unavailable";
+            if (!stopping_) stop();
+            return result;
+        }
+        pending_.append(buffer, static_cast<std::size_t>(count));
+        if (pending_.size() > 1024) { stop(); return "Bluetooth advertiser protocol error"; }
+        std::size_t end;
+        while ((end = pending_.find('\n')) != std::string::npos) {
+            const auto line = pending_.substr(0, end);
+            pending_.erase(0, end + 1);
+            if (line == "status\tReady") {
+                ready_ = true;
+                if (!stopping_) return "Advertising";
+                continue;
+            }
+            if (line == "status\tDone") { stop(); return "Finished"; }
+            if (line.compare(0, 7, "status\t") == 0) {
+                const auto message = line.substr(7, 80);
+                stop();
+                return message.empty() ? "Bluetooth advertiser unavailable" : message;
+            }
+        }
+    }
+#endif
+    return {};
+}
+
 BluetoothHciSession::~BluetoothHciSession() { stop(); }
 void BluetoothHciSession::stop() {
 #if defined(__linux__) && !USE_DESKTOP

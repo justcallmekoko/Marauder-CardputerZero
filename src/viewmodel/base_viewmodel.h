@@ -21,6 +21,7 @@
 #include "wireless_scan.h"
 #include "radio_power.h"
 #include "ble_classify.h"
+#include "ble_attack_payload.h"
 #include "raw_wifi.h"
 #include "channel_activity.h"
 #include "pwnagotchi_wifi.h"
@@ -63,6 +64,7 @@ public:
     enum class FoxTarget { None, AccessPoint, Station, Aircraft, Pineapple };
     enum class AttackKind { None, Deauth, Csa, Handshake };
     enum class AttackState { Starting, Running, Pausing, WaitingRearm, Rearming, Stopping, Stopped, Timeout, Error };
+    enum class BluetoothAttackState { Review, Armed, Starting, Running, Stopping, Finished, Error };
     enum class ApOperation : std::size_t {
         Information, Clients, Traffic, Deauth, Csa, Handshake, Pcap, Fox, EvilPortal, Count
     };
@@ -371,6 +373,18 @@ public:
     std::size_t pwnagotchi_cursor() const { return pwnagotchi_cursor_; }
     const auto& pwnagotchi_items() const { return pwnagotchi_items_; }
     void show_bluetooth_activity_page();
+    void show_bluetooth_swift_pair_page();
+    void bluetooth_attack_enter();
+    void bluetooth_attack_back();
+    BluetoothAttackState bluetooth_attack_state() const { return bluetooth_attack_state_; }
+    const std::string& bluetooth_attack_status() const { return bluetooth_attack_status_; }
+    const std::string& bluetooth_attack_adapter() const { return bluetooth_attack_adapter_; }
+    const std::string& bluetooth_attack_name() const { return bluetooth_attack_name_; }
+    bool bluetooth_attack_active() const {
+        return bluetooth_attack_state_ == BluetoothAttackState::Starting ||
+               bluetooth_attack_state_ == BluetoothAttackState::Running ||
+               bluetooth_attack_state_ == BluetoothAttackState::Stopping;
+    }
     struct BluetoothRecord {
         platform::BluetoothObservation observation;
         platform::ble::Classification classification;
@@ -810,6 +824,10 @@ private:
     platform::GpsSession gps_session_;
     platform::BluetoothSession bluetooth_session_;
     platform::BluetoothHciSession bluetooth_hci_session_;
+    platform::BluetoothAdvertiseSession bluetooth_advertise_session_;
+    BluetoothAttackState bluetooth_attack_state_{BluetoothAttackState::Review};
+    std::string bluetooth_attack_status_, bluetooth_attack_adapter_, bluetooth_attack_name_;
+    std::chrono::steady_clock::time_point bluetooth_attack_started_{};
     reactive::IntSubject bluetooth_generation_{0};
     std::deque<BluetoothRecord> bluetooth_feed_;
     std::vector<BluetoothRecord> bluetooth_devices_;
@@ -833,6 +851,7 @@ private:
     bool bluetooth_builder_{};
     std::string bluetooth_status_;
     void update_bluetooth_capture();
+    void update_bluetooth_attack();
     void update_remote_bluetooth();
     std::unordered_set<std::string> bluetooth_seen_;
     std::size_t geofence_cursor_{}, geofence_field_{};
