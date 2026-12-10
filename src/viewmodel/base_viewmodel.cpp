@@ -1819,14 +1819,17 @@ void BaseViewModel::bluetooth_start_stop() {
 void BaseViewModel::bluetooth_restart_scan() {
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
-    bluetooth_start_stop();
-    if (!bluetooth_session_.active() || !bluetooth_hci_session_.active()) return;
+    // Clear stale observations before startup so a failed restart cannot leave
+    // a rotated Find My address selectable for another targeted operation.
     bluetooth_devices_.clear();
     bluetooth_index_.clear();
     bluetooth_feed_.clear();
+    bluetooth_seen_.clear();
     bluetooth_total_ = 0;
     bluetooth_cursor_ = bluetooth_feed_offset_ = 0;
+    bluetooth_action_record_ = static_cast<std::size_t>(-1);
     bluetooth_status_ = "Starting";
+    bluetooth_start_stop();
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
 void BaseViewModel::bluetooth_toggle_builder() {
@@ -1922,10 +1925,14 @@ void BaseViewModel::bluetooth_select() {
         if (bluetooth_sound_state_ == BluetoothSoundState::Starting) return;
         if (bluetooth_sound_state_ == BluetoothSoundState::Finished ||
             bluetooth_sound_state_ == BluetoothSoundState::Error) {
+            // Find My devices can rotate addresses or temporarily stop accepting links
+            // after a sound request. Never retry the stale captured record.
             bluetooth_sound_state_ = BluetoothSoundState::Review;
-            bluetooth_sound_status_ = "Press Enter to play sound";
+            bluetooth_sound_status_ = "Rescanning for a fresh Find My observation";
             bluetooth_sound_profile_.clear();
-            bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+            bluetooth_view_ = 2;
+            bluetooth_action_record_ = static_cast<std::size_t>(-1);
+            bluetooth_restart_scan();
             return;
         }
         const auto* selected = bluetooth_selected();
@@ -2034,7 +2041,12 @@ void BaseViewModel::update_bluetooth_sound() {
         else if (message.compare(0, 9, "Accepted ") == 0) {
             bluetooth_sound_state_ = BluetoothSoundState::Finished;
             bluetooth_sound_profile_ = message.substr(9);
-            bluetooth_sound_status_ = "Sound command accepted; playback not verified; press D to rescan";
+            bluetooth_sound_status_ = "Command accepted; playback not verified. Enter to rescan";
+        } else if (message.compare(0, 10, "Submitted ") == 0) {
+            bluetooth_sound_state_ = BluetoothSoundState::Finished;
+            bluetooth_sound_profile_ = message.substr(10);
+            bluetooth_sound_status_ =
+                "Command submitted; AirTag disconnected as expected. Playback not verified. Enter to rescan";
         } else {
             bluetooth_sound_state_ = BluetoothSoundState::Error;
             bluetooth_sound_status_ = message;

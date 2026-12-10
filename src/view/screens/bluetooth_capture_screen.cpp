@@ -83,7 +83,12 @@ void BluetoothCaptureScreen::render() {
     lv_obj_set_style_text_color(counts_, colors.info, 0);
     const auto state = vm.bluetooth_running() ? "LIVE" : vm.bluetooth_starting() ? "STARTING" : "PAUSED";
     const auto filter = vm.bluetooth_filter() ? "FILTER" : "ALL";
-    const std::string status = sound ? vm.bluetooth_sound_status() : devices ? vm.bluetooth_search_editing() ?
+    const auto sound_state = vm.bluetooth_sound_state();
+    const std::string sound_heading = sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Review ?
+        "READY TO CONFIRM" : sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Starting ?
+        vm.bluetooth_sound_status() : sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Finished ?
+        "COMMAND RESULT" : "FIND MY SOUND FAILED";
+    const std::string status = sound ? sound_heading : devices ? vm.bluetooth_search_editing() ?
         "FIND> " + vm.screen_name(vm.bluetooth_search()) + "_  Enter Apply  Esc Cancel" :
         std::string(state) + " " + vm.bluetooth_adapter_name() +
         (vm.bluetooth_builder() ? " BUILD" : " B OFF") + "  SORT " +
@@ -92,7 +97,11 @@ void BluetoothCaptureScreen::render() {
         std::string(state) + "  " + vm.bluetooth_adapter_name() + "  " + filter + "  " +
         (vm.bluetooth_builder() ? "BUILD ON" : "BUILD OFF") + "  " + vm.bluetooth_status();
     lv_label_set_text(status_, status.c_str());
-    lv_obj_set_style_text_color(status_, vm.bluetooth_running() ? colors.success : colors.warning, 0);
+    const auto status_color = sound ?
+        (sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Finished ? colors.success :
+         sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Error ? colors.error : colors.warning) :
+        vm.bluetooth_running() ? colors.success : colors.warning;
+    lv_obj_set_style_text_color(status_, status_color, 0);
     if (fox) lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
     fox_panel_->show(fox);
@@ -104,14 +113,15 @@ void BluetoothCaptureScreen::render() {
     }
     if (sound && selected) {
         using SoundState = viewmodel::BaseViewModel::BluetoothSoundState;
-        const auto sound_state = vm.bluetooth_sound_state();
-        const std::string detail = vm.screen_name(selected->observation.name.empty() ?
+        const std::string target = vm.screen_name(selected->observation.name.empty() ?
             selected->classification.type : selected->observation.name) + "\n" +
-            vm.screen_mac(selected->observation.address) + "  " + selected->observation.address_type +
+            vm.screen_mac(selected->observation.address) + "  " + selected->observation.address_type;
+        const std::string detail = sound_state == SoundState::Review ? target +
             "\nActive BLE connection; requests an audible sound." +
             "\nUse only on a tracker you own or are authorized to locate." +
-            (vm.bluetooth_sound_profile().empty() ? "" : "\nProtocol: " + vm.bluetooth_sound_profile()) +
-            (sound_state == SoundState::Review ? "\nEnter Confirm / Esc Cancel" : "");
+            "\nEnter Confirm / Esc Cancel" : target +
+            "\n" + vm.bluetooth_sound_status() +
+            (vm.bluetooth_sound_profile().empty() ? "" : "\nProtocol: " + vm.bluetooth_sound_profile());
         lv_label_set_text(detail_, detail.c_str());
         lv_obj_remove_flag(detail_, LV_OBJ_FLAG_HIDDEN);
     } else if (info && selected) {
@@ -183,6 +193,6 @@ void BluetoothCaptureScreen::render() {
         sound ? (vm.bluetooth_sound_state() == viewmodel::BaseViewModel::BluetoothSoundState::Review ?
                  "Enter Play Sound  Esc Cancel" :
                  vm.bluetooth_sound_state() == viewmodel::BaseViewModel::BluetoothSoundState::Starting ?
-                 "Esc Cancel" : "Enter Retry  Esc Back") : "I Keys  Esc Back");
+                 "Esc Cancel" : "Enter Rescan  Esc Back") : "I Keys  Esc Back");
 }
 } // namespace screen

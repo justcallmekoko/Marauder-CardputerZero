@@ -417,8 +417,9 @@ void HelpPopup::update_rows(model::AppPage page) {
                 break;
             case 6:
                 badge = "FIND MY SOUND";
-                entries = {{"ENTER", "Confirm sound request or retry"},
+                entries = {{"ENTER", "Confirm request or rescan after result"},
                            {"ESC", "Cancel and return to actions"},
+                           {"AIRTAG", "Disconnect after command is expected"},
                            {"SCOPE", "Selected nearby Find My device only"}};
                 break;
             default:
