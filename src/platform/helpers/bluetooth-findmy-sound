@@ -1,0 +1,317 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Connect to one explicitly selected Find My tracker and request its sound."""
+from pathlib import Path
+import hashlib
+import re
+import select
+import signal
+import sys
+import time
+
+ADAPTER = re.compile(r"hci[0-9]{1,3}")
+STABLE_ID = re.compile(r"[0-9a-f]{64}")
+ADDRESS = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
+ADDRESS_TYPES = frozenset(("public", "random"))
+
+AIRTAG_SERVICE = "7dfc9000-7d1c-4951-86aa-8d9728f8d66c"
+AIRTAG_CHARACTERISTIC = "7dfc9001-7d1c-4951-86aa-8d9728f8d66c"
+FMNA_SERVICE = "0000fd44-0000-1000-8000-00805f9b34fb"
+FMNA_CHARACTERISTIC = "4f860003-943b-49ef-bed4-2f730304427a"
+DULT_SERVICE = "15190001-12f4-c226-88ed-2ac5579f2a85"
+DULT_CHARACTERISTIC = "8e0c0001-1d68-fb92-bf61-48377421680e"
+TARGETS = (
+    ("AirTag", AIRTAG_SERVICE, AIRTAG_CHARACTERISTIC, bytes((0xaf,))),
+    ("FMNA", FMNA_SERVICE, FMNA_CHARACTERISTIC, bytes((0x01, 0x00, 0x03))),
+    ("DULT", DULT_SERVICE, DULT_CHARACTERISTIC, bytes((0x00, 0x03))),
+)
+
+
+def clean(value):
+    return "".join(c if 32 <= ord(c) < 127 else " " for c in str(value))[:80].strip()
+
+
+def text(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def hardware_identity(node, physical):
+    for parent in (physical, *physical.parents):
+        if not (parent / "idVendor").exists():
+            continue
+        vendor = text(parent / "idVendor")
+        product = text(parent / "idProduct")
+        serial = text(parent / "serial")
+        interface = next((text(p / "bInterfaceNumber") for p in (physical, *physical.parents)
+                          if (p / "bInterfaceNumber").exists()), "")
+        location = serial if serial and serial.strip("0") else str(parent)
+        port = text(node / "device/port_number")
+        return "|".join((vendor, product, location, interface, port))
+    return str(physical)
+
+
+def adapter_stable_id(adapter, sys_class=Path("/sys/class")):
+    node = sys_class / "bluetooth" / adapter
+    if not node.exists():
+        raise ValueError("Selected Bluetooth adapter unavailable")
+    physical = (node / "device").resolve()
+    return hashlib.sha256(("Bluetooth:" + hardware_identity(node, physical)).encode()).hexdigest()
+
+
+def validate_args(args, sys_class=Path("/sys/class")):
+    if len(args) != 4:
+        raise ValueError("Adapter, stable identity, address, and address type required")
+    adapter, expected_id, address, address_type = args
+    address = address.upper()
+    address_type = address_type.lower()
+    if not ADAPTER.fullmatch(adapter) or not STABLE_ID.fullmatch(expected_id):
+        raise ValueError("Invalid Bluetooth adapter identity")
+    if not ADDRESS.fullmatch(address) or address_type not in ADDRESS_TYPES:
+        raise ValueError("Invalid Find My device address")
+    if adapter_stable_id(adapter, sys_class) != expected_id:
+        raise ValueError("Bluetooth adapter identity changed")
+    return adapter, expected_id, address, address_type
+
+
+def find_device(objects, adapter_path, address, address_type):
+    prefix = adapter_path + "/"
+    for path, interfaces in objects.items():
+        path = str(path)
+        if not path.startswith(prefix):
+            continue
+        props = interfaces.get("org.bluez.Device1")
+        if (props and str(props.get("Address", "")).upper() == address and
+                str(props.get("AddressType", "")).lower() == address_type):
+            return path
+    raise ValueError("Find My device is no longer available; rescan")
+
+
+def select_sound_target(objects, device_path):
+    services = {}
+    prefix = device_path + "/"
+    for path, interfaces in objects.items():
+        path = str(path)
+        props = interfaces.get("org.bluez.GattService1")
+        if path.startswith(prefix) and props and str(props.get("Device", "")) == device_path:
+            services[path] = str(props.get("UUID", "")).lower()
+    for name, service_uuid, characteristic_uuid, command in TARGETS:
+        matching_services = {path for path, uuid in services.items() if uuid == service_uuid}
+        for path, interfaces in objects.items():
+            path = str(path)
+            props = interfaces.get("org.bluez.GattCharacteristic1")
+            if not path.startswith(prefix) or not props or str(props.get("Service", "")) not in matching_services:
+                continue
+            if str(props.get("UUID", "")).lower() != characteristic_uuid:
+                continue
+            flags = {str(flag).lower() for flag in props.get("Flags", ())}
+            if "write" not in flags:
+                raise ValueError(name + " sound characteristic is not writable")
+            return name, path, command, bool(flags & {"notify", "indicate"})
+    raise ValueError("Supported Find My sound service not found")
+
+
+def default_pump():
+    from gi.repository import GLib
+    context = GLib.MainContext.default()
+    while context.pending():
+        context.iteration(False)
+
+
+def wait_async(start, deadline, cancelled, pump, monotonic, sleep,
+               defer_cancel=False, cancellation_message="Find My sound cancelled",
+               on_reply=None):
+    result = {"done": False, "error": None}
+
+    def replied(*_unused):
+        if on_reply is not None:
+            on_reply()
+        result["done"] = True
+
+    def failed(error):
+        result["error"] = error
+        result["done"] = True
+
+    start(replied, failed)
+    cancellation_seen = False
+    while not result["done"]:
+        pump()
+        if cancelled():
+            cancellation_seen = True
+            if not defer_cancel:
+                raise ValueError(cancellation_message)
+        if monotonic() >= deadline:
+            if cancellation_seen:
+                raise ValueError(cancellation_message)
+            raise ValueError("Find My sound operation timed out")
+        sleep(0.02)
+    pump()
+    if result["error"] is not None:
+        raise ValueError("Find My sound operation failed: " + clean(result["error"]))
+    if cancellation_seen:
+        raise ValueError(cancellation_message)
+
+
+def run_sound(dbus, bus, adapter, expected_id, address, address_type,
+              cancelled=lambda: False, sleep=time.sleep, monotonic=time.monotonic, pump=None):
+    pump = pump or default_pump
+    adapter_path = "/org/bluez/" + adapter
+    properties = dbus.Interface(bus.get_object("org.bluez", adapter_path),
+                                "org.freedesktop.DBus.Properties")
+    if not properties.Get("org.bluez.Adapter1", "Powered"):
+        raise ValueError("Bluetooth adapter is off")
+    if properties.Get("org.bluez.Adapter1", "Discovering"):
+        raise ValueError("Stop Bluetooth discovery before playing sound")
+    if adapter_stable_id(adapter) != expected_id:
+        raise ValueError("Bluetooth adapter identity changed")
+    manager = dbus.Interface(bus.get_object("org.bluez", "/"),
+                             "org.freedesktop.DBus.ObjectManager")
+    objects = manager.GetManagedObjects()
+    device_path = find_device(objects, adapter_path, address, address_type)
+    device_properties = dbus.Interface(bus.get_object("org.bluez", device_path),
+                                       "org.freedesktop.DBus.Properties")
+    device = dbus.Interface(bus.get_object("org.bluez", device_path), "org.bluez.Device1")
+    if bool(device_properties.Get("org.bluez.Device1", "Connected")):
+        raise ValueError("Find My device is already connected")
+    connection_started = False
+    connection_owned = {"value": False}
+    notify = None
+    notify_started = {"value": False}
+    accepted = None
+    operation_error = None
+    try:
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        print("progress	Connecting to Find My device", flush=True)
+        connect_deadline = monotonic() + 15.0
+        connection_started = True
+        wait_async(lambda ok, fail: device.Connect(reply_handler=ok, error_handler=fail,
+                                                    timeout=15),
+                   connect_deadline, cancelled, pump, monotonic, sleep, defer_cancel=True,
+                   on_reply=lambda: connection_owned.__setitem__("value", True))
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        print("progress	Discovering sound service", flush=True)
+        deadline = monotonic() + 10.0
+        while True:
+            if cancelled():
+                raise ValueError("Find My sound cancelled")
+            objects = manager.GetManagedObjects()
+            if device_path not in objects or "org.bluez.Device1" not in objects[device_path]:
+                raise ValueError("Find My target unavailable")
+            if not bool(device_properties.Get("org.bluez.Device1", "Connected")):
+                raise ValueError("Find My target disconnected")
+            services_resolved = bool(device_properties.Get("org.bluez.Device1", "ServicesResolved"))
+            if services_resolved:
+                try:
+                    name, characteristic_path, command, supports_notify = select_sound_target(
+                        objects, device_path)
+                    break
+                except ValueError as error:
+                    if "not found" not in str(error):
+                        raise
+            if monotonic() >= deadline:
+                raise ValueError("Find My sound service discovery timed out")
+            pump()
+            sleep(0.05)
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        characteristic = dbus.Interface(bus.get_object("org.bluez", characteristic_path),
+                                        "org.bluez.GattCharacteristic1")
+        if supports_notify and name in ("FMNA", "DULT"):
+            notify = characteristic
+            wait_async(lambda ok, fail: characteristic.StartNotify(
+                           reply_handler=ok, error_handler=fail, timeout=5),
+                       monotonic() + 5.0, cancelled, pump, monotonic, sleep,
+                       defer_cancel=True,
+                       on_reply=lambda: notify_started.__setitem__("value", True))
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        latest = manager.GetManagedObjects()
+        if device_path not in latest or characteristic_path not in latest:
+            raise ValueError("Find My target unavailable")
+        print("progress	Writing " + name + " sound command", flush=True)
+        wait_async(lambda ok, fail: characteristic.WriteValue(
+                       dbus.Array(command, signature="y"),
+                       {"type": dbus.String("request")}, reply_handler=ok,
+                       error_handler=fail, timeout=10),
+                   monotonic() + 10.0, cancelled, pump, monotonic, sleep,
+                   defer_cancel=True,
+                   cancellation_message="Cancellation requested after command submission")
+        accepted = name
+    except Exception as error:
+        operation_error = error
+    finally:
+        cleanup_errors = []
+        if notify is not None and notify_started["value"]:
+            try:
+                wait_async(lambda ok, fail: notify.StopNotify(
+                               reply_handler=ok, error_handler=fail, timeout=5),
+                           monotonic() + 5.0, lambda: False, pump, monotonic, sleep)
+            except Exception as error:
+                cleanup_errors.append("notification cleanup: " + clean(error))
+        should_disconnect = connection_owned["value"]
+        if connection_started and not should_disconnect:
+            try:
+                should_disconnect = bool(device_properties.Get("org.bluez.Device1", "Connected"))
+            except Exception as error:
+                cleanup_errors.append("connection ownership check: " + clean(error))
+        if should_disconnect:
+            try:
+                wait_async(lambda ok, fail: device.Disconnect(
+                               reply_handler=ok, error_handler=fail, timeout=5),
+                           monotonic() + 5.0, lambda: False, pump, monotonic, sleep)
+            except Exception as error:
+                cleanup_errors.append("disconnect: " + clean(error))
+        if cleanup_errors:
+            prefix = "Command accepted" if accepted else clean(operation_error or "Find My sound failed")
+            raise ValueError(prefix + "; cleanup failed: " + "; ".join(cleanup_errors))
+    if operation_error is not None:
+        raise operation_error
+    return accepted
+
+
+def main(args):
+    adapter, expected_id, address, address_type = validate_args(args)
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    DBusGMainLoop(set_as_default=True)
+    stopped = {"value": False}
+
+    def stop(*_unused):
+        stopped["value"] = True
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+
+    def cancelled():
+        if stopped["value"]:
+            return True
+        readable, _, _ = select.select([sys.stdin.buffer], [], [], 0)
+        if not readable:
+            return False
+        return not sys.stdin.buffer.read(1)
+
+    name = run_sound(dbus, dbus.SystemBus(), adapter, expected_id, address, address_type, cancelled)
+    if stopped["value"]:
+        raise ValueError("Find My sound cancelled")
+    print("status	Accepted " + name, flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (ValueError, OSError) as error:
+        print("status	" + clean(error), flush=True)
+        sys.exit(1)
+    except Exception as error:
+        print("status	" + clean(error), flush=True)
+        sys.exit(1)

@@ -55,6 +55,7 @@ enum class MarauderMenuAction {
     OpenBluetoothMeta,
     OpenBluetoothSerial,
     OpenBluetoothSwiftPair,
+    OpenBluetoothFindMySound,
     OpenRemoteId,
     OpenGpsInfo,
     OpenWardrive,

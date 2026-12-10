@@ -881,6 +881,135 @@ std::string BluetoothAdvertiseSession::poll() {
     return {};
 }
 
+
+BluetoothFindMySoundSession::~BluetoothFindMySoundSession() { stop(); }
+
+void BluetoothFindMySoundSession::finish_stop() {
+#if defined(__linux__) && !USE_DESKTOP
+    if (socket_ >= 0) close(socket_);
+#endif
+    socket_ = child_ = -1;
+    pending_.clear();
+    terminal_status_.clear();
+}
+
+void BluetoothFindMySoundSession::stop() {
+#if defined(__linux__) && !USE_DESKTOP
+    if (socket_ >= 0) shutdown(socket_, SHUT_WR);
+    if (child_ > 0) {
+        int status{};
+        bool reaped = false;
+        for (int attempt = 0; attempt < 300; ++attempt) {
+            const auto result = waitpid(child_, &status, WNOHANG);
+            if (result == child_ || (result < 0 && errno == ECHILD)) { reaped = true; break; }
+            if (result < 0 && errno != EINTR) break;
+            usleep(50000);
+        }
+        if (!reaped) {
+            (void)kill(child_, SIGTERM);
+            for (int attempt = 0; attempt < 120; ++attempt) {
+                const auto result = waitpid(child_, &status, WNOHANG);
+                if (result == child_ || (result < 0 && errno == ECHILD)) { reaped = true; break; }
+                if (result < 0 && errno != EINTR) break;
+                usleep(50000);
+            }
+        }
+        if (!reaped) {
+            (void)kill(child_, SIGKILL);
+            while (waitpid(child_, &status, 0) < 0 && errno == EINTR) {}
+        }
+    }
+#endif
+    finish_stop();
+}
+
+bool BluetoothFindMySoundSession::start(const std::string& adapter, const std::string& stable_id,
+                                         const std::string& address,
+                                         const std::string& address_type) {
+    stop();
+    const bool adapter_ok = adapter.size() >= 4 && adapter.size() <= 6 &&
+        adapter.compare(0, 3, "hci") == 0 &&
+        std::all_of(adapter.begin() + 3, adapter.end(),
+                    [](unsigned char c) { return c >= '0' && c <= '9'; });
+    const bool id_ok = stable_id.size() == 64 &&
+        std::all_of(stable_id.begin(), stable_id.end(),
+                    [](unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    bool address_ok = address.size() == 17;
+    for (std::size_t index = 0; address_ok && index < address.size(); ++index) {
+        address_ok = index % 3 == 2 ? address[index] == ':' :
+            std::isxdigit(static_cast<unsigned char>(address[index])) != 0;
+    }
+    const bool type_ok = address_type == "public" || address_type == "random";
+    if (!adapter_ok || !id_ok || !address_ok || !type_ok) return false;
+#if defined(__linux__) && !USE_DESKTOP
+    int ends[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) return false;
+    posix_spawn_file_actions_t actions;
+    int err = posix_spawn_file_actions_init(&actions);
+    if (!err) {
+        err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
+        if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
+        char program[] = "/usr/lib/marauder/bluetooth-findmy-sound";
+        char* args[] = {program, const_cast<char*>(adapter.c_str()),
+                        const_cast<char*>(stable_id.c_str()), const_cast<char*>(address.c_str()),
+                        const_cast<char*>(address_type.c_str()), nullptr};
+        if (!err) err = posix_spawn(&child_, program, &actions, nullptr, args, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(ends[1]);
+    if (!err) { socket_ = ends[0]; return true; }
+    close(ends[0]);
+#endif
+    return false;
+}
+
+std::string BluetoothFindMySoundSession::poll() {
+#if defined(__linux__) && !USE_DESKTOP
+    if (socket_ < 0) return {};
+    std::string update;
+    char buffer[256];
+    for (int reads = 0; reads < 4; ++reads) {
+        const auto count = recv(socket_, buffer, sizeof(buffer), MSG_DONTWAIT);
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
+        pending_.append(buffer, static_cast<std::size_t>(count));
+        if (pending_.size() > 1024) {
+            terminal_status_ = "Find My sound helper protocol error";
+            break;
+        }
+        std::size_t line_end;
+        while ((line_end = pending_.find('\n')) != std::string::npos) {
+            const auto line = pending_.substr(0, line_end);
+            pending_.erase(0, line_end + 1);
+            if (line.compare(0, 9, "progress\t") == 0) update = line.substr(9, 80);
+            else if (line.compare(0, 7, "status\t") == 0)
+                terminal_status_ = line.substr(7, 80);
+        }
+    }
+    if (child_ > 0) {
+        int status{};
+        const auto reaped = waitpid(child_, &status, WNOHANG);
+        if (reaped == child_ || (reaped < 0 && errno == ECHILD)) {
+            auto result = terminal_status_;
+            if (result.empty()) {
+                const bool clean = reaped < 0 || (WIFEXITED(status) && WEXITSTATUS(status) == 0);
+                result = clean ? "Find My sound finished" : "Find My sound helper unavailable";
+            }
+            finish_stop();
+            return result;
+        }
+        if (reaped < 0 && errno != EINTR) {
+            finish_stop();
+            return "Find My sound cleanup failed";
+        }
+    }
+    return update;
+#else
+    return {};
+#endif
+}
+
 BluetoothHciSession::~BluetoothHciSession() { stop(); }
 void BluetoothHciSession::stop() {
 #if defined(__linux__) && !USE_DESKTOP

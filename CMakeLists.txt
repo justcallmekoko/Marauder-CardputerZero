@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.104 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.105 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -635,6 +635,8 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_test(NAME csa_attack_test COMMAND csa_attack_test)
     add_test(NAME monitor_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_session_test.py)
     add_test(NAME bluetooth_advertise_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_advertise_session_test.py)
+    add_test(NAME bluetooth_findmy_sound_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_findmy_sound_test.py)
+    add_test(NAME find_my_sound_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/find_my_sound_ui_test.py)
     add_test(NAME bluetooth_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_attack_ui_test.py)
     add_test(NAME sustained_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/sustained_attack_ui_test.py)
     add_test(NAME handshake_capture_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/handshake_capture_ui_test.py)

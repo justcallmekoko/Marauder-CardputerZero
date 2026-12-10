@@ -32,6 +32,16 @@ The payload foundation itself performs no RF transmission. Its generic rotating-
 
 The first transmitting integration exposes only Swift Pair. It uses an unprivileged BlueZ D-Bus helper with one non-connectable broadcast instance, no MAC rotation, no automatic repeat, no arbitrary payload input, and no controller power changes. Registration is asynchronous so BlueZ can query the exported advertisement without deadlocking. The helper re-derives and verifies the selected stable physical adapter identity immediately before and after registration, rejects active discovery or unavailable advertising capacity, and runs continuously until stdin closure, signal, BlueZ release, or an explicit UI stop before unregistering in cleanup. The UI never auto-starts: Enter arms, a second literal Enter starts, and Enter/Esc/navigation/shutdown stop and clean up. Other payload families remain unavailable until they have equivalent lifecycle evidence.
 
+## Find My Sound
+
+Find My Sound is a separate, targeted BlueZ GATT client operation. It appears under Bluetooth attacks and as **Play sound** in the operations list for records classified as Find My. Opening the operation is review-only; a second Enter confirms the physical sound request. The app freezes one observed address and address type, stops discovery, re-verifies the selected physical adapter identity, and invokes only one allowlisted service/characteristic/command tuple:
+
+- AirTag `7dfc9000…` / `7dfc9001…`: `af`
+- FMNA `fd44` / `4f860003…`: `01 00 03`
+- DULT `15190001…` / `8e0c0001…`: `00 03`
+
+The helper never pairs, bonds, trusts, or accepts arbitrary UUIDs or command bytes. It connects only to the exact cached BlueZ device object, requires a writable matching characteristic, uses a write-with-response request, disconnects connections it created, and cancels on Esc, navigation, shutdown, stdin closure, adapter identity change, timeout, or helper failure. A failed target lookup requires a new scan rather than silently selecting another address.
+
 ## Required activation gates
 
 Before exposing an attack as available:
@@ -47,4 +57,4 @@ Before exposing an attack as available:
 
 - Combined spam depends on the six individual advertisement families and should be enabled only after each has independent lifecycle evidence.
 - AirTag replay requires captured payload validation, target freezing, address-type preservation, stale-target rejection, and exact stop behavior.
-- FindMy Sound performs targeted GATT writes and needs a separate confirmation flow, target snapshot, command-specific compatibility checks, and strict one-target limits.
+- Further Find My commands must receive their own allowlisted UUID/command validation and must not broaden the Sound helper into an arbitrary GATT writer.
