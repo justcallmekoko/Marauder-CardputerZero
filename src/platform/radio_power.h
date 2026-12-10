@@ -182,6 +182,23 @@ private:
     std::string pending_;
     void finish_stop();
 };
+
+class BluetoothFindMySoundSession {
+public:
+    BluetoothFindMySoundSession() = default;
+    BluetoothFindMySoundSession(const BluetoothFindMySoundSession&) = delete;
+    BluetoothFindMySoundSession& operator=(const BluetoothFindMySoundSession&) = delete;
+    ~BluetoothFindMySoundSession();
+    bool start(const std::string& adapter, const std::string& stable_id,
+               const std::string& address, const std::string& address_type);
+    void stop();
+    std::string poll();
+    bool active() const { return socket_ >= 0; }
+private:
+    int socket_{-1}, child_{-1};
+    std::string pending_, terminal_status_;
+    void finish_stop();
+};
 std::string begin_radio_session();
 void end_radio_session(const std::string& directory);
 RadioInventory read_radios(std::string id, bool enable, const std::string& directory);

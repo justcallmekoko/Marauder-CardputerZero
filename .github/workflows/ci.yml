@@ -92,6 +92,7 @@ jobs:
           test -x "$RUNNER_TEMP/marauder-control/postrm"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-session"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-advertise-session"
+          test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-findmy-sound"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/ble-hci-monitor"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/wardrive-upload"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/app-updater"
