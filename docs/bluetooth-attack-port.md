@@ -40,7 +40,7 @@ Find My Sound is a separate, targeted BlueZ GATT client operation. It appears un
 - FMNA `fd44` / `4f860003…`: `01 00 03`
 - DULT `15190001…` / `8e0c0001…`: `00 03`
 
-The helper never pairs, bonds, trusts, or accepts arbitrary UUIDs or command bytes. It connects only to the exact cached BlueZ device object, requires a writable matching characteristic, uses a write-with-response request, disconnects connections it created, and cancels on Esc, navigation, shutdown, stdin closure, adapter identity change, timeout, or helper failure. A failed target lookup requires a new scan rather than silently selecting another address.
+The helper never pairs, bonds, trusts, or accepts arbitrary UUIDs or command bytes. It connects only to the exact cached BlueZ device object, requires a writable matching characteristic, uses a write-with-response request, disconnects connections it created, and cancels on Esc, navigation, shutdown, stdin closure, adapter identity change, timeout, or helper failure. An AirTag normally closes the BLE connection after accepting `af`; a matching BlueZ `Failed` or `NotConnected` result is reported as submitted-but-unacknowledged only when the write was submitted, the selected adapter identity is unchanged, and the exact device is confirmed disconnected. `NoReply` remains an error because it can indicate a local BlueZ timeout rather than tracker completion. The result screen always starts a fresh scan before another request because Find My addresses can rotate and a tracker may temporarily stop accepting links. A failed target lookup never silently selects another address.
 
 ## Required activation gates
 

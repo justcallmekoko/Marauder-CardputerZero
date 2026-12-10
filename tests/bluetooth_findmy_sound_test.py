@@ -142,10 +142,14 @@ class Device:
 
 
 class Characteristic:
-    def __init__(self, queue, delayed_write=False, fail_stop_notify=False):
+    def __init__(self, queue, delayed_write=False, fail_stop_notify=False,
+                 write_error=None, on_write_error=None, on_write_success=None):
         self.queue = queue
         self.delayed_write = delayed_write
         self.fail_stop_notify = fail_stop_notify
+        self.write_error = write_error
+        self.on_write_error = on_write_error
+        self.on_write_success = on_write_success
         self.events = []
 
     def StartNotify(self, reply_handler, error_handler, timeout=None):
@@ -161,12 +165,26 @@ class Characteristic:
         reply_handler()
 
     def WriteValue(self, value, options, reply_handler, error_handler, timeout=None):
-        del error_handler
         self.events.append(("write", bytes(value), dict(options), timeout))
-        if self.delayed_write:
+        if self.write_error is not None:
+            if self.on_write_error is not None:
+                self.on_write_error()
+            error_handler(self.write_error)
+        elif self.delayed_write:
             self.queue.items.extend((lambda: None, reply_handler))
         else:
+            if self.on_write_success is not None:
+                self.on_write_success()
             reply_handler()
+
+
+class FakeDbusError(RuntimeError):
+    def __init__(self, name, message="remote disconnected"):
+        super().__init__(name + ": " + message)
+        self.name = name
+
+    def get_dbus_name(self):
+        return self.name
 
 
 class Bus:
@@ -193,7 +211,8 @@ class FakeDbus:
 
 def environment(profile="FMNA", connected=False, discovering=False, powered=True,
                 delayed_connect=False, delayed_write=False, fail_disconnect=False,
-                fail_stop_notify=False, connect_without_reply=False):
+                fail_stop_notify=False, connect_without_reply=False, write_error=None,
+                disconnect_on_write_error=False, disconnect_on_write_success=False):
     choices = {
         "AirTag": (module.AIRTAG_SERVICE, module.AIRTAG_CHARACTERISTIC, ("write",)),
         "FMNA": (module.FMNA_SERVICE, module.FMNA_CHARACTERISTIC, ("write", "indicate")),
@@ -207,7 +226,14 @@ def environment(profile="FMNA", connected=False, discovering=False, powered=True
     })
     device = Device(device_properties, queue, delayed_connect, fail_disconnect,
                     connect_without_reply)
-    characteristic = Characteristic(queue, delayed_write, fail_stop_notify)
+    def mark_disconnected():
+        if disconnect_on_write_error:
+            device_properties.values[("org.bluez.Device1", "Connected")] = False
+    def mark_disconnected_on_success():
+        if disconnect_on_write_success:
+            device_properties.values[("org.bluez.Device1", "Connected")] = False
+    characteristic = Characteristic(queue, delayed_write, fail_stop_notify, write_error,
+                                    mark_disconnected, mark_disconnected_on_success)
     adapter = Properties({
         ("org.bluez.Adapter1", "Powered"): powered,
         ("org.bluez.Adapter1", "Discovering"): discovering,
@@ -236,7 +262,7 @@ def test_run_sound_cleanup_commands_and_preconditions():
     module.adapter_stable_id = lambda _adapter: "a" * 64
     try:
         bus, _, device, characteristic, queue, _, _ = environment()
-        assert invoke(bus, queue) == "FMNA"
+        assert invoke(bus, queue) == ("FMNA", False)
         assert device.events == [("connect", 15), ("disconnect", 5)]
         assert characteristic.events == [
             ("start-notify", 5),
@@ -300,6 +326,60 @@ def test_cancel_and_object_removal_cleanup():
         module.adapter_stable_id = original
 
 
+def test_airtag_remote_disconnect_after_submission_is_accepted():
+    original = module.adapter_stable_id
+    module.adapter_stable_id = lambda _adapter: "a" * 64
+    try:
+        failed = FakeDbusError("org.bluez.Error.Failed")
+        bus, _, device, characteristic, queue, _, _ = environment(
+            "AirTag", write_error=failed, disconnect_on_write_error=True)
+        assert invoke(bus, queue) == ("AirTag", True)
+        assert any(event[0] == "write" for event in characteristic.events)
+        assert device.events == [("connect", 15)]
+
+        bus, _, device, _, queue, _, _ = environment("AirTag", write_error=failed)
+        expect_error(lambda: invoke(bus, queue), "org.bluez.Error.Failed")
+        assert device.events[-1] == ("disconnect", 5)
+
+        no_reply = FakeDbusError("org.freedesktop.DBus.Error.NoReply")
+        bus, _, device, _, queue, _, _ = environment(
+            "AirTag", write_error=no_reply, disconnect_on_write_error=True)
+        expect_error(lambda: invoke(bus, queue), "org.freedesktop.DBus.Error.NoReply")
+        assert device.events == [("connect", 15)]
+
+        bus, _, device, _, queue, _, _ = environment(
+            "AirTag", disconnect_on_write_success=True)
+        assert invoke(bus, queue) == ("AirTag", False)
+        assert device.events == [("connect", 15)]
+
+        not_connected = FakeDbusError("org.bluez.Error.NotConnected")
+        bus, _, device, _, queue, _, _ = environment(
+            "AirTag", write_error=not_connected, disconnect_on_write_error=True)
+        assert invoke(bus, queue) == ("AirTag", True)
+        assert device.events == [("connect", 15)]
+        bus, _, device, _, queue, _, _ = environment("AirTag", write_error=not_connected)
+        expect_error(lambda: invoke(bus, queue), "org.bluez.Error.NotConnected")
+        assert device.events[-1] == ("disconnect", 5)
+
+        bus, _, device, characteristic, queue, _, _ = environment("AirTag")
+        characteristic.on_write_success = lambda: queue.items.append(
+            lambda: device.properties.values.__setitem__(
+                ("org.bluez.Device1", "Connected"), False))
+        assert invoke(bus, queue) == ("AirTag", False)
+        assert device.events == [("connect", 15)]
+
+        bus, _, device, _, queue, _, _ = environment("AirTag")
+        assert invoke(bus, queue) == ("AirTag", False)
+        assert device.events[-1] == ("disconnect", 5)
+
+        bus, _, device, _, queue, _, _ = environment(
+            "FMNA", write_error=failed, disconnect_on_write_error=True)
+        expect_error(lambda: invoke(bus, queue), "org.bluez.Error.Failed")
+        assert device.events == [("connect", 15)]
+    finally:
+        module.adapter_stable_id = original
+
+
 def test_identity_rechecked_before_write():
     original = module.adapter_stable_id
     values = iter(("a" * 64, "a" * 64, "a" * 64, "b" * 64))
@@ -313,12 +393,33 @@ def test_identity_rechecked_before_write():
         module.adapter_stable_id = original
 
 
+def test_disconnect_before_write_is_not_accepted():
+    original = module.adapter_stable_id
+    bus, _, device, characteristic, queue, _, _ = environment("AirTag")
+    checks = {"count": 0}
+
+    def stable(_adapter):
+        checks["count"] += 1
+        if checks["count"] == 4:
+            device.properties.values[("org.bluez.Device1", "Connected")] = False
+        return "a" * 64
+
+    module.adapter_stable_id = stable
+    try:
+        expect_error(lambda: invoke(bus, queue), "disconnected before command")
+        assert not characteristic.events
+        assert device.events == [("connect", 15)]
+    finally:
+        module.adapter_stable_id = original
+
+
 def test_runtime_contracts():
     helper_text = HELPER.read_text()
     ui_text = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text()
     wrapper_text = (ROOT / "src/platform/radio_power.cpp").read_text()
     assert "DBusGMainLoop(set_as_default=True)" in helper_text
-    assert "status\tAccepted " in helper_text
+    assert 'outcome = "Submitted " if submitted_disconnect else "Accepted "' in helper_text
+    assert 'print("status\t" + outcome + name' in helper_text
     assert "std::chrono::seconds(55)" in ui_text
     assert "attempt < 300" in wrapper_text and "attempt < 120" in wrapper_text
 
@@ -328,7 +429,9 @@ def main():
     test_target_selection_is_exact_and_allowlisted()
     test_run_sound_cleanup_commands_and_preconditions()
     test_cancel_and_object_removal_cleanup()
+    test_airtag_remote_disconnect_after_submission_is_accepted()
     test_identity_rechecked_before_write()
+    test_disconnect_before_write_is_not_accepted()
     test_runtime_contracts()
     print("Find My Sound helper contracts passed")
 

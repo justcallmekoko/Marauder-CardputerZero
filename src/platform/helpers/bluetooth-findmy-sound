@@ -31,6 +31,21 @@ def clean(value):
     return "".join(c if 32 <= ord(c) < 127 else " " for c in str(value))[:80].strip()
 
 
+def dbus_error_name(error):
+    getter = getattr(error, "get_dbus_name", None)
+    if callable(getter):
+        try:
+            return clean(getter())
+        except Exception:
+            pass
+    message = str(error)
+    for name in ("org.bluez.Error.Failed", "org.bluez.Error.NotConnected",
+                 "org.freedesktop.DBus.Error.NoReply"):
+        if name in message:
+            return name
+    return ""
+
+
 def text(path):
     try:
         return path.read_text().strip()
@@ -122,8 +137,8 @@ def default_pump():
 
 def wait_async(start, deadline, cancelled, pump, monotonic, sleep,
                defer_cancel=False, cancellation_message="Find My sound cancelled",
-               on_reply=None):
-    result = {"done": False, "error": None}
+               on_reply=None, accept_error=None):
+    result = {"done": False, "error": None, "accepted_error": None}
 
     def replied(*_unused):
         if on_reply is not None:
@@ -131,6 +146,10 @@ def wait_async(start, deadline, cancelled, pump, monotonic, sleep,
         result["done"] = True
 
     def failed(error):
+        if accept_error is not None and accept_error(error):
+            result["accepted_error"] = error
+            result["done"] = True
+            return
         result["error"] = error
         result["done"] = True
 
@@ -152,6 +171,7 @@ def wait_async(start, deadline, cancelled, pump, monotonic, sleep,
         raise ValueError("Find My sound operation failed: " + clean(result["error"]))
     if cancellation_seen:
         raise ValueError(cancellation_message)
+    return result["accepted_error"]
 
 
 def run_sound(dbus, bus, adapter, expected_id, address, address_type,
@@ -180,6 +200,7 @@ def run_sound(dbus, bus, adapter, expected_id, address, address_type,
     notify = None
     notify_started = {"value": False}
     accepted = None
+    submitted_disconnect = False
     operation_error = None
     try:
         if cancelled():
@@ -238,14 +259,47 @@ def run_sound(dbus, bus, adapter, expected_id, address, address_type,
         latest = manager.GetManagedObjects()
         if device_path not in latest or characteristic_path not in latest:
             raise ValueError("Find My target unavailable")
+        if not bool(device_properties.Get("org.bluez.Device1", "Connected")):
+            raise ValueError("Find My target disconnected before command; wait and rescan")
         print("progress	Writing " + name + " sound command", flush=True)
-        wait_async(lambda ok, fail: characteristic.WriteValue(
+
+        def expected_airtag_disconnect(error):
+            return name == "AirTag" and dbus_error_name(error) in {
+                "org.bluez.Error.Failed", "org.bluez.Error.NotConnected"
+            }
+
+        write_error = wait_async(lambda ok, fail: characteristic.WriteValue(
                        dbus.Array(command, signature="y"),
                        {"type": dbus.String("request")}, reply_handler=ok,
                        error_handler=fail, timeout=10),
                    monotonic() + 10.0, cancelled, pump, monotonic, sleep,
                    defer_cancel=True,
-                   cancellation_message="Cancellation requested after command submission")
+                   cancellation_message="Cancellation requested after command submission",
+                   accept_error=expected_airtag_disconnect)
+        if write_error is not None:
+            if adapter_stable_id(adapter) != expected_id:
+                raise ValueError("Bluetooth adapter identity changed")
+            try:
+                disconnected = not bool(device_properties.Get("org.bluez.Device1", "Connected"))
+            except Exception:
+                disconnected = device_path not in manager.GetManagedObjects()
+            if not disconnected:
+                raise ValueError("Find My sound operation failed: " + clean(write_error))
+            submitted_disconnect = True
+            print("progress	AirTag command submitted; tracker disconnected", flush=True)
+        elif name == "AirTag":
+            disconnect_deadline = monotonic() + 1.0
+            while monotonic() < disconnect_deadline:
+                pump()
+                try:
+                    disconnected = not bool(
+                        device_properties.Get("org.bluez.Device1", "Connected"))
+                except Exception:
+                    disconnected = device_path not in manager.GetManagedObjects()
+                if disconnected:
+                    print("progress	AirTag accepted command and disconnected", flush=True)
+                    break
+                sleep(0.05)
         accepted = name
     except Exception as error:
         operation_error = error
@@ -258,12 +312,17 @@ def run_sound(dbus, bus, adapter, expected_id, address, address_type,
                            monotonic() + 5.0, lambda: False, pump, monotonic, sleep)
             except Exception as error:
                 cleanup_errors.append("notification cleanup: " + clean(error))
-        should_disconnect = connection_owned["value"]
-        if connection_started and not should_disconnect:
+        should_disconnect = False
+        if connection_started:
             try:
-                should_disconnect = bool(device_properties.Get("org.bluez.Device1", "Connected"))
+                connected_now = bool(device_properties.Get("org.bluez.Device1", "Connected"))
+                should_disconnect = connected_now and (connection_owned["value"] or connection_started)
             except Exception as error:
-                cleanup_errors.append("connection ownership check: " + clean(error))
+                try:
+                    if device_path in manager.GetManagedObjects():
+                        cleanup_errors.append("connection state unavailable: " + clean(error))
+                except Exception:
+                    cleanup_errors.append("connection ownership check: " + clean(error))
         if should_disconnect:
             try:
                 wait_async(lambda ok, fail: device.Disconnect(
@@ -272,11 +331,12 @@ def run_sound(dbus, bus, adapter, expected_id, address, address_type,
             except Exception as error:
                 cleanup_errors.append("disconnect: " + clean(error))
         if cleanup_errors:
-            prefix = "Command accepted" if accepted else clean(operation_error or "Find My sound failed")
+            prefix = ("Command submitted" if submitted_disconnect else "Command accepted") \
+                if accepted else clean(operation_error or "Find My sound failed")
             raise ValueError(prefix + "; cleanup failed: " + "; ".join(cleanup_errors))
     if operation_error is not None:
         raise operation_error
-    return accepted
+    return accepted, submitted_disconnect
 
 
 def main(args):
@@ -300,10 +360,12 @@ def main(args):
             return False
         return not sys.stdin.buffer.read(1)
 
-    name = run_sound(dbus, dbus.SystemBus(), adapter, expected_id, address, address_type, cancelled)
+    name, submitted_disconnect = run_sound(
+        dbus, dbus.SystemBus(), adapter, expected_id, address, address_type, cancelled)
     if stopped["value"]:
         raise ValueError("Find My sound cancelled")
-    print("status	Accepted " + name, flush=True)
+    outcome = "Submitted " if submitted_disconnect else "Accepted "
+    print("status	" + outcome + name, flush=True)
 
 
 if __name__ == "__main__":
