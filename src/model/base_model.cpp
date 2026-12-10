@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <cstdio>
 
@@ -52,6 +53,7 @@ static std::filesystem::path credential_path(Credential field) {
         case Credential::WigleName: return preference_path("wigle-api-name");
         case Credential::WigleToken: return preference_path("wigle-api-token");
         case Credential::WdgKey: return preference_path("wdgwars-api-key");
+        case Credential::ClusterKey: return preference_path("cluster-shared-key");
     }
     return {};
 }
@@ -109,6 +111,26 @@ bool store_credential(Credential field, const std::string& value) {
     return replace_preference(credential_path(field), value);
 }
 
+std::string load_credential(Credential field) {
+    const auto path = credential_path(field);
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return {};
+    struct stat info{};
+    std::string value;
+    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+        info.st_size > 0 && info.st_size <= 512) {
+        value.resize(static_cast<std::size_t>(info.st_size));
+        if (read(fd, value.data(), value.size()) != static_cast<ssize_t>(value.size()))
+            value.clear();
+    }
+    close(fd);
+    return value;
+}
+
+std::string cluster_packet_number_path() {
+    return preference_path("cluster-tx-pn").string();
+}
+
 std::string saved_gps_id() {
     const auto id = read_value("gps-receiver");
     return id.size() == 64 && id.find_first_not_of("0123456789abcdef") == std::string::npos ? id : "";
@@ -164,6 +186,27 @@ bool BaseModel::cycle_wardrive_adapters() {
     wardrive_all_idle_adapters_ = !wardrive_all_idle_adapters_;
     return true;
 }
+bool BaseModel::cycle_wardrive_mode() {
+    const auto next = wardrive_mode_ == WardriveMode::Auto ? WardriveMode::Local :
+                      wardrive_mode_ == WardriveMode::Local ? WardriveMode::Cluster : WardriveMode::Auto;
+    const char* value = next == WardriveMode::Auto ? "auto" :
+                        next == WardriveMode::Local ? "local" : "cluster";
+    if (!save_value("wardrive-mode", value)) return false;
+    wardrive_mode_ = next;
+    return true;
+}
+bool BaseModel::set_cluster_encryption(bool enabled) {
+    if (!save_value("cluster-encryption", enabled ? "on" : "off")) return false;
+    cluster_encryption_ = enabled;
+    return true;
+}
+bool BaseModel::set_wardrive_link_id(const std::string& stable_id) {
+    if (stable_id.size() > 256 || stable_id.find_first_of("\r\n") != std::string::npos ||
+        stable_id.rfind("ifindex:", 0) == 0 ||
+        !save_value("wardrive-link-adapter", stable_id)) return false;
+    wardrive_link_id_ = stable_id;
+    return true;
+}
 bool BaseModel::save_geofence(std::size_t index, const Geofence& fence) {
     if (index >= geofences_.size() || !valid_geofence(fence)) return false;
     const auto value = std::string(fence.enabled ? "1\n" : "0\n") +
@@ -213,6 +256,13 @@ BaseModel::BaseModel() {
     wardrive_dwell_ms_ = load_choice("wardrive-dwell-ms", wardrive_dwell_levels);
     wardrive_priority_ = load_choice("wardrive-priority", wardrive_priority_profiles);
     wardrive_all_idle_adapters_ = read_value("wardrive-all-idle") != "off";
+    const auto mode = read_value("wardrive-mode");
+    wardrive_mode_ = mode == "local" ? WardriveMode::Local :
+                     mode == "cluster" ? WardriveMode::Cluster : WardriveMode::Auto;
+    cluster_encryption_ = read_value("cluster-encryption") == "on";
+    wardrive_link_id_ = read_value("wardrive-link-adapter");
+    if (wardrive_link_id_.size() > 256 || wardrive_link_id_.find_first_of("\r\n") != std::string::npos ||
+        wardrive_link_id_.rfind("ifindex:", 0) == 0) wardrive_link_id_.clear();
     trusted_profile_ = read_value("trusted-wifi-uuid");
     traffic_monitor_source_ = read_value("traffic-graph-source") != "adapter";
     documents_ = read_value("screenshot-folder") == "Documents";
@@ -309,6 +359,7 @@ void BaseModel::toggle_page() {
         case AppPage::PortalFiles:
         case AppPage::RemoteId:
         case AppPage::GpsTool:
+        case AppPage::Geofences:
         case AppPage::MapPacks:
         case AppPage::BluetoothCapture:
         case AppPage::CredentialImport:

@@ -38,6 +38,10 @@
 #include "karma.h"
 #include "recon_session.h"
 #include "app_update.h"
+#include "cluster_core.h"
+#include "cluster_crypto.h"
+#include "cluster_pn.h"
+#include "cluster_receipts.h"
 
 #include <algorithm>
 #include <atomic>
@@ -79,6 +83,10 @@ public:
         std::string interface_name;
         std::string product;
         std::vector<unsigned> frequencies;
+        std::string role{"LOCAL"};
+        std::string state;
+        int rssi{-128};
+        uint32_t age_ms{}, observations{};
     };
     BaseViewModel();
     ~BaseViewModel();
@@ -482,6 +490,9 @@ public:
     void scroll_wardrive_channels(int direction);
     std::size_t wardrive_channel_offset() const { return wardrive_channel_offset_; }
     std::vector<WardriveRadioAssignment> wardrive_radio_assignments() const;
+    bool wardrive_uses_cluster() const { return model_.wardrive_mode() != model::WardriveMode::Local; }
+    std::string wardrive_link_state() const;
+    unsigned wardrive_node_count() const;
     void scroll_wardrive_assignment(int direction);
     void scroll_wardrive_assignment_channels(int direction);
     std::size_t wardrive_assignment_index() const;
@@ -760,7 +771,13 @@ private:
     void run_wardrive_capture(std::vector<platform::wireless::AdapterInfo> adapters,
                               std::string selected_id,
                               std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
-                              bool all_idle, unsigned dwell_ms, unsigned priority);
+                              bool all_idle, unsigned dwell_ms, unsigned priority,
+                              model::WardriveMode mode, std::string link_id,
+                              bool encrypt_c5, bool fast_legacy_ack,
+                              platform::cluster::Lmk lmk,
+                              std::string packet_number_path,
+                              std::vector<platform::cluster::DurableReceipt> restored_receipts);
+    void process_cluster_records();
     std::string start_pcap_capture(platform::pcap::Filter filter);
     void advance_wifi_channel();
     static void wifi_scan_timer_cb(lv_timer_t* timer);
@@ -859,6 +876,13 @@ private:
     std::size_t wardrive_assignment_channel_page_{};
     mutable std::mutex wardrive_plan_mutex_;
     std::vector<WardriveRadioAssignment> wardrive_radio_assignments_;
+    mutable std::mutex cluster_mutex_;
+    std::vector<platform::cluster::NodeView> cluster_nodes_;
+    std::vector<platform::cluster::PendingRecord> incoming_cluster_records_;
+    std::deque<std::pair<uint64_t, Delivery::Status>> cluster_completions_;
+    std::string cluster_link_name_, cluster_link_mac_, cluster_link_error_;
+    std::atomic<bool> cluster_link_active_{false};
+    platform::cluster::ReceiptStore cluster_receipts_;
     std::string gps_id_, radio_session_;
     platform::gps::Log gps_log_;
     GpsTool gps_tool_{GpsTool::Info};

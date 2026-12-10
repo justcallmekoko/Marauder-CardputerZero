@@ -13,6 +13,7 @@
 namespace model {
 
 enum class BatteryDisplay { Both, Icon, Percent };
+enum class WardriveMode { Auto, Local, Cluster };
 const char* battery_display_name(BatteryDisplay mode);
 
 enum class AppPage {
@@ -45,9 +46,11 @@ enum class AppPage {
 std::string saved_gps_id();
 bool save_gps_id(const std::string& id);
 
-enum class Credential { WigleName, WigleToken, WdgKey };
+enum class Credential { WigleName, WigleToken, WdgKey, ClusterKey };
 bool credential_saved(Credential field);
 bool store_credential(Credential field, const std::string& value);
+std::string load_credential(Credential field);
+std::string cluster_packet_number_path();
 
 class BaseModel {
 public:
@@ -82,6 +85,12 @@ public:
     unsigned wardrive_dwell_ms() const { return wardrive_dwell_ms_; }
     unsigned wardrive_priority() const { return wardrive_priority_; }
     bool wardrive_all_idle_adapters() const { return wardrive_all_idle_adapters_; }
+    WardriveMode wardrive_mode() const { return wardrive_mode_; }
+    bool cluster_encryption() const { return cluster_encryption_; }
+    const std::string& wardrive_link_id() const { return wardrive_link_id_; }
+    bool cycle_wardrive_mode();
+    bool set_cluster_encryption(bool enabled);
+    bool set_wardrive_link_id(const std::string& stable_id);
     bool cycle_wardrive_dwell();
     bool cycle_wardrive_priority();
     bool cycle_wardrive_adapters();
@@ -109,6 +118,9 @@ private:
     unsigned wardrive_dwell_ms_{650};
     unsigned wardrive_priority_{};
     bool wardrive_all_idle_adapters_{true};
+    WardriveMode wardrive_mode_{WardriveMode::Auto};
+    bool cluster_encryption_{};
+    std::string wardrive_link_id_;
     std::array<Geofence, kMaxGeofences> geofences_{};
     std::set<std::string> monitor_preferences_;
     unsigned map_zoom_{6};
