@@ -379,6 +379,12 @@ void HelpPopup::update_rows(model::AppPage page) {
         entries = {{"F / X", "Browse devices or actions"}, {"ENTER", "Open actions / selected action"},
                    {"D", "Start a new scan"}, {"SPACE", "Pause / resume scan"},
                    {"P", "Start / stop PCAP"}, {"ESC", "Back one level"}};
+    } else if (page == model::AppPage::BluetoothAttack) {
+        badge = "BT SWIFT PAIR";
+        entries = {{"ENTER", "Arm, explicitly start, or stop"},
+                   {"ESC", "Stop and return to menu"},
+                   {"LIMIT", "One broadcast instance; 10 seconds maximum"},
+                   {"SCOPE", "Authorized isolated testing only"}};
     } else if (page == model::AppPage::BluetoothActivity) {
         badge = "BT ACTIVITY";
         entries = {{"ENTER", "Pause / resume collection"}, {"D", "Start a new scan"},

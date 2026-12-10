@@ -28,7 +28,9 @@ src/platform/ble_attack_payload.* contains deterministic, allocation-bounded adv
 
 The generator preserves the upstream payload fields and name formats while rejecting malformed advertisement structures. The upstream Flipper sample declares a five-byte manufacturer field but appends nine bytes; the port corrects that AD length so strict parsers can consume it.
 
-No RF transmission is enabled by this tranche. The session contract is capped independently at 30 seconds and 120 payload rotations, with a minimum 250 ms rotation interval. A later helper must stop at the first exhausted limit, stop on stdin closure or parent death, unregister the advertisement on every exit, and reject stale or changed adapter identity. The initial UI/backend integration will expose only a single bounded Swift Pair advertisement for 10 seconds, without MAC rotation or automatic repeat; the other payload families remain unavailable until lifecycle evidence exists.
+The payload foundation itself performs no RF transmission. The general session contract is capped independently at 30 seconds and 120 payload rotations, with a minimum 250 ms rotation interval.
+
+The first transmitting integration exposes only Swift Pair. It uses an unprivileged BlueZ D-Bus helper with one non-connectable broadcast instance, a fixed 10-second maximum, no MAC rotation, no automatic repeat, no arbitrary payload input, and no controller power changes. The helper re-derives and verifies the selected stable physical adapter identity immediately before registration, rejects active discovery or unavailable advertising capacity, stops on timeout, stdin closure, or signal, and unregisters in cleanup. The UI never auto-starts: Enter arms, a second literal Enter starts, and Enter/Esc/navigation/shutdown stop and clean up. Other payload families remain unavailable until they have equivalent lifecycle evidence.
 
 ## Required activation gates
 
@@ -38,7 +40,7 @@ Before exposing an attack as available:
 2. Esc, navigation, shutdown, adapter changes, helper errors, time exhaustion, and rotation exhaustion must stop and clean up.
 3. The UI must state that the operation transmits BLE advertisements and is for an authorized isolated test environment.
 4. The helper must use the saved physical controller identity, not trust only hciN.
-5. Unit and mocked-D-Bus lifecycle tests must pass before any physical test.
+5. Unit and mocked-D-Bus lifecycle tests must pass before any physical test. The installed runtime must provide Python D-Bus and GLib bindings, as already required by the passive Bluetooth session helper.
 6. Physical RF validation requires an explicitly authorized isolated test environment and a separate receiver proving start, payload family, hard limits, and cleanup.
 
 ## Deferred functions

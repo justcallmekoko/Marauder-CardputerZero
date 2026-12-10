@@ -47,7 +47,7 @@ jobs:
 
       - name: Check Bluetooth discovery helper
         run: |
-          python3 -m py_compile src/platform/helpers/bluetooth-session src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session
+          python3 -m py_compile src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session
           python3 tests/wardrive_upload_test.py
           python3 tests/app_updater_test.py
 
@@ -90,6 +90,7 @@ jobs:
           test -x "$RUNNER_TEMP/marauder-control/postinst"
           test -x "$RUNNER_TEMP/marauder-control/postrm"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-session"
+          test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-advertise-session"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/ble-hci-monitor"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/wardrive-upload"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/app-updater"

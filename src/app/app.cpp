@@ -301,6 +301,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::BluetoothAttack) {
+                view_model_.bluetooth_attack_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::Geofences) {
                 view_model_.geofence_back();
                 return true;
@@ -485,6 +489,10 @@ private:
         if (view_model_.current_page() == model::AppPage::BluetoothActivity) {
             if (key == LV_KEY_ENTER) view_model_.bluetooth_start_stop();
             else if (key == 'd' || key == 'D') view_model_.bluetooth_restart_scan();
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::BluetoothAttack) {
+            if (key == LV_KEY_ENTER) view_model_.bluetooth_attack_enter();
             return true;
         }
         if (view_model_.current_page() == model::AppPage::WifiChannels) {
