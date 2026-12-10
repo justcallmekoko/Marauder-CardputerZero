@@ -73,8 +73,11 @@ const std::vector<Item>& items_for(Id menu) {
         {"Activity Analyzer", Color::Blue, Action::OpenBluetoothAnalyzer, Id::Main, false, true, RadioRequirement::Bluetooth},
     };
     static const std::vector<Item> bluetooth_attacks = {
-        {"Advertisement tools", Color::Orange, Action::None, Id::Main, false, false},
+        {"Advertisement tools", Color::Orange, Action::None, Id::BluetoothAdvertisementAttacks, true, true},
         {"Spoofing tools", Color::Red, Action::None, Id::Main, false, false},
+    };
+    static const std::vector<Item> bluetooth_advertisement_attacks = {
+        {"Swift Pair", Color::Orange, Action::OpenBluetoothSwiftPair, Id::Main, false, true, RadioRequirement::Bluetooth},
     };
     static const std::vector<Item> bluetooth_setup = {
         {"Bluetooth Adapter", Color::Purple, Action::OpenBluetoothAdapters, Id::Main, false, true},
@@ -145,6 +148,7 @@ const std::vector<Item>& items_for(Id menu) {
         case Id::BluetoothDiscover: return bluetooth_discover;
         case Id::BluetoothMonitor: return bluetooth_monitor;
         case Id::BluetoothAttacks: return bluetooth_attacks;
+        case Id::BluetoothAdvertisementAttacks: return bluetooth_advertisement_attacks;
         case Id::BluetoothSetup: return bluetooth_setup;
         case Id::Location: return location;
         case Id::Device: return device;
@@ -167,6 +171,7 @@ const char* title_for(Id menu) {
         case Id::BluetoothDiscover: return "Bluetooth > Discover";
         case Id::BluetoothMonitor: return "Bluetooth > Monitor";
         case Id::BluetoothAttacks: return "Bluetooth > Attacks";
+        case Id::BluetoothAdvertisementAttacks: return "Bluetooth > Attacks > Advertisements";
         case Id::BluetoothSetup: return "Bluetooth > Setup";
         case Id::Location: return "Location";
         case Id::Device: return "Device";

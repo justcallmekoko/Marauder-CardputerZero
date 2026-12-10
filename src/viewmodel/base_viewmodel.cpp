@@ -313,6 +313,7 @@ BaseViewModel::~BaseViewModel() {
     if (credential_import_job_.valid()) credential_import_job_.wait();
     if (credential_check_job_.valid()) credential_check_job_.wait();
     if (update_job_.valid()) update_job_.wait();
+    bluetooth_advertise_session_.stop();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
     gps_log_.stop();
@@ -1580,6 +1581,98 @@ void BaseViewModel::show_bluetooth_activity_page() {
     bluetooth_builder_ = true;
     model_.set_current_page(model::AppPage::BluetoothActivity);
     publish_navigation();
+}
+
+void BaseViewModel::show_bluetooth_swift_pair_page() {
+    bluetooth_advertise_session_.stop();
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    const auto* radio = collection_bluetooth_radio();
+    bluetooth_attack_state_ = BluetoothAttackState::Review;
+    bluetooth_attack_name_.clear();
+    bluetooth_attack_adapter_ = radio ? radio->product + " (" + radio->name + ")" :
+                                        "Selected adapter unavailable";
+    bluetooth_attack_status_ = radio ? "Review required" : "Selected Bluetooth adapter unavailable";
+    model_.set_current_page(model::AppPage::BluetoothAttack);
+    publish_navigation();
+}
+
+void BaseViewModel::bluetooth_attack_enter() {
+    if (bluetooth_attack_state_ == BluetoothAttackState::Starting ||
+        bluetooth_attack_state_ == BluetoothAttackState::Running) {
+        bluetooth_advertise_session_.stop();
+        bluetooth_attack_started_ = std::chrono::steady_clock::now();
+        bluetooth_attack_state_ = BluetoothAttackState::Stopping;
+        bluetooth_attack_status_ = "Stopping and unregistering";
+        return;
+    }
+    if (bluetooth_attack_state_ == BluetoothAttackState::Stopping) return;
+    if (bluetooth_attack_state_ == BluetoothAttackState::Finished ||
+        bluetooth_attack_state_ == BluetoothAttackState::Error) {
+        bluetooth_attack_state_ = BluetoothAttackState::Review;
+        bluetooth_attack_status_ = "Review required";
+        bluetooth_attack_name_.clear();
+        return;
+    }
+    const auto warning = bluetooth_collection_warning();
+    const auto* radio = collection_bluetooth_radio();
+    if (!warning.empty() || !radio || radio->id != model_.selected_bluetooth_id()) {
+        bluetooth_attack_state_ = BluetoothAttackState::Error;
+        bluetooth_attack_status_ = warning.empty() ? "Selected Bluetooth adapter unavailable" : warning;
+        return;
+    }
+    if (bluetooth_attack_state_ == BluetoothAttackState::Review) {
+        bluetooth_attack_state_ = BluetoothAttackState::Armed;
+        bluetooth_attack_status_ = "Press Enter again to transmit until stopped";
+        return;
+    }
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    const auto seed = static_cast<std::uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    platform::ble_attack::Generator generator(seed);
+    const auto payload = generator.next(platform::ble_attack::Kind::SwiftPair);
+    bluetooth_attack_name_.assign(payload.data.begin() + 7, payload.data.end());
+    if (!bluetooth_advertise_session_.start(radio->name, radio->id, bluetooth_attack_name_)) {
+        bluetooth_attack_state_ = BluetoothAttackState::Error;
+        bluetooth_attack_status_ = "Bluetooth advertiser unavailable";
+        bluetooth_attack_name_.clear();
+        return;
+    }
+    bluetooth_attack_started_ = std::chrono::steady_clock::now();
+    bluetooth_attack_state_ = BluetoothAttackState::Starting;
+    bluetooth_attack_status_ = "Registering advertisement";
+}
+
+void BaseViewModel::bluetooth_attack_back() {
+    bluetooth_advertise_session_.stop();
+    show_dashboard_page();
+}
+
+void BaseViewModel::update_bluetooth_attack() {
+    if (!bluetooth_advertise_session_.active()) return;
+    const auto message = bluetooth_advertise_session_.poll();
+    if (message == "Advertising" && bluetooth_attack_state_ == BluetoothAttackState::Starting) {
+        bluetooth_attack_state_ = BluetoothAttackState::Running;
+        bluetooth_attack_status_ = "Transmitting; Enter or Esc stops";
+    } else if (message == "Finished") {
+        bluetooth_attack_state_ = BluetoothAttackState::Finished;
+        bluetooth_attack_status_ = "Finished and unregistered";
+    } else if (!message.empty()) {
+        bluetooth_attack_state_ = BluetoothAttackState::Error;
+        bluetooth_attack_status_ = message;
+    }
+    if (!bluetooth_advertise_session_.active()) return;
+    const auto elapsed = std::chrono::steady_clock::now() - bluetooth_attack_started_;
+    const bool starting = bluetooth_attack_state_ == BluetoothAttackState::Starting;
+    const bool stopping = bluetooth_attack_state_ == BluetoothAttackState::Stopping;
+    const auto deadline = starting ? std::chrono::seconds(5) : std::chrono::seconds(3);
+    if ((starting || stopping) && elapsed > deadline) {
+        bluetooth_advertise_session_.stop();
+        bluetooth_attack_state_ = BluetoothAttackState::Error;
+        bluetooth_attack_status_ = starting ? "Bluetooth advertiser startup timeout" :
+                                              "Bluetooth advertiser cleanup timeout";
+    }
 }
 std::vector<std::size_t> BaseViewModel::wifi_visible_indices() const {
     std::vector<model::ReconListEntry> entries;
@@ -4340,6 +4433,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::OpenBluetoothFlock: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::Flock)); break;
         case Action::OpenBluetoothMeta: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::Meta)); break;
         case Action::OpenBluetoothSerial: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::SerialModule)); break;
+        case Action::OpenBluetoothSwiftPair: show_bluetooth_swift_pair_page(); break;
         case model::MarauderMenuAction::OpenRemoteId:
             show_remote_id_page();
             break;
@@ -6409,6 +6503,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
         self->finish_radio_setting();
         self->update_gps_tool();
         self->update_bluetooth_capture();
+        self->update_bluetooth_attack();
         self->update_remote_bluetooth();
     }
 }
@@ -6673,6 +6768,8 @@ void BaseViewModel::publish_remote() {
 }
 
 void BaseViewModel::publish_navigation() {
+    if (model_.current_page() != model::AppPage::BluetoothAttack)
+        bluetooth_advertise_session_.stop();
     title_subject_.set(model_.app_title());
     dark_mode_subject_.set(model_.dark_mode());
     current_page_subject_.set(page_to_int(model_.current_page()));

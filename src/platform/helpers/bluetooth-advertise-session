@@ -1,0 +1,269 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Run one explicit-stop, allowlisted Swift Pair advertisement on a selected controller."""
+from pathlib import Path
+import hashlib
+import re
+import signal
+import sys
+
+ADAPTER = re.compile(r"hci[0-9]{1,3}")
+STABLE_ID = re.compile(r"[0-9a-f]{64}")
+SWIFT_NAME = re.compile(r"[A-Za-z]{1,10}")
+
+
+def clean(value):
+    return "".join(c if 32 <= ord(c) < 127 else " " for c in str(value))[:80].strip()
+
+
+def text(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def hardware_identity(node, physical):
+    for parent in (physical, *physical.parents):
+        if not (parent / "idVendor").exists():
+            continue
+        vendor = text(parent / "idVendor")
+        product = text(parent / "idProduct")
+        serial = text(parent / "serial")
+        interface = next((text(p / "bInterfaceNumber") for p in (physical, *physical.parents)
+                          if (p / "bInterfaceNumber").exists()), "")
+        location = serial if serial and serial.strip("0") else str(parent)
+        port = text(node / "device/port_number")
+        return "|".join((vendor, product, location, interface, port))
+    return str(physical)
+
+
+def adapter_stable_id(adapter, sys_class=Path("/sys/class")):
+    node = sys_class / "bluetooth" / adapter
+    if not node.exists():
+        raise ValueError("Selected Bluetooth adapter unavailable")
+    physical = (node / "device").resolve()
+    identity = hardware_identity(node, physical)
+    return hashlib.sha256(("Bluetooth:" + identity).encode()).hexdigest()
+
+
+def validate_args(args, sys_class=Path("/sys/class")):
+    if len(args) != 3:
+        raise ValueError("Adapter, stable identity, and profile name required")
+    adapter, expected_id, name = args
+    if not ADAPTER.fullmatch(adapter) or not STABLE_ID.fullmatch(expected_id):
+        raise ValueError("Invalid Bluetooth adapter identity")
+    if not SWIFT_NAME.fullmatch(name):
+        raise ValueError("Invalid Swift Pair name")
+    if adapter_stable_id(adapter, sys_class) != expected_id:
+        raise ValueError("Bluetooth adapter identity changed")
+    return adapter, expected_id, name
+
+
+def validate_controller(powered, discovering, supported, active):
+    if not powered:
+        raise ValueError("Bluetooth adapter is off")
+    if discovering:
+        raise ValueError("Bluetooth adapter is busy discovering")
+    if supported < 1 or active >= supported:
+        raise ValueError("No Bluetooth advertisement instance available")
+
+
+def dbus_error_name(error):
+    getter = getattr(error, "get_dbus_name", None)
+    return getter() if getter else ""
+
+
+def run_registered(manager, path, options, run_loop, quit_loop, emit, identity_ok,
+                   released=lambda: False, install_stop=lambda _stop: None):
+    """Register asynchronously so BlueZ can call GetAll on our exported object."""
+    state = {"registering": True, "registered": False, "unregistering": False,
+             "stopping": False, "done": False, "error": None}
+
+    def complete(error=None):
+        if state["done"]:
+            return
+        state["done"] = True
+        if error is not None and state["error"] is None:
+            state["error"] = error
+        try:
+            if state["error"] is None:
+                emit("status\tDone")
+        except Exception as emit_error:
+            state["error"] = emit_error
+        finally:
+            quit_loop()
+
+    def unregister():
+        if state["done"] or state["unregistering"]:
+            return
+        if not state["registered"] or released():
+            complete(state["error"])
+            return
+        state["unregistering"] = True
+
+        def unregistered():
+            state["registered"] = False
+            complete(state["error"])
+
+        def unregister_failed(error):
+            if released() and dbus_error_name(error) == "org.bluez.Error.DoesNotExist":
+                state["registered"] = False
+                complete(state["error"])
+            else:
+                complete(error)
+
+        try:
+            manager.UnregisterAdvertisement(
+                path, reply_handler=unregistered, error_handler=unregister_failed)
+        except Exception as error:
+            complete(error)
+
+    def request_stop(*_unused):
+        if state["done"]:
+            return False
+        state["stopping"] = True
+        if not state["registering"]:
+            unregister()
+        return False
+
+    def registered():
+        state["registering"] = False
+        state["registered"] = True
+        try:
+            identity_matches = identity_ok()
+        except Exception as error:
+            state["error"] = error
+            identity_matches = False
+        if not identity_matches and state["error"] is None:
+            state["error"] = ValueError("Bluetooth adapter identity changed")
+        if state["stopping"] or state["error"] is not None:
+            unregister()
+            return
+        try:
+            emit("status\tReady")
+        except Exception as error:
+            state["error"] = error
+            unregister()
+
+    def register_failed(error):
+        state["registering"] = False
+        complete(error)
+
+    if not identity_ok():
+        raise ValueError("Bluetooth adapter identity changed")
+    install_stop(request_stop)
+    try:
+        manager.RegisterAdvertisement(
+            path, options, reply_handler=registered, error_handler=register_failed)
+    except Exception as error:
+        register_failed(error)
+    try:
+        if not state["done"]:
+            run_loop()
+    except Exception as error:
+        if state["error"] is None:
+            state["error"] = error
+        request_stop()
+        if not state["done"]:
+            run_loop()
+    if state["error"] is not None:
+        raise state["error"]
+
+
+def make_advertisement_class(dbus, bus, object_path, name, stop):
+    class SwiftPairAdvertisement(dbus.service.Object):
+        def __init__(self):
+            super().__init__(bus, object_path)
+            self.released = False
+            self.values = {
+                "Type": dbus.String("broadcast"),
+                "ManufacturerData": dbus.Dictionary({
+                    dbus.UInt16(0x0006): dbus.Array(
+                        [dbus.Byte(0x03), dbus.Byte(0x00), dbus.Byte(0x80)] +
+                        [dbus.Byte(value) for value in name.encode("ascii")], signature="y")
+                }, signature="qv"),
+            }
+
+        @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
+        def Get(self, interface, prop):
+            if interface != "org.bluez.LEAdvertisement1" or prop not in self.values:
+                raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.InvalidArgs")
+            return self.values[prop]
+
+        @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")
+        def GetAll(self, interface):
+            if interface != "org.bluez.LEAdvertisement1":
+                raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.InvalidArgs")
+            return self.values
+
+        @dbus.service.method("org.bluez.LEAdvertisement1", in_signature="", out_signature="")
+        def Release(self):
+            self.released = True
+            stop()
+
+    return SwiftPairAdvertisement
+
+
+def main(args):
+    adapter, expected_id, name = validate_args(args)
+    import dbus
+    import dbus.mainloop.glib
+    import dbus.service
+    from gi.repository import GLib
+
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    adapter_path = "/org/bluez/" + adapter
+    properties = dbus.Interface(bus.get_object("org.bluez", adapter_path),
+                                "org.freedesktop.DBus.Properties")
+    manager_properties = properties.GetAll("org.bluez.LEAdvertisingManager1")
+    validate_controller(properties.Get("org.bluez.Adapter1", "Powered"),
+                        properties.Get("org.bluez.Adapter1", "Discovering"),
+                        int(manager_properties.get("SupportedInstances", 0)),
+                        int(manager_properties.get("ActiveInstances", 0)))
+    if adapter_stable_id(adapter) != expected_id:
+        raise ValueError("Bluetooth adapter identity changed")
+    manager = dbus.Interface(bus.get_object("org.bluez", adapter_path),
+                             "org.bluez.LEAdvertisingManager1")
+    object_path = "/com/justcallmekoko/marauder/swift_pair"
+
+    loop = GLib.MainLoop()
+    stop_request = {"call": lambda: None}
+    SwiftPairAdvertisement = make_advertisement_class(
+        dbus, bus, object_path, name, lambda: stop_request["call"]())
+    advertisement = SwiftPairAdvertisement()
+
+    def install_stop(request_stop):
+        stop_request["call"] = request_stop
+
+        def stdin_event(_source, condition):
+            if condition & (GLib.IO_HUP | GLib.IO_ERR) or not sys.stdin.buffer.read(1):
+                return request_stop()
+            return True
+
+        GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, stdin_event)
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+
+    try:
+        run_registered(
+            manager, dbus.ObjectPath(object_path), {}, loop.run, loop.quit,
+            lambda line: print(line, flush=True),
+            lambda: adapter_stable_id(adapter) == expected_id,
+            lambda: advertisement.released, install_stop)
+    finally:
+        advertisement.remove_from_connection()
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (ValueError, OSError) as error:
+        print("status\t" + clean(error), flush=True)
+        sys.exit(1)
+    except Exception as error:
+        # D-Bus modules are intentionally imported only after strict argument and
+        # stable-identity validation so pure lifecycle tests need no BlueZ stack.
+        print("status\t" + clean(error), flush=True)
+        sys.exit(1)

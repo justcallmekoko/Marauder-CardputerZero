@@ -39,6 +39,7 @@ enum class AppPage {
     WifiChannels,
     Pwnagotchi,
     BluetoothActivity,
+    BluetoothAttack,
     EvilPortal,
     PortalCredentials,
 };

@@ -161,6 +161,27 @@ private:
     int socket_{-1}, child_{-1};
     std::string pending_;
 };
+
+class BluetoothAdvertiseSession {
+public:
+    BluetoothAdvertiseSession() = default;
+    BluetoothAdvertiseSession(const BluetoothAdvertiseSession&) = delete;
+    BluetoothAdvertiseSession& operator=(const BluetoothAdvertiseSession&) = delete;
+    ~BluetoothAdvertiseSession();
+    bool start(const std::string& adapter, const std::string& stable_id,
+               const std::string& swift_name);
+    void stop();
+    std::string poll();
+    bool active() const { return socket_ >= 0; }
+    bool ready() const { return ready_; }
+private:
+    int socket_{-1}, child_{-1};
+    bool ready_{};
+    bool stopping_{}, term_sent_{}, kill_sent_{};
+    std::chrono::steady_clock::time_point stop_started_{};
+    std::string pending_;
+    void finish_stop();
+};
 std::string begin_radio_session();
 void end_radio_session(const std::string& directory);
 RadioInventory read_radios(std::string id, bool enable, const std::string& directory);
