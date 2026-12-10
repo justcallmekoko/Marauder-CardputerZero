@@ -745,6 +745,12 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_executable(ble_classify_test tests/ble_classify_test.cpp src/platform/ble_classify.cpp)
     target_include_directories(ble_classify_test PRIVATE src/platform)
     add_test(NAME ble_classify_test COMMAND ble_classify_test)
+    add_executable(ble_attack_payload_test
+        tests/ble_attack_payload_test.cpp
+        src/platform/ble_attack_payload.cpp
+    )
+    target_include_directories(ble_attack_payload_test PRIVATE src/platform)
+    add_test(NAME ble_attack_payload_test COMMAND ble_attack_payload_test)
     target_include_directories(wifi_security_test PRIVATE src/platform)
     add_test(NAME wifi_security_test COMMAND wifi_security_test)
     add_executable(wireless_capabilities_test
