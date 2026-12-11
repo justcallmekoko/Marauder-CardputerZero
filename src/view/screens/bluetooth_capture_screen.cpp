@@ -2,6 +2,8 @@
 #include "bluetooth_capture_screen.h"
 #include "asset_manager.h"
 #include "bindings.h"
+#include "find_my_sound_layout.h"
+#include "find_my_sound_presentation.h"
 #include "theme.h"
 #include <algorithm>
 #include <string>
@@ -55,6 +57,83 @@ void BluetoothCaptureScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_text_align(row.meta, LV_TEXT_ALIGN_RIGHT, 0);
         row.data = label(row.box, 6, 12, 294, 9);
     }
+
+    namespace layout = view::find_my_sound_layout;
+    const auto place = [](lv_obj_t* object, layout::Rect rect) {
+        lv_obj_set_pos(object, rect.x, rect.y);
+        lv_obj_set_size(object, rect.width, rect.height);
+    };
+    sound_panel_ = lv_obj_create(content);
+    lv_obj_remove_style_all(sound_panel_);
+    place(sound_panel_, layout::kViewport);
+    lv_obj_set_style_bg_color(sound_panel_, colors.surface, 0);
+    lv_obj_set_style_bg_opa(sound_panel_, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(sound_panel_, LV_OBJ_FLAG_SCROLLABLE);
+
+    sound_identity_ = label(sound_panel_, layout::kIdentity.x, layout::kIdentity.y,
+                            layout::kIdentity.width, 16);
+    place(sound_identity_, layout::kIdentity);
+    lv_label_set_long_mode(sound_identity_, LV_LABEL_LONG_MODE_DOTS);
+    sound_meta_ = label(sound_panel_, layout::kTargetMeta.x, layout::kTargetMeta.y,
+                        layout::kTargetMeta.width, 9);
+    place(sound_meta_, layout::kTargetMeta);
+    lv_label_set_long_mode(sound_meta_, LV_LABEL_LONG_MODE_DOTS);
+
+    sound_badge_ = lv_obj_create(sound_panel_);
+    lv_obj_remove_style_all(sound_badge_);
+    place(sound_badge_, layout::kOverallBadge);
+    lv_obj_set_style_radius(sound_badge_, 5, 0);
+    lv_obj_set_style_border_width(sound_badge_, 1, 0);
+    lv_obj_clear_flag(sound_badge_, LV_OBJ_FLAG_SCROLLABLE);
+    sound_badge_text_ = label(sound_badge_, 3, 2, layout::kOverallBadge.width - 6, 10);
+    lv_obj_set_height(sound_badge_text_, layout::kOverallBadge.height - 4);
+    lv_obj_set_style_text_align(sound_badge_text_, LV_TEXT_ALIGN_CENTER, 0);
+
+    static constexpr const char* stage_labels[] = {"CONNECT", "FIND SERVICE", "SEND COMMAND"};
+    for (std::size_t i = 0; i < sound_stages_.size(); ++i) {
+        auto& row = sound_stages_[i];
+        row.box = lv_obj_create(sound_panel_);
+        lv_obj_remove_style_all(row.box);
+        place(row.box, layout::kStageRows[i]);
+        lv_obj_set_style_radius(row.box, 4, 0);
+        lv_obj_set_style_border_width(row.box, 1, 0);
+        lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
+
+        row.node = lv_obj_create(row.box);
+        lv_obj_remove_style_all(row.node);
+        place(row.node, layout::kStageNode);
+        lv_obj_set_style_radius(row.node, 7, 0);
+        lv_obj_set_style_border_width(row.node, 1, 0);
+        lv_obj_clear_flag(row.node, LV_OBJ_FLAG_SCROLLABLE);
+        row.number = label(row.node, 0, 0, layout::kStageNode.width, 9);
+        lv_obj_set_height(row.number, layout::kStageNode.height);
+        lv_obj_set_style_text_align(row.number, LV_TEXT_ALIGN_CENTER, 0);
+        const std::string number = std::to_string(i + 1);
+        lv_label_set_text(row.number, number.c_str());
+
+        row.label = label(row.box, layout::kStageLabel.x, layout::kStageLabel.y,
+                          layout::kStageLabel.width, 10);
+        lv_obj_set_height(row.label, layout::kStageLabel.height);
+        lv_label_set_text(row.label, stage_labels[i]);
+        row.state = label(row.box, layout::kStageState.x, layout::kStageState.y,
+                          layout::kStageState.width, 9);
+        lv_obj_set_height(row.state, layout::kStageState.height);
+        lv_obj_set_style_text_align(row.state, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(row.state, LV_LABEL_LONG_MODE_DOTS);
+    }
+
+    sound_status_ = label(sound_panel_, layout::kStatus.x, layout::kStatus.y,
+                          layout::kStatus.width, 9);
+    place(sound_status_, layout::kStatus);
+    lv_label_set_long_mode(sound_status_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_pad_left(sound_status_, 5, 0);
+    lv_obj_set_style_pad_right(sound_status_, 5, 0);
+    lv_obj_set_style_pad_top(sound_status_, 2, 0);
+    lv_obj_set_style_radius(sound_status_, 4, 0);
+    lv_obj_set_style_bg_opa(sound_status_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(sound_status_, 1, 0);
+    lv_obj_add_flag(sound_panel_, LV_OBJ_FLAG_HIDDEN);
+
     fox_panel_ = std::make_unique<view::widgets::FoxHuntPanel>(content, assets());
     reactive::observe_obj(content, view_model().bluetooth_subject(), [](lv_observer_t* observer, lv_subject_t*) {
         static_cast<BluetoothCaptureScreen*>(lv_observer_get_user_data(observer))->render();
@@ -67,6 +146,12 @@ void BluetoothCaptureScreen::render() {
     const auto view = vm.bluetooth_view();
     const bool feed = view == 0, filters = view == 1, devices = view == 2,
                actions = view == 3, info = view == 4, fox = view == 5, sound = view == 6;
+    if (sound) lv_obj_remove_flag(sound_panel_, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(sound_panel_, LV_OBJ_FLAG_HIDDEN);
+    for (auto* object : {title_, counts_}) {
+        if (sound) lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
+    }
     const auto visible = vm.bluetooth_visible_indices();
     const auto& records = vm.bluetooth_devices();
     const auto& sightings = vm.bluetooth_feed();
@@ -84,11 +169,7 @@ void BluetoothCaptureScreen::render() {
     const auto state = vm.bluetooth_running() ? "LIVE" : vm.bluetooth_starting() ? "STARTING" : "PAUSED";
     const auto filter = vm.bluetooth_filter() ? "FILTER" : "ALL";
     const auto sound_state = vm.bluetooth_sound_state();
-    const std::string sound_heading = sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Review ?
-        "READY TO CONFIRM" : sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Starting ?
-        vm.bluetooth_sound_status() : sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Finished ?
-        "COMMAND RESULT" : "FIND MY SOUND FAILED";
-    const std::string status = sound ? sound_heading : devices ? vm.bluetooth_search_editing() ?
+    const std::string status = devices ? vm.bluetooth_search_editing() ?
         "FIND> " + vm.screen_name(vm.bluetooth_search()) + "_  Enter Apply  Esc Cancel" :
         std::string(state) + " " + vm.bluetooth_adapter_name() +
         (vm.bluetooth_builder() ? " BUILD" : " B OFF") + "  SORT " +
@@ -97,12 +178,9 @@ void BluetoothCaptureScreen::render() {
         std::string(state) + "  " + vm.bluetooth_adapter_name() + "  " + filter + "  " +
         (vm.bluetooth_builder() ? "BUILD ON" : "BUILD OFF") + "  " + vm.bluetooth_status();
     lv_label_set_text(status_, status.c_str());
-    const auto status_color = sound ?
-        (sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Finished ? colors.success :
-         sound_state == viewmodel::BaseViewModel::BluetoothSoundState::Error ? colors.error : colors.warning) :
-        vm.bluetooth_running() ? colors.success : colors.warning;
+    const auto status_color = vm.bluetooth_running() ? colors.success : colors.warning;
     lv_obj_set_style_text_color(status_, status_color, 0);
-    if (fox) lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
+    if (fox || sound) lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
     fox_panel_->show(fox);
     if (fox && selected) {
@@ -111,20 +189,75 @@ void BluetoothCaptureScreen::render() {
             accent(selected->classification, colors), vm.is_dark_mode(), vm.bluetooth_running(),
             vm.censor_enabled(), true, vm.bluetooth_status());
     }
-    if (sound && selected) {
+    if (sound) {
         using SoundState = viewmodel::BaseViewModel::BluetoothSoundState;
-        const std::string target = vm.screen_name(selected->observation.name.empty() ?
-            selected->classification.type : selected->observation.name) + "\n" +
-            vm.screen_mac(selected->observation.address) + "  " + selected->observation.address_type;
-        const std::string detail = sound_state == SoundState::Review ? target +
-            "\nActive BLE connection; requests an audible sound." +
-            "\nUse only on a tracker you own or are authorized to locate." +
-            "\nEnter Confirm / Esc Cancel" : target +
-            "\n" + vm.bluetooth_sound_status() +
-            (vm.bluetooth_sound_profile().empty() ? "" : "\nProtocol: " + vm.bluetooth_sound_profile());
-        lv_label_set_text(detail_, detail.c_str());
-        lv_obj_remove_flag(detail_, LV_OBJ_FLAG_HIDDEN);
-    } else if (info && selected) {
+        using Lifecycle = view::find_my_sound::Lifecycle;
+        using StageState = view::find_my_sound::StageState;
+        const auto stage = vm.bluetooth_sound_stage();
+        const auto lifecycle = sound_state == SoundState::Review ? Lifecycle::Review :
+            sound_state == SoundState::Starting ? Lifecycle::Starting :
+            sound_state == SoundState::Finished ? Lifecycle::Finished :
+            sound_state == SoundState::Uncertain ? Lifecycle::Uncertain :
+            sound_state == SoundState::Cleanup ? Lifecycle::Cleanup : Lifecycle::Error;
+        const auto presentation = view::find_my_sound::present(lifecycle, stage);
+        const auto overall_color = presentation.tone == view::find_my_sound::Tone::Success ? colors.success :
+            presentation.tone == view::find_my_sound::Tone::Error ? colors.error :
+            presentation.tone == view::find_my_sound::Tone::Info ? colors.info : colors.warning;
+
+        const std::string identity = selected ? vm.screen_name(
+            selected->observation.name.empty() ? selected->classification.type :
+            selected->observation.name) : "Find My tracker";
+        const std::string target_meta = selected ? vm.screen_mac(selected->observation.address) +
+            "  " + selected->observation.address_type : "Target unavailable";
+        lv_label_set_text(sound_identity_, identity.c_str());
+        lv_label_set_text(sound_meta_, target_meta.c_str());
+        lv_label_set_text(sound_badge_text_, presentation.badge);
+        lv_obj_set_style_bg_color(sound_panel_, colors.surface, 0);
+        lv_obj_set_style_text_color(sound_identity_, colors.text, 0);
+        lv_obj_set_style_text_color(sound_meta_, colors.text, 0);
+        lv_obj_set_style_text_color(sound_badge_text_, colors.text, 0);
+        lv_obj_set_style_border_color(sound_badge_, overall_color, 0);
+        lv_obj_set_style_bg_color(sound_badge_, overall_color, 0);
+        lv_obj_set_style_bg_opa(sound_badge_, LV_OPA_20, 0);
+
+        for (std::size_t i = 0; i < sound_stages_.size(); ++i) {
+            auto& row = sound_stages_[i];
+            const auto visual = presentation.stages[i];
+            const bool done = visual == StageState::Done;
+            const bool uncertain = visual == StageState::Uncertain;
+            const bool failed = visual == StageState::Failed;
+            const bool active = visual == StageState::Working;
+            const bool ready = visual == StageState::Ready;
+            const auto row_color = done ? colors.success : uncertain ? colors.warning : failed ? colors.error :
+                active ? colors.info : ready ? colors.warning : colors.border;
+            lv_label_set_text(row.state, view::find_my_sound::label(visual));
+            lv_obj_set_style_border_color(row.box, row_color, 0);
+            lv_obj_set_style_bg_color(row.box,
+                (done || uncertain || failed || active || ready) ? row_color : colors.button, 0);
+            lv_obj_set_style_bg_opa(row.box,
+                (done || uncertain || failed || active || ready) ? LV_OPA_20 : LV_OPA_COVER, 0);
+            lv_obj_set_style_border_color(row.node, row_color, 0);
+            lv_obj_set_style_bg_color(row.node, row_color, 0);
+            lv_obj_set_style_bg_opa(row.node, LV_OPA_20, 0);
+            // Small dashboard text always uses the theme foreground; semantic
+            // colors stay on borders and muted fills for light/dark contrast.
+            lv_obj_set_style_text_color(row.number, colors.text, 0);
+            lv_obj_set_style_text_color(row.label, colors.text, 0);
+            lv_obj_set_style_text_color(row.state, colors.text, 0);
+        }
+
+        const std::string sound_line = sound_state == SoundState::Review ?
+            "Authorized tracker only; Enter confirms active sound request" :
+            sound_state == SoundState::Finished ?
+                (vm.bluetooth_sound_profile().empty() ? "Command accepted" :
+                 vm.bluetooth_sound_profile() + " command accepted") +
+                    "; playback not verified" : vm.bluetooth_sound_status();
+        lv_label_set_text(sound_status_, sound_line.c_str());
+        lv_obj_set_style_text_color(sound_status_, colors.text, 0);
+        lv_obj_set_style_bg_color(sound_status_, colors.button, 0);
+        lv_obj_set_style_border_color(sound_status_, overall_color, 0);
+    }
+    if (info && selected) {
         const auto& observed = selected->observation;
         const auto& classified = selected->classification;
         const std::string detail = vm.screen_name(observed.name.empty() ? "Unnamed device" : observed.name) +

@@ -8,6 +8,7 @@
 #include "base_model.h"
 #include "censor_text.h"
 #include "fox_hunt.h"
+#include "find_my_sound_progress.h"
 #include "marauder_menu.h"
 #include "display_format.h"
 #include "system_info_model.h"
@@ -69,7 +70,8 @@ public:
     enum class AttackKind { None, Deauth, Csa, Handshake };
     enum class AttackState { Starting, Running, Pausing, WaitingRearm, Rearming, Stopping, Stopped, Timeout, Error };
     enum class BluetoothAttackState { Review, Armed, Starting, Running, Stopping, Finished, Error };
-    enum class BluetoothSoundState { Review, Starting, Finished, Error };
+    enum class BluetoothSoundState { Review, Starting, Finished, Uncertain, Cleanup, Error };
+    using BluetoothSoundStage = model::FindMySoundStage;
     enum class ApOperation : std::size_t {
         Information, Clients, Traffic, Deauth, Csa, Handshake, Pcap, Fox, EvilPortal, Count
     };
@@ -430,6 +432,7 @@ public:
     std::size_t bluetooth_action_cursor() const { return bluetooth_action_cursor_; }
     std::size_t bluetooth_action_count() const;
     BluetoothSoundState bluetooth_sound_state() const { return bluetooth_sound_state_; }
+    BluetoothSoundStage bluetooth_sound_stage() const { return bluetooth_sound_stage_; }
     const std::string& bluetooth_sound_status() const { return bluetooth_sound_status_; }
     const std::string& bluetooth_sound_profile() const { return bluetooth_sound_profile_; }
     uint64_t bluetooth_total() const { return bluetooth_total_; }
@@ -876,13 +879,17 @@ private:
     bool bluetooth_builder_{};
     std::string bluetooth_status_;
     BluetoothSoundState bluetooth_sound_state_{BluetoothSoundState::Review};
-    enum class BluetoothSoundStopOutcome { Inactive, Cancelled, Accepted, Error };
+    BluetoothSoundStage bluetooth_sound_stage_{BluetoothSoundStage::Connect};
+    enum class BluetoothSoundStopOutcome { Inactive, Cancelled, Accepted, Uncertain, Cleanup, Error };
     std::string bluetooth_sound_status_, bluetooth_sound_profile_;
     std::chrono::steady_clock::time_point bluetooth_sound_started_{};
     bool bluetooth_sound_target_stale_{};
     void update_bluetooth_capture();
     void update_bluetooth_sound();
     bool apply_bluetooth_sound_accepted(std::string_view status);
+    bool apply_bluetooth_sound_uncertain(std::string_view status);
+    bool apply_bluetooth_sound_cleanup(std::string_view status);
+    void retain_bluetooth_sound_progress();
     BluetoothSoundStopOutcome stop_bluetooth_sound(bool timed_out = false);
     void invalidate_bluetooth_sound_target();
     void update_bluetooth_attack();
