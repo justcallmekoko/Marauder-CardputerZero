@@ -91,6 +91,7 @@ jobs:
           test -x "$RUNNER_TEMP/marauder-control/postrm"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-session"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-advertise-session"
+          test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-findmy-sound"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/ble-hci-monitor"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/wardrive-upload"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/app-updater"
@@ -98,7 +99,7 @@ jobs:
           test -f "$RUNNER_TEMP/marauder-payload/usr/share/APPLaunch/share/images/marauder-icon-v2.png"
           grep -Fqx 'Icon=share/images/marauder-icon-v2.png' "$RUNNER_TEMP/marauder-payload/usr/share/APPLaunch/applications/marauder_cardputerzero.desktop"
           visudo -cf "$RUNNER_TEMP/marauder-payload/usr/share/marauder_cardputerzero/marauder-monitor.sudoers"
-          for dep in sudo iproute2 iw network-manager hostapd dnsmasq-base bluez gpsd python3 python3-dbus python3-gi systemd curl unzip; do
+          for dep in sudo iproute2 iw network-manager hostapd dnsmasq-base bluez gpsd python3 python3-dbus python3-gi python3-pexpect systemd curl unzip; do
             dpkg-deb -f "$package" Depends | tr ',' '\n' | grep -Eq "^[[:space:]]*${dep}([[:space:]]|$)"
           done
           dpkg-deb -f "$package"

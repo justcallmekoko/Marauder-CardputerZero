@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "radio_power.h"
+#include "find_my_sound_progress.h"
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -23,6 +24,18 @@ struct MonitorSessionTestPeer {
     }
     static std::string request(MonitorSession& session, const std::string& command, int timeout_ms) {
         return session.request_line(command, timeout_ms);
+    }
+};
+struct BluetoothFindMySoundSessionTestPeer {
+    static void attach(BluetoothFindMySoundSession& session, int socket, int child) {
+        session.socket_ = socket;
+        session.child_ = child;
+    }
+    static std::string ingest(BluetoothFindMySoundSession& session, std::string_view bytes) {
+        return session.ingest_output(bytes);
+    }
+    static const std::string& terminal(const BluetoothFindMySoundSession& session) {
+        return session.terminal_status_;
     }
 };
 }
@@ -340,6 +353,127 @@ void test_capture_descriptor_transport() {
     assert(truncated.fd < 0 && truncated.error == "Monitor capture control truncated");
     assert(open_fd_count() == baseline);
 }
+
+void test_airtag_advertisement_route_is_exact() {
+    assert(platform::is_airtag_advertisement("004C:12AABB"));
+    assert(platform::is_airtag_advertisement("1234:ABCD,004C:1200"));
+    for (const auto* value : {"", "004C:", "004C:02AABB", "004c:12AABB",
+                              "004C:12ABC", "004C:12AAGG", "X004C:12AABB"})
+        assert(!platform::is_airtag_advertisement(value));
+
+    bool evidence = false;
+    evidence = platform::accumulate_airtag_evidence(evidence, "004C:12AABB");
+    assert(evidence);
+    evidence = platform::accumulate_airtag_evidence(evidence, "");
+    assert(evidence); // Later partial scan-response packets cannot clear exact evidence.
+    assert(!platform::accumulate_airtag_evidence(false, "004C:02AABB"));
+}
+
+void test_findmy_cancellation_status_drain() {
+    platform::BluetoothFindMySoundSession session;
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        session, "progress\tSubmitting AirTag sound command\nstatus\tAirTag command sub")==
+        "Submitting AirTag sound command");
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        session, "mission uncertain: cancellation requested\n").empty());
+    const auto uncertain = platform::BluetoothFindMySoundSessionTestPeer::terminal(session);
+    assert(session.last_progress() == "Submitting AirTag sound command");
+    assert(platform::is_findmy_submission_uncertain(uncertain));
+    assert(platform::is_findmy_submission_uncertain(
+        "Cancellation requested after command submission"));
+    assert(platform::is_findmy_submission_uncertain(
+        "AirTag cleanup failed: reap; AirTag command submission uncertain: terminal ended"));
+    assert(platform::findmy_cancel_status(uncertain, false) == uncertain);
+    assert(platform::findmy_cancel_status(uncertain, true) == uncertain);
+    assert(platform::findmy_cancel_status("Find My sound cancelled", false) ==
+           "Find My sound request cancelled");
+    assert(platform::findmy_cancel_status("Find My sound cancelled", true) ==
+           "Find My sound request timed out");
+    assert(platform::findmy_cancel_status("AirTag cleanup failed", false) ==
+           "AirTag cleanup failed");
+    assert(platform::is_findmy_accepted_status("Accepted AirTag"));
+    assert(!platform::is_findmy_accepted_status("Submitted AirTag"));
+    assert(!platform::preserve_findmy_stop_status("Accepted AirTag"));
+    assert(platform::preserve_findmy_stop_status("AirTag cleanup failed"));
+    assert(platform::is_findmy_cleanup_warning(
+        "Command accepted; cleanup failed: disconnect refused"));
+    assert(platform::is_findmy_cleanup_warning(
+        "AirTag command response received; cleanup failed: reap timeout"));
+    assert(!platform::is_findmy_cleanup_warning(
+        "AirTag cleanup failed: reap; AirTag command failed: rejected"));
+
+    platform::BluetoothFindMySoundSession accepted_session;
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        accepted_session, "status\tAccepted AirTag\n").empty());
+    assert(platform::BluetoothFindMySoundSessionTestPeer::terminal(accepted_session) ==
+           "Accepted AirTag");
+
+    platform::BluetoothFindMySoundSession same_chunk;
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        same_chunk, "progress\tWriting FMNA sound command\n"
+                    "status\tSound command failed: target disconnected\n") ==
+           "Writing FMNA sound command");
+    assert(same_chunk.last_progress() == "Writing FMNA sound command");
+    assert(platform::BluetoothFindMySoundSessionTestPeer::terminal(same_chunk) ==
+           "Sound command failed: target disconnected");
+    assert(model::advance_find_my_sound_stage(model::FindMySoundStage::Connect,
+                                               same_chunk.last_progress()) ==
+           model::FindMySoundStage::Command);
+    assert(!same_chunk.start("invalid", "", "", "", false));
+    assert(same_chunk.last_progress().empty());
+}
+
+#if !USE_DESKTOP
+void test_findmy_poll_retains_same_cycle_command_progress() {
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    const auto child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(sockets[0]);
+        send_all(sockets[1],
+                 "progress\tWriting FMNA sound command\n"
+                 "status\tSound command failed: target disconnected\n");
+        close(sockets[1]);
+        _exit(1);
+    }
+    close(sockets[1]);
+    platform::BluetoothFindMySoundSession session;
+    platform::BluetoothFindMySoundSessionTestPeer::attach(session, sockets[0], child);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    assert(session.poll() == "Sound command failed: target disconnected");
+    assert(!session.active());
+    assert(session.last_progress() == "Writing FMNA sound command");
+    assert(model::advance_find_my_sound_stage(model::FindMySoundStage::Connect,
+                                               session.last_progress()) ==
+           model::FindMySoundStage::Command);
+}
+
+void test_findmy_stop_drains_child_uncertainty() {
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    const auto child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(sockets[0]);
+        char byte{};
+        while (recv(sockets[1], &byte, 1, 0) > 0) {}
+        send_all(sockets[1],
+                 "progress\tSubmitting AirTag sound command\n"
+                 "status\tAirTag command submission uncertain: cancellation requested\n");
+        close(sockets[1]);
+        _exit(0);
+    }
+    close(sockets[1]);
+    platform::BluetoothFindMySoundSession session;
+    platform::BluetoothFindMySoundSessionTestPeer::attach(session, sockets[0], child);
+    const auto status = session.stop();
+    assert(platform::is_findmy_submission_uncertain(status));
+    assert(session.last_progress() == "Submitting AirTag sound command");
+    errno = 0;
+    assert(kill(child, 0) < 0 && errno == ESRCH); // stop reaped the helper.
+}
+#endif
 }
 
 int main() {
@@ -351,4 +485,10 @@ int main() {
     test_health_detects_dead_helper_and_keeps_identity();
     test_recovery_policy_and_generation();
     test_capture_descriptor_transport();
+    test_airtag_advertisement_route_is_exact();
+    test_findmy_cancellation_status_drain();
+#if !USE_DESKTOP
+    test_findmy_poll_retains_same_cycle_command_progress();
+    test_findmy_stop_drains_child_uncertainty();
+#endif
 }

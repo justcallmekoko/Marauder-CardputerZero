@@ -312,6 +312,7 @@ BaseViewModel::~BaseViewModel() {
     if (credential_check_job_.valid()) credential_check_job_.wait();
     if (update_job_.valid()) update_job_.wait();
     bluetooth_advertise_session_.stop();
+    (void)bluetooth_sound_session_.stop();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
     gps_log_.stop();
@@ -1712,6 +1713,10 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     wardrive_session_ = false;
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
+    if (bluetooth_sound_session_.active() || bluetooth_sound_target_stale_) {
+        (void)stop_bluetooth_sound();
+        invalidate_bluetooth_sound_target();
+    }
     bluetooth_feed_.clear();
     bluetooth_search_.clear();
     bluetooth_search_editing_ = false;
@@ -1740,6 +1745,9 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     publish_navigation();
     if (!collected) bluetooth_start_stop();
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
+void BaseViewModel::show_find_my_sound_page() {
+    show_bluetooth_page(platform::ble::bit(platform::ble::Kind::FindMy), true);
 }
 std::vector<std::size_t> BaseViewModel::bluetooth_adapter_indices() const {
     std::vector<std::size_t> indices;
@@ -1809,15 +1817,23 @@ void BaseViewModel::bluetooth_start_stop() {
 void BaseViewModel::bluetooth_restart_scan() {
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
+    // Clear stale observations before startup so a failed restart cannot leave
+    // a rotated Find My address selectable for another targeted operation.
+    invalidate_bluetooth_sound_target();
+    bluetooth_status_ = "Starting";
     bluetooth_start_stop();
-    if (!bluetooth_session_.active() || !bluetooth_hci_session_.active()) return;
+    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
+void BaseViewModel::invalidate_bluetooth_sound_target() {
     bluetooth_devices_.clear();
     bluetooth_index_.clear();
     bluetooth_feed_.clear();
+    bluetooth_seen_.clear();
     bluetooth_total_ = 0;
     bluetooth_cursor_ = bluetooth_feed_offset_ = 0;
-    bluetooth_status_ = "Starting";
-    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+    bluetooth_action_record_ = static_cast<std::size_t>(-1);
+    bluetooth_sound_target_stale_ = false;
+    bluetooth_sound_stage_ = BluetoothSoundStage::Connect;
 }
 void BaseViewModel::bluetooth_toggle_builder() {
     bluetooth_builder_ = !bluetooth_builder_;
@@ -1888,6 +1904,10 @@ const BaseViewModel::BluetoothRecord* BaseViewModel::bluetooth_selected() const 
     const auto visible = bluetooth_visible_indices();
     return bluetooth_cursor_ < visible.size() ? &bluetooth_devices_[visible[bluetooth_cursor_]] : nullptr;
 }
+std::size_t BaseViewModel::bluetooth_action_count() const {
+    const auto* selected = bluetooth_selected();
+    return selected && (selected->classification.matches & platform::ble::bit(platform::ble::Kind::FindMy)) ? 3u : 2u;
+}
 void BaseViewModel::bluetooth_move(int direction) {
     if (bluetooth_view_ >= 4) return;
     if (bluetooth_view_ == 0) {
@@ -1899,11 +1919,64 @@ void BaseViewModel::bluetooth_move(int direction) {
     std::size_t* cursor = bluetooth_view_ == 1 ? &bluetooth_filter_cursor_ :
         bluetooth_view_ == 3 ? &bluetooth_action_cursor_ : &bluetooth_cursor_;
     const auto count = bluetooth_view_ == 1 ? static_cast<std::size_t>(platform::ble::Kind::Count) + 1 :
-        bluetooth_view_ == 3 ? 2u : bluetooth_visible_indices().size();
+        bluetooth_view_ == 3 ? bluetooth_action_count() : bluetooth_visible_indices().size();
     if (count) *cursor = (*cursor + count + (direction < 0 ? count - 1 : 1)) % count;
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
 void BaseViewModel::bluetooth_select() {
+    if (bluetooth_view_ == 6) {
+        if (bluetooth_sound_state_ == BluetoothSoundState::Starting) return;
+        if (bluetooth_sound_state_ == BluetoothSoundState::Finished ||
+            bluetooth_sound_state_ == BluetoothSoundState::Uncertain ||
+            bluetooth_sound_state_ == BluetoothSoundState::Cleanup ||
+            bluetooth_sound_state_ == BluetoothSoundState::Error) {
+            // Find My devices can rotate addresses or temporarily stop accepting links
+            // after a sound request. Never retry the stale captured record.
+            bluetooth_sound_state_ = BluetoothSoundState::Review;
+            bluetooth_sound_status_ = "Rescanning for a fresh Find My observation";
+            bluetooth_sound_profile_.clear();
+            bluetooth_sound_stage_ = BluetoothSoundStage::Connect;
+            bluetooth_view_ = 2;
+            bluetooth_action_record_ = static_cast<std::size_t>(-1);
+            bluetooth_restart_scan();
+            return;
+        }
+        const auto* selected = bluetooth_selected();
+        const auto* radio = collection_bluetooth_radio();
+        const auto warning = bluetooth_collection_warning();
+        if (!selected || !(selected->classification.matches & platform::ble::bit(platform::ble::Kind::FindMy))) {
+            bluetooth_sound_state_ = BluetoothSoundState::Error;
+            bluetooth_sound_status_ = "Selected device is not classified as Find My";
+        } else if (!warning.empty() || !radio || radio->id != model_.selected_bluetooth_id()) {
+            bluetooth_sound_state_ = BluetoothSoundState::Error;
+            bluetooth_sound_status_ = warning.empty() ? "Selected Bluetooth adapter unavailable" : warning;
+        } else {
+            // Freeze the exact target and physical adapter before stopping scan owners.
+            // The device vector and live adapter inventory must not select a replacement.
+            const std::string adapter_name = radio->name;
+            const std::string adapter_id = radio->id;
+            const std::string target_address = selected->observation.address;
+            const std::string target_address_type = selected->observation.address_type;
+            const bool direct_airtag = selected->direct_airtag;
+            bluetooth_session_.stop();
+            bluetooth_hci_session_.stop();
+            if (bluetooth_sound_session_.start(adapter_name, adapter_id, target_address,
+                                                target_address_type, direct_airtag)) {
+                bluetooth_sound_target_stale_ = true;
+                bluetooth_sound_state_ = BluetoothSoundState::Starting;
+                bluetooth_sound_status_ = "Starting Find My sound request";
+                bluetooth_sound_profile_.clear();
+                bluetooth_sound_stage_ = BluetoothSoundStage::Connect;
+                bluetooth_sound_started_ = std::chrono::steady_clock::now();
+                bluetooth_status_ = "Paused for Find My sound operation";
+            } else {
+                bluetooth_sound_state_ = BluetoothSoundState::Error;
+                bluetooth_sound_status_ = "Find My sound helper unavailable";
+            }
+        }
+        bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+        return;
+    }
     if (bluetooth_view_ == 0) { bluetooth_start_stop(); return; }
     if (bluetooth_view_ == 1) {
         bluetooth_filter_ = bluetooth_filter_cursor_ ?
@@ -1916,7 +1989,7 @@ void BaseViewModel::bluetooth_select() {
         bluetooth_action_cursor_ = 0;
         bluetooth_view_ = 3;
     } else if (bluetooth_view_ == 3 && bluetooth_selected()) {
-        if (bluetooth_action_cursor_) {
+        if (bluetooth_action_cursor_ == 1) {
             const auto warning = bluetooth_collection_warning();
             if (!warning.empty()) {
                 bluetooth_status_ = warning;
@@ -1924,7 +1997,8 @@ void BaseViewModel::bluetooth_select() {
                 return;
             }
         }
-        bluetooth_view_ = bluetooth_action_cursor_ ? 5 : 4;
+        bluetooth_view_ = bluetooth_action_cursor_ == 0 ? 4 :
+                          bluetooth_action_cursor_ == 1 ? 5 : 6;
         if (bluetooth_view_ == 5) {
             bluetooth_fox_.begin(bluetooth_selected()->observation.address, 0);
             if (!bluetooth_session_.active() || !bluetooth_hci_session_.active()) {
@@ -1932,11 +2006,39 @@ void BaseViewModel::bluetooth_select() {
                 bluetooth_hci_session_.stop();
                 bluetooth_start_stop();
             }
+        } else if (bluetooth_view_ == 6) {
+            bluetooth_sound_state_ = BluetoothSoundState::Review;
+            bluetooth_sound_status_ = "Press Enter to play sound on this device";
+            bluetooth_sound_profile_.clear();
+            bluetooth_sound_stage_ = BluetoothSoundStage::Connect;
         }
     }
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
 void BaseViewModel::bluetooth_back() {
+    if (bluetooth_view_ == 6) {
+        const auto outcome = stop_bluetooth_sound();
+        if (outcome == BluetoothSoundStopOutcome::Accepted ||
+            outcome == BluetoothSoundStopOutcome::Uncertain ||
+            outcome == BluetoothSoundStopOutcome::Cleanup ||
+            outcome == BluetoothSoundStopOutcome::Error) {
+            bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+            return;
+        }
+        if (bluetooth_sound_target_stale_) {
+            bluetooth_sound_profile_.clear();
+            bluetooth_view_ = 2;
+            bluetooth_restart_scan();
+            return;
+        }
+        bluetooth_sound_state_ = BluetoothSoundState::Review;
+        bluetooth_sound_status_ = "Press Enter to play sound";
+        bluetooth_sound_profile_.clear();
+        bluetooth_sound_stage_ = BluetoothSoundStage::Connect;
+        bluetooth_view_ = 3;
+        bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+        return;
+    }
     bluetooth_view_ = bluetooth_view_ >= 4 ? 3 : bluetooth_view_ == 3 ? 2 : 0;
     if (bluetooth_view_ == 2 && bluetooth_action_record_ < bluetooth_devices_.size()) {
         const auto visible = bluetooth_visible_indices();
@@ -1947,7 +2049,89 @@ void BaseViewModel::bluetooth_back() {
     if (bluetooth_view_ != 5) bluetooth_fox_.reset();
     bluetooth_generation_.set(bluetooth_generation_.value() + 1);
 }
+bool BaseViewModel::apply_bluetooth_sound_accepted(std::string_view status) {
+    if (!platform::is_findmy_accepted_status(status)) return false;
+    bluetooth_sound_state_ = BluetoothSoundState::Finished;
+    bluetooth_sound_stage_ = BluetoothSoundStage::Command;
+    bluetooth_sound_profile_ = std::string(status.substr(9));
+    bluetooth_sound_status_ = "Command accepted; playback not verified. Enter to rescan";
+    return true;
+}
+bool BaseViewModel::apply_bluetooth_sound_uncertain(std::string_view status) {
+    if (!platform::is_findmy_submission_uncertain(status)) return false;
+    bluetooth_sound_state_ = BluetoothSoundState::Uncertain;
+    bluetooth_sound_stage_ = BluetoothSoundStage::Command;
+    bluetooth_sound_profile_.clear();
+    bluetooth_sound_status_ = std::string(status) + ". Enter to rescan";
+    return true;
+}
+bool BaseViewModel::apply_bluetooth_sound_cleanup(std::string_view status) {
+    if (!platform::is_findmy_cleanup_warning(status)) return false;
+    bluetooth_sound_state_ = BluetoothSoundState::Cleanup;
+    bluetooth_sound_stage_ = BluetoothSoundStage::Command;
+    bluetooth_sound_profile_.clear();
+    bluetooth_sound_status_ = std::string(status) + ". Enter to rescan";
+    return true;
+}
+void BaseViewModel::retain_bluetooth_sound_progress() {
+    bluetooth_sound_stage_ = model::advance_find_my_sound_stage(
+        bluetooth_sound_stage_, bluetooth_sound_session_.last_progress());
+}
+BaseViewModel::BluetoothSoundStopOutcome BaseViewModel::stop_bluetooth_sound(bool timed_out) {
+    const bool was_active = bluetooth_sound_session_.active();
+    const auto final = bluetooth_sound_session_.stop();
+    retain_bluetooth_sound_progress();
+    if (apply_bluetooth_sound_accepted(final)) return BluetoothSoundStopOutcome::Accepted;
+    if (apply_bluetooth_sound_uncertain(final)) return BluetoothSoundStopOutcome::Uncertain;
+    if (apply_bluetooth_sound_cleanup(final)) return BluetoothSoundStopOutcome::Cleanup;
+    if (platform::preserve_findmy_stop_status(final)) {
+        bluetooth_sound_state_ = BluetoothSoundState::Error;
+        bluetooth_sound_status_ = final;
+        return BluetoothSoundStopOutcome::Error;
+    }
+    if (!was_active) return BluetoothSoundStopOutcome::Inactive;
+    bluetooth_sound_state_ = BluetoothSoundState::Error;
+    bluetooth_sound_status_ = platform::findmy_cancel_status(final, timed_out);
+    return BluetoothSoundStopOutcome::Cancelled;
+}
+void BaseViewModel::update_bluetooth_sound() {
+    if (bluetooth_sound_session_.active() &&
+        (model_.current_page() != model::AppPage::BluetoothCapture || bluetooth_view_ != 6)) {
+        (void)stop_bluetooth_sound();
+        invalidate_bluetooth_sound_target();
+        bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+        return;
+    }
+    if (!bluetooth_sound_session_.active()) return;
+    const auto message = bluetooth_sound_session_.poll();
+    retain_bluetooth_sound_progress();
+    if (!message.empty()) {
+        if (bluetooth_sound_session_.active()) {
+            bluetooth_sound_status_ = message;
+        }
+        else if (apply_bluetooth_sound_accepted(message)) {}
+        else if (apply_bluetooth_sound_uncertain(message)) {}
+        else if (apply_bluetooth_sound_cleanup(message)) {}
+        else if (message.compare(0, 10, "Submitted ") == 0) {
+            bluetooth_sound_state_ = BluetoothSoundState::Finished;
+            bluetooth_sound_stage_ = BluetoothSoundStage::Command;
+            bluetooth_sound_profile_ = message.substr(10);
+            bluetooth_sound_status_ =
+                "Command submitted; AirTag disconnected as expected. Playback not verified. Enter to rescan";
+        } else {
+            bluetooth_sound_state_ = BluetoothSoundState::Error;
+            bluetooth_sound_status_ = message;
+        }
+        bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+    }
+    if (bluetooth_sound_session_.active() &&
+        std::chrono::steady_clock::now() - bluetooth_sound_started_ > std::chrono::seconds(55)) {
+        (void)stop_bluetooth_sound(true);
+        bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+    }
+}
 void BaseViewModel::update_bluetooth_capture() {
+    update_bluetooth_sound();
     if ((model_.current_page() != model::AppPage::BluetoothCapture &&
          model_.current_page() != model::AppPage::BluetoothActivity) ||
         !bluetooth_hci_session_.active() || !bluetooth_session_.active()) return;
@@ -1979,6 +2163,8 @@ void BaseViewModel::update_bluetooth_capture() {
                 auto& record = bluetooth_devices_[known->second];
                 const auto prior = record.classification;
                 const auto prior_name = record.observation.name;
+                record.direct_airtag = platform::accumulate_airtag_evidence(
+                    record.direct_airtag, sighting.manufacturer_data);
                 record.observation = sighting;
                 if (record.observation.name.empty()) record.observation.name = prior_name;
                 record.classification = classified;
@@ -1993,7 +2179,8 @@ void BaseViewModel::update_bluetooth_capture() {
                 record.last_seen = lv_tick_get();
             } else if (bluetooth_devices_.size() < 512) {
                 bluetooth_index_[key] = bluetooth_devices_.size();
-                bluetooth_devices_.push_back({sighting, classified, 1, lv_tick_get()});
+                bluetooth_devices_.push_back({sighting, classified, 1, lv_tick_get(),
+                    platform::is_airtag_advertisement(sighting.manufacturer_data)});
             } else {
                 std::size_t stale = bluetooth_devices_.size();
                 std::uint32_t oldest = 60000;
@@ -2005,7 +2192,8 @@ void BaseViewModel::update_bluetooth_capture() {
                 if (stale < bluetooth_devices_.size()) {
                     const auto& old = bluetooth_devices_[stale].observation;
                     bluetooth_index_.erase(old.address_type + ":" + old.address);
-                    bluetooth_devices_[stale] = {sighting, classified, 1, lv_tick_get()};
+                    bluetooth_devices_[stale] = {sighting, classified, 1, lv_tick_get(),
+                        platform::is_airtag_advertisement(sighting.manufacturer_data)};
                     bluetooth_index_[key] = stale;
                 } else bluetooth_status_ = "List full; recent devices kept";
             }
@@ -4275,6 +4463,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::OpenBluetoothMeta: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::Meta)); break;
         case Action::OpenBluetoothSerial: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::SerialModule)); break;
         case Action::OpenBluetoothSwiftPair: show_bluetooth_swift_pair_page(); break;
+        case Action::OpenBluetoothFindMySound: show_find_my_sound_page(); break;
         case model::MarauderMenuAction::OpenRemoteId:
             show_remote_id_page();
             break;
@@ -6373,6 +6562,11 @@ void BaseViewModel::publish_remote() {
 void BaseViewModel::publish_navigation() {
     if (model_.current_page() != model::AppPage::BluetoothAttack)
         bluetooth_advertise_session_.stop();
+    if (model_.current_page() != model::AppPage::BluetoothCapture &&
+        (bluetooth_sound_session_.active() || bluetooth_sound_target_stale_)) {
+        (void)stop_bluetooth_sound();
+        invalidate_bluetooth_sound_target();
+    }
     title_subject_.set(model_.app_title());
     dark_mode_subject_.set(model_.dark_mode());
     current_page_subject_.set(page_to_int(model_.current_page()));

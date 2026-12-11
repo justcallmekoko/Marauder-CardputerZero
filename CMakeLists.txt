@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.104 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.109 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -635,15 +635,43 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_test(NAME csa_attack_test COMMAND csa_attack_test)
     add_test(NAME monitor_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_session_test.py)
     add_test(NAME bluetooth_advertise_session_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_advertise_session_test.py)
+    add_test(NAME bluetooth_findmy_sound_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_findmy_sound_test.py)
+    add_test(NAME find_my_sound_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/find_my_sound_ui_test.py)
+    add_test(NAME find_my_sound_screenshot_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/find_my_sound_screenshot_test.py)
+    add_executable(find_my_sound_progress_test tests/find_my_sound_progress_test.cpp)
+    target_include_directories(find_my_sound_progress_test PRIVATE src/model)
+    add_test(NAME find_my_sound_progress_test COMMAND find_my_sound_progress_test)
+    add_executable(find_my_sound_layout_test tests/find_my_sound_layout_test.cpp)
+    target_include_directories(find_my_sound_layout_test PRIVATE src/view)
+    add_test(NAME find_my_sound_layout_test COMMAND find_my_sound_layout_test)
+    add_executable(find_my_sound_presentation_test tests/find_my_sound_presentation_test.cpp)
+    target_include_directories(find_my_sound_presentation_test PRIVATE src/view src/model)
+    add_test(NAME find_my_sound_presentation_test COMMAND find_my_sound_presentation_test)
     add_test(NAME bluetooth_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_attack_ui_test.py)
     add_test(NAME sustained_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/sustained_attack_ui_test.py)
     add_test(NAME handshake_capture_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/handshake_capture_ui_test.py)
     add_test(NAME monitor_recovery_contract_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_recovery_contract_test.py)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(radio_power_transport_test tests/radio_power_transport_test.cpp)
-        target_include_directories(radio_power_transport_test PRIVATE src/platform)
+        target_include_directories(radio_power_transport_test PRIVATE src/platform src/model)
         target_link_libraries(radio_power_transport_test PRIVATE ${PROJECT_NAME}_platform Threads::Threads)
         add_test(NAME radio_power_transport_test COMMAND radio_power_transport_test)
+
+        # Exercise the real Linux fork/socket cancellation drain and child-reap path.
+        # Compile direct sources so the desktop platform library is not linked a second
+        # time with conflicting USE_DESKTOP semantics.
+        add_executable(radio_power_transport_linux_test
+            tests/radio_power_transport_test.cpp
+            src/platform/radio_power.cpp
+            src/platform/deauth_attack.cpp
+            src/platform/ble_classify.cpp
+            src/platform/wireless_adapters.cpp
+            src/platform/wireless_capabilities.cpp
+        )
+        target_include_directories(radio_power_transport_linux_test PRIVATE src/platform src/model)
+        target_compile_definitions(radio_power_transport_linux_test PRIVATE USE_DESKTOP=0)
+        target_link_libraries(radio_power_transport_linux_test PRIVATE Threads::Threads)
+        add_test(NAME radio_power_transport_linux_test COMMAND radio_power_transport_linux_test)
     endif()
     add_executable(evil_portal_test tests/evil_portal_test.cpp src/platform/evil_portal.cpp)
     target_include_directories(evil_portal_test PRIVATE src/platform)
