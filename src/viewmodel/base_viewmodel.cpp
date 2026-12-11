@@ -1735,10 +1735,13 @@ void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
     bluetooth_feed_offset_ = 0;
     bluetooth_filter_ = filter;
     bluetooth_builder_ = filter != 0 || device_list;
-    const bool collected = device_list ? !bluetooth_devices_.empty() :
-        filter && std::any_of(bluetooth_devices_.begin(), bluetooth_devices_.end(),
-            [filter](const auto& item) { return (item.classification.matches & filter) != 0; });
-    bluetooth_view_ = device_list || collected ? 2 : 0;
+    const bool collected = filter != 0 ?
+        std::any_of(bluetooth_devices_.begin(), bluetooth_devices_.end(),
+            [filter](const auto& item) { return (item.classification.matches & filter) != 0; }) :
+        device_list && !bluetooth_devices_.empty();
+    // Dedicated filtered scans render the live device inventory, not the raw
+    // advertisement feed. New matches are therefore selectable immediately.
+    bluetooth_view_ = (device_list || filter != 0) ? 2 : 0;
     bluetooth_cursor_ = bluetooth_action_cursor_ = 0;
     bluetooth_action_record_ = static_cast<std::size_t>(-1);
     bluetooth_filter_cursor_ = 0;
