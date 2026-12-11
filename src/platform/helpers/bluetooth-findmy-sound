@@ -86,8 +86,11 @@ def validate_args(args, sys_class=Path("/sys/class")):
 
 
 def _terminal_patterns(pexpect_module):
-    return (r"Connection successful", r"(?i)(?:error|failed|refused|not available)[^\r\n]*",
-            pexpect_module.EOF, pexpect_module.TIMEOUT)
+    # pexpect only accepts a list (or one scalar pattern), not a tuple. Keep this
+    # as a list so the real runtime reaches the connection result parser instead
+    # of failing locally after `connect` is submitted.
+    return [r"Connection successful", r"(?i)(?:error|failed|refused|not available)[^\r\n]*",
+            pexpect_module.EOF, pexpect_module.TIMEOUT]
 
 
 def _cancelled(cancelled, submitted=False):
