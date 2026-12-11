@@ -1,0 +1,37 @@
+{
+  "viewport": [320, 170],
+  "render_kind": "actual-lvgl-snapshot",
+  "note": "Captured from the built marauder_cardputerzero desktop simulator using platform::screenshot::capture_active_screen(), which calls lv_snapshot_take(active_screen, LV_COLOR_FORMAT_ARGB8888), then writes the returned LVGL draw buffer as RGBA PNG.",
+  "screenshots": [
+    {
+      "file": "dark-find-service-in-progress-long-target.png",
+      "theme": "dark",
+      "view": "service-progress",
+      "sha256": "8a5d89b60e06fbc194d1709da18240d4b18d5160aacdb35e50ab1db4601d7ffa"
+    },
+    {
+      "file": "light-all-stages-done-playback-unverified.png",
+      "theme": "light",
+      "view": "completed",
+      "sha256": "03678cb45ec5c60dcd32f665f53b583aa9cab612d18d7c0e9f021156f3d3548d"
+    },
+    {
+      "file": "dark-send-command-error.png",
+      "theme": "dark",
+      "view": "command-failure",
+      "sha256": "6f60b614b15fb18304ffbf5a83981073393f07e4295c2b18991c04af1bd79103"
+    },
+    {
+      "file": "light-submission-uncertain.png",
+      "theme": "light",
+      "view": "uncertain",
+      "sha256": "0491f21b2e2cc129b45424674815462cdfdcbcfc5ad70dd7d72cc249206ebda1"
+    },
+    {
+      "file": "dark-cleanup-warning.png",
+      "theme": "dark",
+      "view": "cleanup-warning",
+      "sha256": "cd1af930bdf4f72c835d604d8a2b448c95efc2bf2c59824c83405fae5bdae6a4"
+    }
+  ]
+}

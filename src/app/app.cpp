@@ -406,6 +406,7 @@ private:
                 uint32_t bluetooth_filter{};
                 switch (item.action) {
                     case Action::OpenBluetoothFindMy: bluetooth_filter = platform::ble::bit(platform::ble::Kind::FindMy); break;
+                    case Action::OpenBluetoothFindMySound: bluetooth_filter = platform::ble::bit(platform::ble::Kind::FindMy); break;
                     case Action::OpenBluetoothIBeacon: bluetooth_filter = platform::ble::bit(platform::ble::Kind::IBeacon); break;
                     case Action::OpenBluetoothFlipper: bluetooth_filter = platform::ble::bit(platform::ble::Kind::Flipper); break;
                     case Action::OpenBluetoothFlock: bluetooth_filter = platform::ble::bit(platform::ble::Kind::Flock); break;

@@ -1,0 +1,541 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Connect to one explicitly selected Find My tracker and request its sound."""
+from pathlib import Path
+import hashlib
+import re
+import select
+import signal
+import sys
+import time
+
+ADAPTER = re.compile(r"hci[0-9]{1,3}")
+STABLE_ID = re.compile(r"[0-9a-f]{64}")
+ADDRESS = re.compile(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
+ADDRESS_TYPES = frozenset(("public", "random"))
+ROUTES = frozenset(("airtag", "bluez"))
+GATTTOOL = "/usr/bin/gatttool"
+
+AIRTAG_SERVICE = "7dfc9000-7d1c-4951-86aa-8d9728f8d66c"
+AIRTAG_CHARACTERISTIC = "7dfc9001-7d1c-4951-86aa-8d9728f8d66c"
+PRIMARY_ROW = re.compile(
+    r"attr handle:\s*(0x[0-9a-fA-F]{4}),\s*end grp handle:\s*"
+    r"(0x[0-9a-fA-F]{4})\s+uuid:\s*([0-9a-fA-F-]{36})")
+CHARACTERISTIC_ROW = re.compile(
+    r"handle:\s*(0x[0-9a-fA-F]{4}),\s*char properties:\s*0x([0-9a-fA-F]{2}),\s*"
+    r"char value handle:\s*(0x[0-9a-fA-F]{4}),\s*uuid:\s*([0-9a-fA-F-]{36})")
+FMNA_SERVICE = "0000fd44-0000-1000-8000-00805f9b34fb"
+FMNA_CHARACTERISTIC = "4f860003-943b-49ef-bed4-2f730304427a"
+DULT_SERVICE = "15190001-12f4-c226-88ed-2ac5579f2a85"
+DULT_CHARACTERISTIC = "8e0c0001-1d68-fb92-bf61-48377421680e"
+TARGETS = (
+    ("FMNA", FMNA_SERVICE, FMNA_CHARACTERISTIC, bytes((0x01, 0x00, 0x03))),
+    ("DULT", DULT_SERVICE, DULT_CHARACTERISTIC, bytes((0x00, 0x03))),
+)
+
+
+def clean(value):
+    return "".join(c if 32 <= ord(c) < 127 else " " for c in str(value))[:80].strip()
+
+
+def text(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def hardware_identity(node, physical):
+    for parent in (physical, *physical.parents):
+        if not (parent / "idVendor").exists():
+            continue
+        vendor = text(parent / "idVendor")
+        product = text(parent / "idProduct")
+        serial = text(parent / "serial")
+        interface = next((text(p / "bInterfaceNumber") for p in (physical, *physical.parents)
+                          if (p / "bInterfaceNumber").exists()), "")
+        location = serial if serial and serial.strip("0") else str(parent)
+        port = text(node / "device/port_number")
+        return "|".join((vendor, product, location, interface, port))
+    return str(physical)
+
+
+def adapter_stable_id(adapter, sys_class=Path("/sys/class")):
+    node = sys_class / "bluetooth" / adapter
+    if not node.exists():
+        raise ValueError("Selected Bluetooth adapter unavailable")
+    physical = (node / "device").resolve()
+    return hashlib.sha256(("Bluetooth:" + hardware_identity(node, physical)).encode()).hexdigest()
+
+
+def validate_args(args, sys_class=Path("/sys/class")):
+    if len(args) != 5:
+        raise ValueError("Adapter, stable identity, address, address type, and route required")
+    adapter, expected_id, address, address_type, route = args
+    address = address.upper()
+    address_type = address_type.lower()
+    if not ADAPTER.fullmatch(adapter) or not STABLE_ID.fullmatch(expected_id):
+        raise ValueError("Invalid Bluetooth adapter identity")
+    if not ADDRESS.fullmatch(address) or address_type not in ADDRESS_TYPES:
+        raise ValueError("Invalid Find My device address")
+    if route not in ROUTES:
+        raise ValueError("Invalid Find My sound route")
+    if adapter_stable_id(adapter, sys_class) != expected_id:
+        raise ValueError("Bluetooth adapter identity changed")
+    return adapter, expected_id, address, address_type, route
+
+
+def _terminal_patterns(pexpect_module):
+    # pexpect only accepts a list (or one scalar pattern), not a tuple. Keep this
+    # as a list so the real runtime reaches the connection result parser instead
+    # of failing locally after `connect` is submitted.
+    return [r"Connection successful", r"(?i)(?:error|failed|refused|not available)[^\r\n]*",
+            pexpect_module.EOF, pexpect_module.TIMEOUT]
+
+
+def _cancelled(cancelled, submitted=False):
+    if cancelled():
+        if submitted:
+            raise ValueError("AirTag command submission uncertain: cancellation requested")
+        raise ValueError("Find My sound cancelled")
+
+
+def _expect_bounded(child, patterns, deadline, cancelled, pexpect_module, monotonic, submitted=False):
+    while True:
+        _cancelled(cancelled, submitted)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            if submitted:
+                raise ValueError("AirTag command submission uncertain: response timed out")
+            raise ValueError("Find My sound operation timed out")
+        index = child.expect(patterns, timeout=min(0.10, remaining))
+        if index == len(patterns) - 1:  # short polling timeout
+            continue
+        return index
+
+
+def _terminate_terminal(child):
+    """Terminate and reap the interactive child, returning a sanitized failure."""
+    if child is None:
+        return ""
+    errors = []
+    try:
+        if child.isalive():
+            child.terminate(force=True)
+    except Exception as error:
+        errors.append("terminate: " + clean(error))
+    try:
+        child.close(force=True)
+    except Exception as error:
+        errors.append("reap: " + clean(error))
+    try:
+        if child.isalive():
+            errors.append("process still running")
+    except Exception as error:
+        errors.append("process state: " + clean(error))
+    return "; ".join(errors)
+
+
+def _discover_rows(child, command, row_pattern, deadline, cancelled,
+                   pexpect_module, monotonic, label):
+    """Collect one async callback, using sec-level as an event-loop barrier.
+
+    BlueZ 5.82 discovery callbacks print all result rows in one GLib callback.
+    readline may display a prompt before that callback runs, so a prompt is not
+    completion. After the first row, queue the synchronous sec-level command;
+    its response is processed after the callback returns and prints all rows.
+    """
+    child.sendline(command)
+    rows = []
+    barrier_sent = False
+    patterns = [row_pattern, r"sec-level:\s*(?:low|medium|high)\s*",
+                r"(?i)(?:error|failed|failure|disconnected|not found|no [^\r\n]* found)[^\r\n]*",
+                pexpect_module.EOF, pexpect_module.TIMEOUT]
+    while True:
+        result = _expect_bounded(child, patterns, deadline, cancelled,
+                                 pexpect_module, monotonic)
+        if result == 0:
+            rows.append(str(child.after))
+            if not barrier_sent:
+                child.sendline("sec-level")
+                barrier_sent = True
+            continue
+        if result == 1:
+            if not barrier_sent or not rows:
+                raise ValueError(label + " discovery completion was not ordered")
+            return rows
+        if result == 2:
+            raise ValueError(label + " discovery failed: " + clean(child.after))
+        if result == 3:
+            raise ValueError(label + " discovery failed: terminal ended")
+
+
+def require_adapter_ready(dbus, bus, adapter):
+    adapter_path = "/org/bluez/" + adapter
+    properties = dbus.Interface(bus.get_object("org.bluez", adapter_path),
+                                "org.freedesktop.DBus.Properties")
+    if not properties.Get("org.bluez.Adapter1", "Powered"):
+        raise ValueError("Bluetooth adapter is off")
+    if properties.Get("org.bluez.Adapter1", "Discovering"):
+        raise ValueError("Stop Bluetooth discovery before playing sound")
+
+
+def run_airtag_direct(dbus, bus, adapter, expected_id, address, address_type,
+                      cancelled=lambda: False, monotonic=time.monotonic,
+                      terminal_factory=None, pexpect_module=None):
+    """Issue the one fixed AirTag sound request through a bounded gatttool session."""
+    if pexpect_module is None:
+        import pexpect as pexpect_module
+    if terminal_factory is None:
+        terminal_factory = lambda program, args: pexpect_module.spawn(
+            program, args, encoding="ascii", codec_errors="replace", echo=False, timeout=0.1)
+    child = None
+    submitted = False
+    outcome = None
+    operation_error = None
+    try:
+        _cancelled(cancelled)
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        require_adapter_ready(dbus, bus, adapter)
+        # Every value passed to gatttool was strictly validated; no shell is involved.
+        child = terminal_factory(GATTTOOL,
+                                 ["-i", adapter, "-b", address, "-t", address_type, "-I"])
+        print("progress\tConnecting directly to AirTag", flush=True)
+        child.sendline("connect")
+        patterns = _terminal_patterns(pexpect_module)
+        result = _expect_bounded(child, patterns, monotonic() + 15.0, cancelled,
+                                 pexpect_module, monotonic)
+        if result != 0:
+            detail = clean(getattr(child, "after", "connection failed"))
+            raise ValueError("AirTag connection failed: " + (detail or "terminal ended"))
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+
+        print("progress\tDiscovering AirTag sound service", flush=True)
+        service_rows = _discover_rows(
+            child, "primary", PRIMARY_ROW, monotonic() + 10.0, cancelled,
+            pexpect_module, monotonic, "AirTag service")
+        services = []
+        for line in service_rows:
+            found = PRIMARY_ROW.search(line)
+            if found and found.group(3).lower() == AIRTAG_SERVICE:
+                start, end = int(found.group(1), 16), int(found.group(2), 16)
+                if start <= end:
+                    services.append((start, end))
+        if len(services) != 1:
+            raise ValueError("AirTag sound service must be uniquely discoverable")
+        service_start, service_end = services[0]
+
+        print("progress\tDiscovering AirTag sound characteristic", flush=True)
+        lines = _discover_rows(
+            child, "characteristics %04x %04x" % (service_start, service_end),
+            CHARACTERISTIC_ROW, monotonic() + 10.0, cancelled, pexpect_module,
+            monotonic, "AirTag characteristic")
+        matches = []
+        for line in lines:
+            found = CHARACTERISTIC_ROW.search(line)
+            if found and found.group(4).lower() == AIRTAG_CHARACTERISTIC:
+                declaration = int(found.group(1), 16)
+                properties = int(found.group(2), 16)
+                value_handle = int(found.group(3), 16)
+                if service_start <= declaration <= value_handle <= service_end:
+                    matches.append((properties, found.group(3).lower()))
+        if len(matches) != 1:
+            raise ValueError("AirTag sound characteristic must be uniquely discoverable")
+        properties, handle = matches[0]
+        if not properties & 0x08:
+            raise ValueError("AirTag sound characteristic lacks write-with-response")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        _cancelled(cancelled)
+
+        print("progress\tSubmitting AirTag sound command", flush=True)
+        child.sendline("char-write-req " + handle + " AF")
+        submitted = True
+        result = _expect_bounded(
+            child,
+            [r"Characteristic value was written successfully",
+             r"(?i)(?:error|failed|refused|not available)[^\r\n]*",
+             pexpect_module.EOF, pexpect_module.TIMEOUT],
+            monotonic() + 10.0, cancelled, pexpect_module, monotonic, submitted=True)
+        if result == 0:
+            outcome = "AirTag"
+        elif result == 1:
+            detail = clean(getattr(child, "after", "write failed"))
+            raise ValueError("AirTag command failed: " + (detail or "write rejected"))
+        else:
+            detail = "terminal ended" if result == 2 else "response timed out"
+            raise ValueError("AirTag command submission uncertain: " + detail)
+    except ValueError as error:
+        operation_error = error
+    except Exception as error:
+        prefix = "AirTag command submission uncertain: " if submitted else "AirTag operation failed: "
+        operation_error = ValueError(prefix + clean(error))
+    cleanup_error = _terminate_terminal(child)
+    if operation_error is not None:
+        if cleanup_error:
+            raise ValueError("AirTag cleanup failed: " + cleanup_error + "; " +
+                             clean(operation_error))
+        raise operation_error
+    if cleanup_error:
+        raise ValueError("AirTag command response received; cleanup failed: " + cleanup_error)
+    return outcome
+
+
+def find_device(objects, adapter_path, address, address_type):
+    prefix = adapter_path + "/"
+    for path, interfaces in objects.items():
+        path = str(path)
+        if not path.startswith(prefix):
+            continue
+        props = interfaces.get("org.bluez.Device1")
+        if (props and str(props.get("Address", "")).upper() == address and
+                str(props.get("AddressType", "")).lower() == address_type):
+            return path
+    raise ValueError("Find My device is no longer available; rescan")
+
+
+def select_sound_target(objects, device_path):
+    services = {}
+    prefix = device_path + "/"
+    for path, interfaces in objects.items():
+        path = str(path)
+        props = interfaces.get("org.bluez.GattService1")
+        if path.startswith(prefix) and props and str(props.get("Device", "")) == device_path:
+            services[path] = str(props.get("UUID", "")).lower()
+    for name, service_uuid, characteristic_uuid, command in TARGETS:
+        matching_services = {path for path, uuid in services.items() if uuid == service_uuid}
+        for path, interfaces in objects.items():
+            path = str(path)
+            props = interfaces.get("org.bluez.GattCharacteristic1")
+            if not path.startswith(prefix) or not props or str(props.get("Service", "")) not in matching_services:
+                continue
+            if str(props.get("UUID", "")).lower() != characteristic_uuid:
+                continue
+            flags = {str(flag).lower() for flag in props.get("Flags", ())}
+            if "write" not in flags:
+                raise ValueError(name + " sound characteristic is not writable")
+            return name, path, command, bool(flags & {"notify", "indicate"})
+    raise ValueError("Supported Find My sound service not found")
+
+
+def default_pump():
+    from gi.repository import GLib
+    context = GLib.MainContext.default()
+    while context.pending():
+        context.iteration(False)
+
+
+def wait_async(start, deadline, cancelled, pump, monotonic, sleep,
+               defer_cancel=False, cancellation_message="Find My sound cancelled",
+               on_reply=None, accept_error=None):
+    result = {"done": False, "error": None, "accepted_error": None}
+
+    def replied(*_unused):
+        if on_reply is not None:
+            on_reply()
+        result["done"] = True
+
+    def failed(error):
+        if accept_error is not None and accept_error(error):
+            result["accepted_error"] = error
+            result["done"] = True
+            return
+        result["error"] = error
+        result["done"] = True
+
+    start(replied, failed)
+    cancellation_seen = False
+    while not result["done"]:
+        pump()
+        if cancelled():
+            cancellation_seen = True
+            if not defer_cancel:
+                raise ValueError(cancellation_message)
+        if monotonic() >= deadline:
+            if cancellation_seen:
+                raise ValueError(cancellation_message)
+            raise ValueError("Find My sound operation timed out")
+        sleep(0.02)
+    pump()
+    if result["error"] is not None:
+        raise ValueError("Find My sound operation failed: " + clean(result["error"]))
+    if cancellation_seen:
+        raise ValueError(cancellation_message)
+    return result["accepted_error"]
+
+
+def run_sound(dbus, bus, adapter, expected_id, address, address_type,
+              cancelled=lambda: False, sleep=time.sleep, monotonic=time.monotonic, pump=None):
+    pump = pump or default_pump
+    adapter_path = "/org/bluez/" + adapter
+    require_adapter_ready(dbus, bus, adapter)
+    if adapter_stable_id(adapter) != expected_id:
+        raise ValueError("Bluetooth adapter identity changed")
+    manager = dbus.Interface(bus.get_object("org.bluez", "/"),
+                             "org.freedesktop.DBus.ObjectManager")
+    objects = manager.GetManagedObjects()
+    device_path = find_device(objects, adapter_path, address, address_type)
+    device_properties = dbus.Interface(bus.get_object("org.bluez", device_path),
+                                       "org.freedesktop.DBus.Properties")
+    device = dbus.Interface(bus.get_object("org.bluez", device_path), "org.bluez.Device1")
+    if bool(device_properties.Get("org.bluez.Device1", "Connected")):
+        raise ValueError("Find My device is already connected")
+    connection_started = False
+    connection_owned = {"value": False}
+    notify = None
+    notify_started = {"value": False}
+    accepted = None
+    operation_error = None
+    try:
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        print("progress	Connecting to Find My device", flush=True)
+        connect_deadline = monotonic() + 15.0
+        connection_started = True
+        wait_async(lambda ok, fail: device.Connect(reply_handler=ok, error_handler=fail,
+                                                    timeout=15),
+                   connect_deadline, cancelled, pump, monotonic, sleep, defer_cancel=True,
+                   on_reply=lambda: connection_owned.__setitem__("value", True))
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        print("progress	Discovering sound service", flush=True)
+        deadline = monotonic() + 10.0
+        while True:
+            if cancelled():
+                raise ValueError("Find My sound cancelled")
+            objects = manager.GetManagedObjects()
+            if device_path not in objects or "org.bluez.Device1" not in objects[device_path]:
+                raise ValueError("Find My target unavailable")
+            if not bool(device_properties.Get("org.bluez.Device1", "Connected")):
+                raise ValueError("Find My target disconnected")
+            services_resolved = bool(device_properties.Get("org.bluez.Device1", "ServicesResolved"))
+            if services_resolved:
+                try:
+                    name, characteristic_path, command, supports_notify = select_sound_target(
+                        objects, device_path)
+                    break
+                except ValueError as error:
+                    if "not found" not in str(error):
+                        raise
+            if monotonic() >= deadline:
+                raise ValueError("Find My sound service discovery timed out")
+            pump()
+            sleep(0.05)
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        characteristic = dbus.Interface(bus.get_object("org.bluez", characteristic_path),
+                                        "org.bluez.GattCharacteristic1")
+        if supports_notify and name in ("FMNA", "DULT"):
+            notify = characteristic
+            wait_async(lambda ok, fail: characteristic.StartNotify(
+                           reply_handler=ok, error_handler=fail, timeout=5),
+                       monotonic() + 5.0, cancelled, pump, monotonic, sleep,
+                       defer_cancel=True,
+                       on_reply=lambda: notify_started.__setitem__("value", True))
+        if cancelled():
+            raise ValueError("Find My sound cancelled")
+        if adapter_stable_id(adapter) != expected_id:
+            raise ValueError("Bluetooth adapter identity changed")
+        latest = manager.GetManagedObjects()
+        if device_path not in latest or characteristic_path not in latest:
+            raise ValueError("Find My target unavailable")
+        if not bool(device_properties.Get("org.bluez.Device1", "Connected")):
+            raise ValueError("Find My target disconnected before command; wait and rescan")
+        print("progress	Writing " + name + " sound command", flush=True)
+
+        wait_async(lambda ok, fail: characteristic.WriteValue(
+                       dbus.Array(command, signature="y"),
+                       {"type": dbus.String("request")}, reply_handler=ok,
+                       error_handler=fail, timeout=10),
+                   monotonic() + 10.0, cancelled, pump, monotonic, sleep,
+                   defer_cancel=True,
+                   cancellation_message="Cancellation requested after command submission")
+        accepted = name
+    except Exception as error:
+        operation_error = error
+    finally:
+        cleanup_errors = []
+        if notify is not None and notify_started["value"]:
+            try:
+                wait_async(lambda ok, fail: notify.StopNotify(
+                               reply_handler=ok, error_handler=fail, timeout=5),
+                           monotonic() + 5.0, lambda: False, pump, monotonic, sleep)
+            except Exception as error:
+                cleanup_errors.append("notification cleanup: " + clean(error))
+        should_disconnect = False
+        if connection_started:
+            try:
+                connected_now = bool(device_properties.Get("org.bluez.Device1", "Connected"))
+                should_disconnect = connected_now and (connection_owned["value"] or connection_started)
+            except Exception as error:
+                try:
+                    if device_path in manager.GetManagedObjects():
+                        cleanup_errors.append("connection state unavailable: " + clean(error))
+                except Exception:
+                    cleanup_errors.append("connection ownership check: " + clean(error))
+        if should_disconnect:
+            try:
+                wait_async(lambda ok, fail: device.Disconnect(
+                               reply_handler=ok, error_handler=fail, timeout=5),
+                           monotonic() + 5.0, lambda: False, pump, monotonic, sleep)
+            except Exception as error:
+                cleanup_errors.append("disconnect: " + clean(error))
+        if cleanup_errors:
+            prefix = "Command accepted" if accepted else clean(operation_error or "Find My sound failed")
+            raise ValueError(prefix + "; cleanup failed: " + "; ".join(cleanup_errors))
+    if operation_error is not None:
+        raise operation_error
+    return accepted, False
+
+
+def main(args):
+    adapter, expected_id, address, address_type, route = validate_args(args)
+    stopped = {"value": False}
+
+    def stop(*_unused):
+        stopped["value"] = True
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+
+    def cancelled():
+        if stopped["value"]:
+            return True
+        readable, _, _ = select.select([sys.stdin.buffer], [], [], 0)
+        if not readable:
+            return False
+        return not sys.stdin.buffer.read(1)
+
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+
+    if route == "airtag":
+        name = run_airtag_direct(
+            dbus, bus, adapter, expected_id, address, address_type, cancelled)
+        print("status\tAccepted " + name, flush=True)
+        return
+
+    name, _ = run_sound(
+        dbus, bus, adapter, expected_id, address, address_type, cancelled)
+    if stopped["value"]:
+        raise ValueError("Find My sound cancelled")
+    print("status	Accepted " + name, flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (ValueError, OSError) as error:
+        print("status	" + clean(error), flush=True)
+        sys.exit(1)
+    except Exception as error:
+        print("status	" + clean(error), flush=True)
+        sys.exit(1)

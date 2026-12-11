@@ -415,6 +415,13 @@ void HelpPopup::update_rows(model::AppPage page) {
                 entries = {{"F / X", "Browse actions"}, {"ENTER", "Open selected action"},
                            {"ESC", "Back to devices"}};
                 break;
+            case 6:
+                badge = "FIND MY SOUND";
+                entries = {{"ENTER", "Confirm request or rescan after result"},
+                           {"ESC", "Cancel and return to actions"},
+                           {"AIRTAG", "Disconnect after command is expected"},
+                           {"SCOPE", "Selected nearby Find My device only"}};
+                break;
             default:
                 badge = view_model_.bluetooth_view() == 5 ? "BT FOX HUNT" : "BT INFO";
                 entries = {{"ESC", "Back to actions"}};

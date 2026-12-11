@@ -74,6 +74,7 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> bluetooth_attacks = {
         {"Advertisement tools", Color::Orange, Action::None, Id::BluetoothAdvertisementAttacks, true, true},
+        {"Find My Sound", Color::Cyan, Action::OpenBluetoothFindMySound, Id::Main, false, true, RadioRequirement::Bluetooth},
         {"Spoofing tools", Color::Red, Action::None, Id::Main, false, false},
     };
     static const std::vector<Item> bluetooth_advertisement_attacks = {
