@@ -399,6 +399,9 @@ def characteristic_line(uuid=module.AIRTAG_CHARACTERISTIC, properties="08", hand
 
 
 def test_bluez_582_gatttool_output_contract():
+    patterns = module._terminal_patterns(FakePexpect)
+    assert isinstance(patterns, list), "pexpect rejects tuple pattern collections"
+    assert patterns[-2:] == [FakePexpect.EOF, FakePexpect.TIMEOUT]
     # Literal formats emitted by BlueZ 5.82 attrib/interactive.c callbacks.
     service = module.PRIMARY_ROW.fullmatch(service_line().strip())
     assert service and service.groups() == ("0x0001", "0x0030", module.AIRTAG_SERVICE)
