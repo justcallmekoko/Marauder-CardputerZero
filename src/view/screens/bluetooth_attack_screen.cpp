@@ -21,10 +21,8 @@ void BluetoothAttackScreen::build_content(lv_obj_t* content) {
         return object;
     };
     profile_ = label(9, 4, 302, 18);
-    lv_label_set_text(profile_, "Swift Pair advertisement");
     adapter_ = label(9, 29, 302, 11);
     limits_ = label(9, 48, 302, 11);
-    lv_label_set_text(limits_, "Broadcast only | one instance | explicit stop");
     warning_ = label(9, 70, 302, 11);
     lv_obj_set_style_text_color(warning_, colors.warning, 0);
     lv_label_set_text(warning_, "TRANSMITS BLE. Authorized isolated testing only.");
@@ -43,6 +41,8 @@ void BluetoothAttackScreen::sample() {
     const auto colors = view::palette(vm.is_dark_mode());
     using State = viewmodel::BaseViewModel::BluetoothAttackState;
     const auto state = vm.bluetooth_attack_state();
+    lv_label_set_text(profile_, vm.bluetooth_attack_profile().c_str());
+    lv_label_set_text(limits_, vm.bluetooth_attack_limits().c_str());
     const char* label = state == State::Review ? "REVIEW" : state == State::Armed ? "ARMED" :
                         state == State::Starting ? "STARTING" : state == State::Running ? "ACTIVE" :
                         state == State::Stopping ? "STOPPING" :
@@ -53,8 +53,11 @@ void BluetoothAttackScreen::sample() {
     lv_label_set_text(adapter_, vm.screen_field(vm.bluetooth_attack_adapter()).c_str());
     lv_label_set_text(status_, vm.screen_field(vm.bluetooth_attack_status()).c_str());
     const auto& name = vm.bluetooth_attack_name();
-    lv_label_set_text(name_, name.empty() ? "No advertisement registered" :
-        ("Display name: " + vm.screen_field(name)).c_str());
+    if (vm.bluetooth_attack_raw_hci())
+        lv_label_set_text(name_, vm.screen_field(name).c_str());
+    else
+        lv_label_set_text(name_, name.empty() ? "No advertisement registered" :
+            ("Display name: " + vm.screen_field(name)).c_str());
     if (state == State::Review) set_key_guide("Enter Arm  Esc Back");
     else if (state == State::Armed) set_key_guide("Enter Start  Esc Cancel");
     else if (state == State::Starting || state == State::Running) set_key_guide("Enter Stop  Esc Stop/Back");

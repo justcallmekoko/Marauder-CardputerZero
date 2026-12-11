@@ -3,9 +3,12 @@ set -eu
 
 case "${1:-}" in
     remove|purge)
-        target=/etc/sudoers.d/marauder-monitor
+        root=${DPKG_ROOT:-}
+        case "$root" in ""|/*) ;; *) echo "Invalid DPKG_ROOT" >&2; exit 1;; esac
+        target=$root/etc/sudoers.d/marauder-monitor
         if [ -f "$target" ] && grep -Fqx '# Managed by the marauder package; removed on package removal.' "$target"; then
             rm -f "$target"
         fi
+        rmdir "$root/run/lock/marauder-bluetooth" 2>/dev/null || true
         ;;
 esac

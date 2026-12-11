@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "bluetooth_adapter_lease.h"
 #include <string>
 #include <vector>
 #include <mutex>
@@ -180,6 +181,7 @@ private:
     bool stopping_{}, term_sent_{}, kill_sent_{};
     std::chrono::steady_clock::time_point stop_started_{};
     std::string pending_;
+    BluetoothAdapterLease adapter_lease_;
     void finish_stop();
 };
 
@@ -200,6 +202,7 @@ private:
     friend struct BluetoothFindMySoundSessionTestPeer;
     int socket_{-1}, child_{-1};
     std::string pending_, terminal_status_, last_progress_;
+    BluetoothAdapterLease adapter_lease_;
     std::string ingest_output(std::string_view bytes);
     std::string drain_output();
     void finish_stop();

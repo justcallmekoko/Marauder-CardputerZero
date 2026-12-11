@@ -30,7 +30,41 @@ The generator preserves the upstream payload fields and name formats while rejec
 
 The payload foundation itself performs no RF transmission. Its generic rotating-session model is capped independently at 30 seconds and 120 payload rotations, with a minimum 250 ms rotation interval; the separate Swift Pair integration below intentionally uses one stable advertisement until explicit stop.
 
-The first transmitting integration exposes only Swift Pair. It uses an unprivileged BlueZ D-Bus helper with one non-connectable broadcast instance, no MAC rotation, no automatic repeat, no arbitrary payload input, and no controller power changes. Registration is asynchronous so BlueZ can query the exported advertisement without deadlocking. The helper re-derives and verifies the selected stable physical adapter identity immediately before and after registration, rejects active discovery or unavailable advertising capacity, and runs continuously until stdin closure, signal, BlueZ release, or an explicit UI stop before unregistering in cleanup. The UI never auto-starts: Enter arms, a second literal Enter starts, and Enter/Esc/navigation/shutdown stop and clean up. Other payload families remain unavailable until they have equivalent lifecycle evidence.
+Issue #40 adds the raw-HCI foundation and guarded UI integration for faithful Apple Juice tests. The
+native parent accepts only the typed Apple Juice profile, stable physical adapter
+identity, deterministic seed, 1–60 second safety duration, 1–120 rotations, and a
+250–30000 ms interval. Its privileged helper independently validates those
+bounds and the live identity, takes a nonblocking per-controller process lease,
+requires the dedicated controller to already be powered off, then binds
+HCI_CHANNEL_USER before dropping to uid/gid 65534. Every rotation is ordered as
+advertising disable, random address, non-connectable parameters, allowlisted
+payload, and advertising enable, followed by the configured dwell—including the
+final rotation. The UI's fixed contract is 30 rotations with a full 1000 ms dwell
+and a conservative 60-second rotation safety cap; the helper reserves the bounded
+HCI-command budget before starting another rotation, and parent cleanup time is
+additional and shown as such. The helper retains the pre-session MGMT settings, closes the user
+channel after advertising-disable/reset, and re-reads and exactly compares the
+post-session settings before it reports restored. A query, identity, close, HCI
+cleanup, or comparison failure reports restoration failed instead; failures before
+the user channel is acquired report restored because no controller mutation was
+attempted. Stdin EOF, SIGHUP, SIGINT, SIGQUIT, SIGTERM, identity change, bounds, or
+helper errors converge on that cleanup path. SIGKILL, process crashes, kernel loss,
+and power loss are uncatchable, so the parent reports restoration not verified
+rather than claiming cleanup. The parent separately enforces a Ready deadline,
+an absolute duration-plus-cleanup deadline, and EOF → TERM → KILL → reap shutdown.
+No payload bytes, HCI opcode, or generic profile are accepted from the caller.
+The Apple Juice menu entry opens an inert review page for the exact saved adapter;
+it never discovers, selects, powers, or substitutes a controller. The selected
+dedicated controller must already be off. One literal Enter arms the workflow and
+a second starts a fixed 30-second, 30-rotation session with a one-second dwell.
+Enter or Esc requests cleanup. Progress, helper failures, controller restoration,
+and unverified-restoration failures remain visible in the UI. Navigation, shutdown,
+selected identity change, and parent destruction also request bounded cleanup. A
+process-wide parent lease keyed by the stable adapter identity is shared by raw HCI,
+BlueZ advertising, and targeted GATT sessions, preventing those backends from
+starting concurrently on one controller.
+
+The BlueZ transmitting integration exposes Swift Pair independently of raw HCI. It uses an unprivileged BlueZ D-Bus helper with one non-connectable broadcast instance, no MAC rotation, no automatic repeat, no arbitrary payload input, and no controller power changes. Registration is asynchronous so BlueZ can query the exported advertisement without deadlocking. The helper re-derives and verifies the selected stable physical adapter identity immediately before and after registration, rejects active discovery or unavailable advertising capacity, and runs continuously until stdin closure, signal, BlueZ release, or an explicit UI stop before unregistering in cleanup. The UI never auto-starts: Enter arms, a second literal Enter starts, and Enter/Esc/navigation/shutdown stop and clean up. Other payload families remain unavailable until they have equivalent lifecycle evidence.
 
 ## Find My Sound
 

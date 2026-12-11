@@ -21,6 +21,8 @@
 #include "wardrive_channels.h"
 #include "wireless_scan.h"
 #include "radio_power.h"
+#include "raw_hci_advertising.h"
+#include "raw_hci_attack_state.h"
 #include "ble_classify.h"
 #include "ble_attack_payload.h"
 #include "raw_wifi.h"
@@ -69,7 +71,8 @@ public:
     enum class FoxTarget { None, AccessPoint, Station, Aircraft, Pineapple };
     enum class AttackKind { None, Deauth, Csa, Handshake };
     enum class AttackState { Starting, Running, Pausing, WaitingRearm, Rearming, Stopping, Stopped, Timeout, Error };
-    enum class BluetoothAttackState { Review, Armed, Starting, Running, Stopping, Finished, Error };
+    using BluetoothAttackState = viewmodel::BluetoothAttackState;
+    enum class BluetoothAttackProfile { SwiftPair, AppleJuice };
     enum class BluetoothSoundState { Review, Starting, Finished, Uncertain, Cleanup, Error };
     using BluetoothSoundStage = model::FindMySoundStage;
     enum class ApOperation : std::size_t {
@@ -385,12 +388,18 @@ public:
     const auto& pwnagotchi_items() const { return pwnagotchi_items_; }
     void show_bluetooth_activity_page();
     void show_bluetooth_swift_pair_page();
+    void show_bluetooth_apple_juice_page();
     void bluetooth_attack_enter();
     void bluetooth_attack_back();
     BluetoothAttackState bluetooth_attack_state() const { return bluetooth_attack_state_; }
     const std::string& bluetooth_attack_status() const { return bluetooth_attack_status_; }
     const std::string& bluetooth_attack_adapter() const { return bluetooth_attack_adapter_; }
     const std::string& bluetooth_attack_name() const { return bluetooth_attack_name_; }
+    const std::string& bluetooth_attack_profile() const { return bluetooth_attack_profile_text_; }
+    const std::string& bluetooth_attack_limits() const { return bluetooth_attack_limits_; }
+    bool bluetooth_attack_raw_hci() const {
+        return bluetooth_attack_profile_ == BluetoothAttackProfile::AppleJuice;
+    }
     bool bluetooth_attack_active() const {
         return bluetooth_attack_state_ == BluetoothAttackState::Starting ||
                bluetooth_attack_state_ == BluetoothAttackState::Running ||
@@ -852,10 +861,15 @@ private:
     platform::BluetoothSession bluetooth_session_;
     platform::BluetoothHciSession bluetooth_hci_session_;
     platform::BluetoothAdvertiseSession bluetooth_advertise_session_;
+    platform::BluetoothRawHciSession bluetooth_raw_hci_session_;
     platform::BluetoothFindMySoundSession bluetooth_sound_session_;
     BluetoothAttackState bluetooth_attack_state_{BluetoothAttackState::Review};
+    BluetoothAttackProfile bluetooth_attack_profile_{BluetoothAttackProfile::SwiftPair};
     std::string bluetooth_attack_status_, bluetooth_attack_adapter_, bluetooth_attack_name_;
+    std::string bluetooth_attack_profile_text_, bluetooth_attack_limits_;
     std::chrono::steady_clock::time_point bluetooth_attack_started_{};
+    bool quit_after_bluetooth_attack_{};
+    bool bluetooth_attack_failed_{};
     reactive::IntSubject bluetooth_generation_{0};
     std::deque<BluetoothRecord> bluetooth_feed_;
     std::vector<BluetoothRecord> bluetooth_devices_;
@@ -866,6 +880,8 @@ private:
     std::size_t bluetooth_radio_cursor_{};
     bool bluetooth_adapter_details_expanded_{};
     const platform::RadioDevice* collection_bluetooth_radio() const;
+    const platform::RadioDevice* raw_hci_bluetooth_radio() const;
+    std::string raw_hci_bluetooth_warning() const;
     model::FoxHunt bluetooth_fox_;
     uint32_t bluetooth_filter_{};
     uint64_t bluetooth_total_{};

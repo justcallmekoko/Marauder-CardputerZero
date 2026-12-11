@@ -314,6 +314,7 @@ BaseViewModel::~BaseViewModel() {
     if (credential_check_job_.valid()) credential_check_job_.wait();
     if (update_job_.valid()) update_job_.wait();
     bluetooth_advertise_session_.stop();
+    bluetooth_raw_hci_session_.stop();
     (void)bluetooth_sound_session_.stop();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
@@ -1585,10 +1586,14 @@ void BaseViewModel::show_bluetooth_activity_page() {
 }
 
 void BaseViewModel::show_bluetooth_swift_pair_page() {
+    bluetooth_raw_hci_session_.stop();
     bluetooth_advertise_session_.stop();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
     const auto* radio = collection_bluetooth_radio();
+    bluetooth_attack_profile_ = BluetoothAttackProfile::SwiftPair;
+    bluetooth_attack_profile_text_ = "Swift Pair advertisement";
+    bluetooth_attack_limits_ = "Broadcast only | one instance | explicit stop";
     bluetooth_attack_state_ = BluetoothAttackState::Review;
     bluetooth_attack_name_.clear();
     bluetooth_attack_adapter_ = radio ? radio->product + " (" + radio->name + ")" :
@@ -1598,25 +1603,56 @@ void BaseViewModel::show_bluetooth_swift_pair_page() {
     publish_navigation();
 }
 
+void BaseViewModel::show_bluetooth_apple_juice_page() {
+    // Page entry is deliberately inert. It may stop prior Bluetooth work, but
+    // raw HCI cannot begin until two separate literal Enter presses below.
+    bluetooth_advertise_session_.stop();
+    if (bluetooth_sound_session_.active() || bluetooth_sound_target_stale_) {
+        (void)stop_bluetooth_sound();
+        invalidate_bluetooth_sound_target();
+    }
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    bluetooth_raw_hci_session_.stop();
+    const auto* radio = raw_hci_bluetooth_radio();
+    bluetooth_attack_profile_ = BluetoothAttackProfile::AppleJuice;
+    bluetooth_attack_profile_text_ = "Apple Juice raw-HCI rotation";
+    bluetooth_attack_limits_ = "30 x 1 s dwell | 60 s safety cap | cleanup follows";
+    bluetooth_attack_state_ = BluetoothAttackState::Review;
+    bluetooth_attack_failed_ = false;
+    bluetooth_attack_name_ = "No packets transmitted";
+    bluetooth_attack_adapter_ = radio ? radio->product + " (" + radio->name + ")" :
+                                        "Selected adapter unavailable";
+    const auto warning = raw_hci_bluetooth_warning();
+    bluetooth_attack_status_ = warning.empty() ? "Review required; controller is powered off" : warning;
+    model_.set_current_page(model::AppPage::BluetoothAttack);
+    publish_navigation();
+}
+
 void BaseViewModel::bluetooth_attack_enter() {
     if (bluetooth_attack_state_ == BluetoothAttackState::Starting ||
         bluetooth_attack_state_ == BluetoothAttackState::Running) {
-        bluetooth_advertise_session_.stop();
+        if (bluetooth_attack_raw_hci()) bluetooth_raw_hci_session_.stop();
+        else bluetooth_advertise_session_.stop();
         bluetooth_attack_started_ = std::chrono::steady_clock::now();
         bluetooth_attack_state_ = BluetoothAttackState::Stopping;
-        bluetooth_attack_status_ = "Stopping and unregistering";
+        bluetooth_attack_status_ = bluetooth_attack_raw_hci() ?
+            "Stopping; restoring Bluetooth controller" : "Stopping and unregistering";
         return;
     }
     if (bluetooth_attack_state_ == BluetoothAttackState::Stopping) return;
     if (bluetooth_attack_state_ == BluetoothAttackState::Finished ||
         bluetooth_attack_state_ == BluetoothAttackState::Error) {
         bluetooth_attack_state_ = BluetoothAttackState::Review;
-        bluetooth_attack_status_ = "Review required";
-        bluetooth_attack_name_.clear();
+        bluetooth_attack_status_ = bluetooth_attack_raw_hci() ?
+            "Review required; controller must remain powered off" : "Review required";
+        bluetooth_attack_name_ = bluetooth_attack_raw_hci() ? "No packets transmitted" : "";
         return;
     }
-    const auto warning = bluetooth_collection_warning();
-    const auto* radio = collection_bluetooth_radio();
+    const auto warning = bluetooth_attack_raw_hci() ? raw_hci_bluetooth_warning() :
+                                                      bluetooth_collection_warning();
+    const auto* radio = bluetooth_attack_raw_hci() ? raw_hci_bluetooth_radio() :
+                                                     collection_bluetooth_radio();
     if (!warning.empty() || !radio || radio->id != model_.selected_bluetooth_id()) {
         bluetooth_attack_state_ = BluetoothAttackState::Error;
         bluetooth_attack_status_ = warning.empty() ? "Selected Bluetooth adapter unavailable" : warning;
@@ -1631,6 +1667,22 @@ void BaseViewModel::bluetooth_attack_enter() {
     bluetooth_hci_session_.stop();
     const auto seed = static_cast<std::uint64_t>(
         std::chrono::steady_clock::now().time_since_epoch().count());
+    if (bluetooth_attack_raw_hci()) {
+        // Propagate the exact interface and stable identity from the explicitly
+        // selected inventory record. Neither layer discovers or substitutes one.
+        if (!bluetooth_raw_hci_session_.start_apple_juice(
+                radio->name, radio->id, seed, 60, 30, 1000)) {
+            bluetooth_attack_state_ = BluetoothAttackState::Error;
+            bluetooth_attack_status_ = "Raw HCI helper unavailable or selected controller busy";
+            return;
+        }
+        bluetooth_attack_started_ = std::chrono::steady_clock::now();
+        bluetooth_attack_state_ = BluetoothAttackState::Starting;
+        bluetooth_attack_failed_ = false;
+        bluetooth_attack_status_ = "Acquiring selected Bluetooth controller";
+        bluetooth_attack_name_ = "Waiting for helper readiness; nothing transmitted yet";
+        return;
+    }
     platform::ble_attack::Generator generator(seed);
     const auto payload = generator.next(platform::ble_attack::Kind::SwiftPair);
     bluetooth_attack_name_.assign(payload.data.begin() + 7, payload.data.end());
@@ -1646,11 +1698,59 @@ void BaseViewModel::bluetooth_attack_enter() {
 }
 
 void BaseViewModel::bluetooth_attack_back() {
+    if (bluetooth_raw_hci_session_.active()) {
+        bluetooth_raw_hci_session_.stop();
+        bluetooth_attack_state_ = BluetoothAttackState::Stopping;
+        bluetooth_attack_status_ = "Stopping; restoring Bluetooth controller";
+        return;
+    }
     bluetooth_advertise_session_.stop();
     show_dashboard_page();
 }
 
 void BaseViewModel::update_bluetooth_attack() {
+    if (bluetooth_attack_raw_hci()) {
+        if (!bluetooth_raw_hci_session_.active()) return;
+        const auto update = bluetooth_raw_hci_session_.poll();
+        if (!update.empty()) {
+            const bool stop_latched = bluetooth_attack_state_ == BluetoothAttackState::Stopping;
+            const bool buffered_activity = update.kind == platform::RawHciPollKind::Acquiring ||
+                update.kind == platform::RawHciPollKind::Ready ||
+                update.kind == platform::RawHciPollKind::Progress;
+            if (!(stop_latched && buffered_activity)) bluetooth_attack_status_ = update.message;
+            bluetooth_attack_state_ = raw_hci_event_state(bluetooth_attack_state_, update.kind);
+            if (update.kind == platform::RawHciPollKind::Ready ||
+                update.kind == platform::RawHciPollKind::Progress) {
+                if (!stop_latched) bluetooth_attack_name_ =
+                    update.kind == platform::RawHciPollKind::Ready ?
+                        "Controller ready; beginning bounded rotation" : update.message;
+            } else if (update.kind == platform::RawHciPollKind::Restoring ||
+                       update.kind == platform::RawHciPollKind::ExpectedStop) {
+                bluetooth_attack_name_ = "Transmission stopped; restoration in progress";
+            } else if (update.kind == platform::RawHciPollKind::Failure) {
+                bluetooth_attack_failed_ = true;
+            }
+        }
+        if (!bluetooth_raw_hci_session_.active()) {
+            const bool restored = bluetooth_raw_hci_session_.restored();
+            bluetooth_attack_state_ = raw_hci_finished_state(restored, bluetooth_attack_failed_);
+            if (restored) {
+                if (!bluetooth_attack_failed_ && bluetooth_attack_status_.find("restored") == std::string::npos)
+                    bluetooth_attack_status_ = "Finished; Bluetooth controller restored";
+                bluetooth_attack_name_ = bluetooth_attack_failed_ ?
+                    "Helper failed; Bluetooth controller restoration verified" :
+                    "No active advertisement; restoration verified";
+            } else {
+                bluetooth_attack_state_ = BluetoothAttackState::Error;
+                if (bluetooth_attack_status_.empty())
+                    bluetooth_attack_status_ = "Raw HCI helper ended; restoration not verified";
+                bluetooth_attack_name_ = "No active helper; inspect controller before reuse";
+            }
+            if (quit_after_bluetooth_attack_) quit_requested_subject_.set(true);
+            quit_after_bluetooth_attack_ = false;
+        }
+        return;
+    }
     if (!bluetooth_advertise_session_.active()) return;
     const auto message = bluetooth_advertise_session_.poll();
     if (message == "Advertising" && bluetooth_attack_state_ == BluetoothAttackState::Starting) {
@@ -1768,6 +1868,30 @@ const platform::RadioDevice* BaseViewModel::collection_bluetooth_radio() const {
         !std::ifstream("/sys/class/bluetooth/" + it->name + "/uevent")) return nullptr;
 #endif
     return it == radio_list_.devices.end() ? nullptr : &*it;
+}
+
+const platform::RadioDevice* BaseViewModel::raw_hci_bluetooth_radio() const {
+    const auto& saved = model_.selected_bluetooth_id();
+    if (saved.empty() || radio_busy()) return nullptr;
+    const auto it = std::find_if(radio_list_.devices.begin(), radio_list_.devices.end(), [&](const auto& item) {
+        return item.kind == "Bluetooth" && item.id == saved;
+    });
+#if defined(__linux__) && !USE_DESKTOP
+    if (it != radio_list_.devices.end() &&
+        !std::ifstream("/sys/class/bluetooth/" + it->name + "/uevent")) return nullptr;
+#endif
+    return it == radio_list_.devices.end() ? nullptr : &*it;
+}
+
+std::string BaseViewModel::raw_hci_bluetooth_warning() const {
+    if (radio_busy()) return "Bluetooth adapters are updating";
+    if (model_.selected_bluetooth_id().empty()) return "Select a dedicated Bluetooth adapter first";
+    const auto* radio = raw_hci_bluetooth_radio();
+    if (!radio || radio->id != model_.selected_bluetooth_id())
+        return "Selected Bluetooth adapter unavailable";
+    if (radio->state != "Off")
+        return "Power off the selected dedicated Bluetooth adapter first";
+    return {};
 }
 void BaseViewModel::show_bluetooth_adapters_page() {
     const auto indices = bluetooth_adapter_indices();
@@ -4622,6 +4746,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::OpenBluetoothMeta: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::Meta)); break;
         case Action::OpenBluetoothSerial: show_bluetooth_page(platform::ble::bit(platform::ble::Kind::SerialModule)); break;
         case Action::OpenBluetoothSwiftPair: show_bluetooth_swift_pair_page(); break;
+        case Action::OpenBluetoothAppleJuice: show_bluetooth_apple_juice_page(); break;
         case Action::OpenBluetoothFindMySound: show_find_my_sound_page(); break;
         case model::MarauderMenuAction::OpenRemoteId:
             show_remote_id_page();
@@ -6292,6 +6417,13 @@ void BaseViewModel::request_quit() {
         request_attack_stop("Application shutdown");
         return;
     }
+    if (bluetooth_raw_hci_session_.active()) {
+        quit_after_bluetooth_attack_ = true;
+        bluetooth_raw_hci_session_.stop();
+        bluetooth_attack_state_ = BluetoothAttackState::Stopping;
+        bluetooth_attack_status_ = "Application shutdown; restoring Bluetooth controller";
+        return;
+    }
     quit_requested_subject_.set(true);
 }
 
@@ -6957,8 +7089,14 @@ void BaseViewModel::publish_remote() {
 }
 
 void BaseViewModel::publish_navigation() {
-    if (model_.current_page() != model::AppPage::BluetoothAttack)
+    if (model_.current_page() != model::AppPage::BluetoothAttack) {
         bluetooth_advertise_session_.stop();
+        if (bluetooth_raw_hci_session_.active()) {
+            bluetooth_raw_hci_session_.stop();
+            bluetooth_attack_state_ = BluetoothAttackState::Stopping;
+            bluetooth_attack_status_ = "Navigation requested; restoring Bluetooth controller";
+        }
+    }
     if (model_.current_page() != model::AppPage::BluetoothCapture &&
         (bluetooth_sound_session_.active() || bluetooth_sound_target_stale_)) {
         (void)stop_bluetooth_sound();

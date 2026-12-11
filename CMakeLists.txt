@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.109 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.111 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -676,6 +676,8 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_include_directories(find_my_sound_presentation_test PRIVATE src/view src/model)
     add_test(NAME find_my_sound_presentation_test COMMAND find_my_sound_presentation_test)
     add_test(NAME bluetooth_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/bluetooth_attack_ui_test.py)
+    add_test(NAME raw_hci_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/raw_hci_attack_ui_test.py)
+    add_test(NAME package_content_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_content_test.py)
     add_test(NAME sustained_attack_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/sustained_attack_ui_test.py)
     add_test(NAME handshake_capture_ui_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/handshake_capture_ui_test.py)
     add_test(NAME monitor_recovery_contract_test COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/monitor_recovery_contract_test.py)
@@ -809,6 +811,27 @@ if(BUILD_TESTING AND USE_DESKTOP)
     )
     target_include_directories(ble_attack_payload_test PRIVATE src/platform)
     add_test(NAME ble_attack_payload_test COMMAND ble_attack_payload_test)
+    add_executable(raw_hci_advertising_test
+        tests/raw_hci_advertising_test.cpp
+        src/platform/raw_hci_advertising.cpp
+    )
+    target_include_directories(raw_hci_advertising_test PRIVATE src/platform)
+    target_compile_definitions(raw_hci_advertising_test PRIVATE USE_DESKTOP=1)
+    add_test(NAME raw_hci_advertising_test COMMAND raw_hci_advertising_test)
+    add_executable(raw_hci_attack_state_test tests/raw_hci_attack_state_test.cpp)
+    target_include_directories(raw_hci_attack_state_test PRIVATE src/viewmodel src/platform)
+    add_test(NAME raw_hci_attack_state_test COMMAND raw_hci_attack_state_test)
+    add_test(NAME raw_hci_advertise_session_test
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/raw_hci_advertise_session_test.py)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(raw_hci_parent_lifecycle_test
+            tests/raw_hci_parent_lifecycle_test.cpp
+            src/platform/raw_hci_advertising.cpp
+        )
+        target_include_directories(raw_hci_parent_lifecycle_test PRIVATE src/platform)
+        target_compile_definitions(raw_hci_parent_lifecycle_test PRIVATE USE_DESKTOP=0)
+        add_test(NAME raw_hci_parent_lifecycle_test COMMAND raw_hci_parent_lifecycle_test)
+    endif()
     target_include_directories(wifi_security_test PRIVATE src/platform)
     add_test(NAME wifi_security_test COMMAND wifi_security_test)
     add_executable(wireless_capabilities_test

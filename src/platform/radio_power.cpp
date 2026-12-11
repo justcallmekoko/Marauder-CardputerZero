@@ -771,6 +771,7 @@ void BluetoothAdvertiseSession::finish_stop() {
     child_ = -1;
     ready_ = stopping_ = term_sent_ = kill_sent_ = false;
     pending_.clear();
+    adapter_lease_.release();
 }
 void BluetoothAdvertiseSession::stop() {
 #if defined(__linux__) && !USE_DESKTOP
@@ -799,8 +800,12 @@ bool BluetoothAdvertiseSession::start(const std::string& adapter, const std::str
                     [](unsigned char c) { return std::isalpha(c) != 0; });
     if (!adapter_ok || !id_ok || !name_ok) return false;
 #if defined(__linux__) && !USE_DESKTOP
+    if (!adapter_lease_.acquire(stable_id)) return false;
     int ends[2];
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) return false;
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) {
+        adapter_lease_.release();
+        return false;
+    }
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
     if (!err) {
@@ -819,6 +824,7 @@ bool BluetoothAdvertiseSession::start(const std::string& adapter, const std::str
         return true;
     }
     close(ends[0]);
+    adapter_lease_.release();
 #endif
     return false;
 }
@@ -980,6 +986,7 @@ void BluetoothFindMySoundSession::finish_stop() {
     socket_ = child_ = -1;
     pending_.clear();
     terminal_status_.clear();
+    adapter_lease_.release();
 }
 
 std::string BluetoothFindMySoundSession::stop() {
@@ -1043,8 +1050,12 @@ bool BluetoothFindMySoundSession::start(const std::string& adapter, const std::s
     const bool type_ok = address_type == "public" || address_type == "random";
     if (!adapter_ok || !id_ok || !address_ok || !type_ok) return false;
 #if defined(__linux__) && !USE_DESKTOP
+    if (!adapter_lease_.acquire(stable_id)) return false;
     int ends[2];
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) return false;
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) {
+        adapter_lease_.release();
+        return false;
+    }
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
     if (!err) {
@@ -1063,6 +1074,7 @@ bool BluetoothFindMySoundSession::start(const std::string& adapter, const std::s
     close(ends[1]);
     if (!err) { socket_ = ends[0]; return true; }
     close(ends[0]);
+    adapter_lease_.release();
 #endif
     return false;
 }
