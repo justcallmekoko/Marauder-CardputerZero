@@ -13,8 +13,12 @@ private:
     void build_content(lv_obj_t* content) override;
     void render();
     struct Row { lv_obj_t *box{}, *name{}, *meta{}, *data{}; };
+    struct SoundStageRow { lv_obj_t *box{}, *node{}, *number{}, *label{}, *state{}; };
     std::array<Row, 4> rows_{};
     lv_obj_t *title_{}, *counts_{}, *status_{}, *detail_{};
+    lv_obj_t *sound_panel_{}, *sound_identity_{}, *sound_meta_{},
+             *sound_badge_{}, *sound_badge_text_{}, *sound_status_{};
+    std::array<SoundStageRow, 3> sound_stages_{};
     std::unique_ptr<view::widgets::FoxHuntPanel> fox_panel_;
 };
 } // namespace screen

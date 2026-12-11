@@ -908,11 +908,18 @@ bool accumulate_airtag_evidence(bool prior, std::string_view manufacturer_data) 
 }
 
 bool is_findmy_submission_uncertain(std::string_view status) noexcept {
-    return status.rfind("AirTag command submission uncertain", 0) == 0;
+    return status.rfind("AirTag command submission uncertain", 0) == 0 ||
+           status == "Cancellation requested after command submission" ||
+           status.find("AirTag command submission uncertain") != std::string_view::npos;
 }
 
 bool is_findmy_accepted_status(std::string_view status) noexcept {
     return status.rfind("Accepted ", 0) == 0;
+}
+
+bool is_findmy_cleanup_warning(std::string_view status) noexcept {
+    return status.rfind("Command accepted; cleanup failed", 0) == 0 ||
+           status.rfind("AirTag command response received; cleanup failed", 0) == 0;
 }
 
 bool preserve_findmy_stop_status(std::string_view status) noexcept {
@@ -936,7 +943,10 @@ std::string BluetoothFindMySoundSession::ingest_output(std::string_view bytes) {
     while ((line_end = pending_.find('\n')) != std::string::npos) {
         const auto line = pending_.substr(0, line_end);
         pending_.erase(0, line_end + 1);
-        if (line.compare(0, 9, "progress\t") == 0) update = line.substr(9, 80);
+        if (line.compare(0, 9, "progress\t") == 0) {
+            update = line.substr(9, 80);
+            last_progress_ = update;
+        }
         else if (line.compare(0, 7, "status\t") == 0)
             terminal_status_ = line.substr(7, 80);
     }
@@ -1014,6 +1024,10 @@ bool BluetoothFindMySoundSession::start(const std::string& adapter, const std::s
                                          const std::string& address_type,
                                          bool direct_airtag) {
     if (active()) return false;
+    // Progress belongs to one helper invocation. Keep it after finish/stop so the
+    // terminal consumer can classify a same-read progress+status pair, but never
+    // carry it into the next invocation.
+    last_progress_.clear();
     const bool adapter_ok = adapter.size() >= 4 && adapter.size() <= 6 &&
         adapter.compare(0, 3, "hci") == 0 &&
         std::all_of(adapter.begin() + 3, adapter.end(),

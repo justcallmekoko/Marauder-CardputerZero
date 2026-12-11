@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 vm = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text()
@@ -13,6 +14,7 @@ helper = (ROOT / "src/platform/helpers/bluetooth-findmy-sound").read_text()
 package = (ROOT / "cmake/cm0-package.cmake").read_text()
 ci = (ROOT / ".github/workflows/ci.yml").read_text()
 cmake = (ROOT / "CMakeLists.txt").read_text()
+ui_const = (ROOT / "src/view/ui_const.h").read_text()
 
 show_page = vm[vm.index("void BaseViewModel::show_bluetooth_page("):
                vm.index("void BaseViewModel::show_find_my_sound_page()")]
@@ -45,12 +47,68 @@ assert select.index("const std::string adapter_name") < select.index("bluetooth_
 assert select.index("const std::string target_address") < select.index("bluetooth_session_.stop()")
 assert select.index("bluetooth_session_.stop()") < select.index("bluetooth_sound_session_.start")
 assert select.index("bluetooth_hci_session_.stop()") < select.index("bluetooth_sound_session_.start")
-assert "Active BLE connection" in screen
-assert "Use only on a tracker you own or are authorized to locate" in screen
-assert "Enter Confirm / Esc Cancel" in screen
+assert "Authorized tracker only; Enter confirms active sound request" in screen
 assert "Enter Rescan  Esc Back" in screen and "Enter Retry" not in screen
-assert '"\\n" + vm.bluetooth_sound_status()' in screen
-assert '"FIND MY SOUND FAILED"' in screen
+assert '"CONNECT", "FIND SERVICE", "SEND COMMAND"' in screen
+assert "view::find_my_sound::present(lifecycle, stage)" in screen
+assert "Lifecycle::Uncertain" in screen and "Lifecycle::Cleanup" in screen
+assert "StageState::Uncertain" in screen and "StageState::Failed" in screen
+assert "view::find_my_sound::label(visual)" in screen
+assert "LV_LABEL_LONG_MODE_DOTS" in screen
+assert screen.count("LV_LABEL_LONG_MODE_DOTS") >= 4
+assert '"; playback not verified"' in screen
+assert "colors.text_disabled" not in screen[screen.index("if (sound) {"):
+                                                   screen.index("if (info && selected)")], \
+       "small dashboard text must keep the contrast-safe theme foreground"
+sound_render = screen[screen.index("if (sound) {"):
+                      screen.index("if (info && selected)")]
+for semantic in ("colors.success", "colors.error", "colors.info", "colors.warning"):
+    assert semantic in sound_render
+assert "lv_obj_set_style_text_color(row.number, colors.text" in sound_render
+assert "lv_obj_set_style_text_color(row.label, colors.text" in sound_render
+assert "lv_obj_set_style_text_color(row.state, colors.text" in sound_render
+assert "lv_obj_set_style_text_color(sound_status_, colors.text" in sound_render
+assert '#include "find_my_sound_layout.h"' in screen
+assert "layout::kViewport" in screen and "layout::kStageRows[i]" in screen
+for target in ("find_my_sound_progress_test", "find_my_sound_layout_test",
+               "find_my_sound_presentation_test"):
+    assert target in cmake
+assert "if (sound) lv_obj_remove_flag(sound_panel_" in screen
+assert "if (sound) lv_obj_add_flag(object" in screen
+assert "if (fox || sound) lv_obj_add_flag(status_" in screen
+assert "if (info || fox || sound || index >= total)" in screen
+
+def rgb(value):
+    return ((value >> 16) & 255, (value >> 8) & 255, value & 255)
+
+def blend(front, back, alpha=0.2):
+    return tuple(round(f * alpha + b * (1 - alpha)) for f, b in zip(rgb(front), rgb(back)))
+
+def luminance(color):
+    values = []
+    for channel in color:
+        value = channel / 255.0
+        values.append(value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
+
+def contrast(a, b):
+    lighter, darker = sorted((luminance(a), luminance(b)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+for theme_name in ("light", "dark"):
+    block = ui_const[ui_const.index("namespace " + theme_name):]
+    block = block[:block.index("} // namespace " + theme_name)]
+    values = {name: int(value, 16) for name, value in
+              re.findall(r"k(\w+)\s*=\s*0x([0-9a-fA-F]+)", block)}
+    text_rgb = rgb(values["TextPrimary"])
+    assert contrast(text_rgb, rgb(values["Button"])) >= 4.5
+    assert contrast(text_rgb, rgb(values["Card"])) >= 4.5
+    for name in ("Success", "Error", "Info", "Warning"):
+        tinted = blend(values[name], values["Card"])
+        nested_tint = tuple(round(f * 0.2 + b * 0.8)
+                            for f, b in zip(rgb(values[name]), tinted))
+        assert contrast(text_rgb, tinted) >= 4.5, (theme_name, name, "row")
+        assert contrast(text_rgb, nested_tint) >= 4.5, (theme_name, name, "node")
 stop_outcome = vm[vm.index("BaseViewModel::BluetoothSoundStopOutcome BaseViewModel::stop_bluetooth_sound"):
                   vm.index("void BaseViewModel::update_bluetooth_sound()")]
 invalidate = vm[vm.index("void BaseViewModel::invalidate_bluetooth_sound_target()"):
@@ -60,11 +118,15 @@ publish = vm[vm.index("void BaseViewModel::publish_navigation()"):
 toggle = vm[vm.index("void BaseViewModel::toggle_page()"):
             vm.index("const char* BaseViewModel::marauder_menu_title()")]
 assert "stop_bluetooth_sound()" in back
-assert "BluetoothSoundStopOutcome::Accepted" in back and "BluetoothSoundStopOutcome::Error" in back
+for outcome in ("Accepted", "Uncertain", "Cleanup", "Error"):
+    assert "BluetoothSoundStopOutcome::" + outcome in back
 assert "bluetooth_sound_target_stale_" in back and "bluetooth_restart_scan();" in back
 assert back.index("bluetooth_sound_target_stale_") < back.index("bluetooth_view_ = 3")
 assert "const auto final = bluetooth_sound_session_.stop()" in stop_outcome
 assert "apply_bluetooth_sound_accepted(final)" in stop_outcome
+assert "retain_bluetooth_sound_progress();" in stop_outcome
+assert "apply_bluetooth_sound_uncertain(final)" in stop_outcome
+assert "apply_bluetooth_sound_cleanup(final)" in stop_outcome
 assert "preserve_findmy_stop_status(final)" in stop_outcome
 assert "findmy_cancel_status(final, timed_out)" in stop_outcome
 assert vm.count("bluetooth_sound_session_.stop()") == 2  # destructor and centralized consumer only
@@ -91,9 +153,15 @@ assert "platform::is_findmy_accepted_status(status)" in accepted
 assert "BluetoothSoundState::Finished" in accepted
 assert "status.substr(9)" in accepted
 assert "playback not verified" in accepted
+assert "bluetooth_sound_stage_ = BluetoothSoundStage::Command" in accepted
 assert 'message.compare(0, 10, "Submitted ")' in vm
 assert "AirTag disconnected as expected" in vm
 assert "playback not verified" in vm
+assert "BluetoothSoundStage bluetooth_sound_stage() const" in header
+assert "bluetooth_sound_stage_{BluetoothSoundStage::Connect}" in header
+assert "bluetooth_sound_session_.last_progress()" in vm
+assert "advance_find_my_sound_stage(" in vm
+assert "bluetooth_sound_stage_ = BluetoothSoundStage::Connect" in invalidate
 assert "/usr/lib/marauder/bluetooth-findmy-sound" in radio
 assert "waitpid(child_, &status, WNOHANG)" in radio
 assert "SIGTERM" in radio and "SIGKILL" in radio
@@ -130,6 +198,10 @@ assert update_sound.count("stop_bluetooth_sound") == 2
 assert "stop_bluetooth_sound(true)" in update_sound
 assert "invalidate_bluetooth_sound_target()" in update_sound
 assert "apply_bluetooth_sound_accepted(message)" in update_sound
+assert "apply_bluetooth_sound_uncertain(message)" in update_sound
+assert "apply_bluetooth_sound_cleanup(message)" in update_sound
+assert update_sound.index("retain_bluetooth_sound_progress();") < \
+       update_sound.index("apply_bluetooth_sound_accepted(message)")
 linux_target = cmake[cmake.index("add_executable(radio_power_transport_linux_test"):
                      cmake.index("add_test(NAME radio_power_transport_linux_test")]
 assert "USE_DESKTOP=0" in linux_target
