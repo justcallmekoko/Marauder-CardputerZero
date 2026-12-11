@@ -25,6 +25,18 @@ struct MonitorSessionTestPeer {
         return session.request_line(command, timeout_ms);
     }
 };
+struct BluetoothFindMySoundSessionTestPeer {
+    static void attach(BluetoothFindMySoundSession& session, int socket, int child) {
+        session.socket_ = socket;
+        session.child_ = child;
+    }
+    static std::string ingest(BluetoothFindMySoundSession& session, std::string_view bytes) {
+        return session.ingest_output(bytes);
+    }
+    static const std::string& terminal(const BluetoothFindMySoundSession& session) {
+        return session.terminal_status_;
+    }
+};
 }
 
 namespace {
@@ -340,6 +352,75 @@ void test_capture_descriptor_transport() {
     assert(truncated.fd < 0 && truncated.error == "Monitor capture control truncated");
     assert(open_fd_count() == baseline);
 }
+
+void test_airtag_advertisement_route_is_exact() {
+    assert(platform::is_airtag_advertisement("004C:12AABB"));
+    assert(platform::is_airtag_advertisement("1234:ABCD,004C:1200"));
+    for (const auto* value : {"", "004C:", "004C:02AABB", "004c:12AABB",
+                              "004C:12ABC", "004C:12AAGG", "X004C:12AABB"})
+        assert(!platform::is_airtag_advertisement(value));
+
+    bool evidence = false;
+    evidence = platform::accumulate_airtag_evidence(evidence, "004C:12AABB");
+    assert(evidence);
+    evidence = platform::accumulate_airtag_evidence(evidence, "");
+    assert(evidence); // Later partial scan-response packets cannot clear exact evidence.
+    assert(!platform::accumulate_airtag_evidence(false, "004C:02AABB"));
+}
+
+void test_findmy_cancellation_status_drain() {
+    platform::BluetoothFindMySoundSession session;
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        session, "progress\tSubmitting AirTag sound command\nstatus\tAirTag command sub")==
+        "Submitting AirTag sound command");
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        session, "mission uncertain: cancellation requested\n").empty());
+    const auto uncertain = platform::BluetoothFindMySoundSessionTestPeer::terminal(session);
+    assert(platform::is_findmy_submission_uncertain(uncertain));
+    assert(platform::findmy_cancel_status(uncertain, false) == uncertain);
+    assert(platform::findmy_cancel_status(uncertain, true) == uncertain);
+    assert(platform::findmy_cancel_status("Find My sound cancelled", false) ==
+           "Find My sound request cancelled");
+    assert(platform::findmy_cancel_status("Find My sound cancelled", true) ==
+           "Find My sound request timed out");
+    assert(platform::findmy_cancel_status("AirTag cleanup failed", false) ==
+           "AirTag cleanup failed");
+    assert(platform::is_findmy_accepted_status("Accepted AirTag"));
+    assert(!platform::is_findmy_accepted_status("Submitted AirTag"));
+    assert(!platform::preserve_findmy_stop_status("Accepted AirTag"));
+    assert(platform::preserve_findmy_stop_status("AirTag cleanup failed"));
+
+    platform::BluetoothFindMySoundSession accepted_session;
+    assert(platform::BluetoothFindMySoundSessionTestPeer::ingest(
+        accepted_session, "status\tAccepted AirTag\n").empty());
+    assert(platform::BluetoothFindMySoundSessionTestPeer::terminal(accepted_session) ==
+           "Accepted AirTag");
+}
+
+#if !USE_DESKTOP
+void test_findmy_stop_drains_child_uncertainty() {
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    const auto child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(sockets[0]);
+        char byte{};
+        while (recv(sockets[1], &byte, 1, 0) > 0) {}
+        send_all(sockets[1],
+                 "status\tAirTag command submission uncertain: cancellation requested\n");
+        close(sockets[1]);
+        _exit(0);
+    }
+    close(sockets[1]);
+    platform::BluetoothFindMySoundSession session;
+    platform::BluetoothFindMySoundSessionTestPeer::attach(session, sockets[0], child);
+    const auto status = session.stop();
+    assert(platform::is_findmy_submission_uncertain(status));
+    errno = 0;
+    assert(kill(child, 0) < 0 && errno == ESRCH); // stop reaped the helper.
+}
+#endif
 }
 
 int main() {
@@ -351,4 +432,9 @@ int main() {
     test_health_detects_dead_helper_and_keeps_identity();
     test_recovery_policy_and_generation();
     test_capture_descriptor_transport();
+    test_airtag_advertisement_route_is_exact();
+    test_findmy_cancellation_status_drain();
+#if !USE_DESKTOP
+    test_findmy_stop_drains_child_uncertainty();
+#endif
 }

@@ -399,6 +399,7 @@ public:
         platform::ble::Classification classification;
         uint64_t sightings{};
         uint32_t last_seen{};
+        bool direct_airtag{};
     };
     void show_bluetooth_page(uint32_t filter, bool device_list = false);
     void show_find_my_sound_page();
@@ -875,10 +876,15 @@ private:
     bool bluetooth_builder_{};
     std::string bluetooth_status_;
     BluetoothSoundState bluetooth_sound_state_{BluetoothSoundState::Review};
+    enum class BluetoothSoundStopOutcome { Inactive, Cancelled, Accepted, Error };
     std::string bluetooth_sound_status_, bluetooth_sound_profile_;
     std::chrono::steady_clock::time_point bluetooth_sound_started_{};
+    bool bluetooth_sound_target_stale_{};
     void update_bluetooth_capture();
     void update_bluetooth_sound();
+    bool apply_bluetooth_sound_accepted(std::string_view status);
+    BluetoothSoundStopOutcome stop_bluetooth_sound(bool timed_out = false);
+    void invalidate_bluetooth_sound_target();
     void update_bluetooth_attack();
     void update_remote_bluetooth();
     std::unordered_set<std::string> bluetooth_seen_;

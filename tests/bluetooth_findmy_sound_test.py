@@ -48,21 +48,22 @@ def test_identity_and_arguments():
         (node / "device").symlink_to(physical, target_is_directory=True)
         stable = module.adapter_stable_id("hci7", sys_class)
         assert module.validate_args(
-            ["hci7", stable, "aa:bb:cc:dd:ee:ff", "RANDOM"], sys_class) == (
-                "hci7", stable, "AA:BB:CC:DD:EE:FF", "random")
+            ["hci7", stable, "aa:bb:cc:dd:ee:ff", "RANDOM", "airtag"], sys_class) == (
+                "hci7", stable, "AA:BB:CC:DD:EE:FF", "random", "airtag")
         expect_error(lambda: module.validate_args(
-            ["hci7", "0" * 64, "AA:BB:CC:DD:EE:FF", "random"], sys_class),
+            ["hci7", "0" * 64, "AA:BB:CC:DD:EE:FF", "random", "bluez"], sys_class),
             "identity changed")
         expect_error(lambda: module.validate_args(
-            ["hci7", stable, "not-an-address", "random"], sys_class), "device address")
+            ["hci7", stable, "not-an-address", "random", "bluez"], sys_class), "device address")
         expect_error(lambda: module.validate_args(
-            ["hci7", stable, "AA:BB:CC:DD:EE:FF", "identity"], sys_class), "device address")
-        expect_error(lambda: module.validate_args(["hci7", stable], sys_class), "address type required")
+            ["hci7", stable, "AA:BB:CC:DD:EE:FF", "identity", "bluez"], sys_class), "device address")
+        expect_error(lambda: module.validate_args(
+            ["hci7", stable, "AA:BB:CC:DD:EE:FF", "random", "other"], sys_class), "route")
+        expect_error(lambda: module.validate_args(["hci7", stable], sys_class), "route required")
 
 
 def test_target_selection_is_exact_and_allowlisted():
     profiles = (
-        (module.AIRTAG_SERVICE, module.AIRTAG_CHARACTERISTIC, "AirTag", bytes((0xaf,))),
         (module.FMNA_SERVICE, module.FMNA_CHARACTERISTIC, "FMNA", bytes((1, 0, 3))),
         (module.DULT_SERVICE, module.DULT_CHARACTERISTIC, "DULT", bytes((0, 3))),
     )
@@ -72,11 +73,11 @@ def test_target_selection_is_exact_and_allowlisted():
         assert module.find_device(objects, "/org/bluez/hci7", "AA:BB:CC:DD:EE:FF", "random") == device
         assert module.select_sound_target(objects, device) == (
             name, characteristic, command, True)
-    objects, device, _ = device_objects(module.AIRTAG_SERVICE, module.AIRTAG_CHARACTERISTIC, ("read",))
+    objects, device, _ = device_objects(module.FMNA_SERVICE, module.FMNA_CHARACTERISTIC, ("read",))
     expect_error(lambda: module.select_sound_target(objects, device), "not writable")
     expect_error(lambda: module.find_device(
         objects, "/org/bluez/hci7", "AA:BB:CC:DD:EE:FF", "public"), "rescan")
-    other, _, _ = device_objects(module.AIRTAG_SERVICE, module.AIRTAG_CHARACTERISTIC,
+    other, _, _ = device_objects(module.FMNA_SERVICE, module.FMNA_CHARACTERISTIC,
                                  adapter="hci70")
     expect_error(lambda: module.find_device(
         other, "/org/bluez/hci7", "AA:BB:CC:DD:EE:FF", "random"), "rescan")
@@ -110,12 +111,13 @@ class EventQueue:
 
 class Device:
     def __init__(self, properties, queue, delayed_connect=False, fail_disconnect=False,
-                 connect_without_reply=False):
+                 connect_without_reply=False, delayed_disconnect=False):
         self.properties = properties
         self.queue = queue
         self.delayed_connect = delayed_connect
         self.fail_disconnect = fail_disconnect
         self.connect_without_reply = connect_without_reply
+        self.delayed_disconnect = delayed_disconnect
         self.events = []
 
     def Connect(self, reply_handler, error_handler, timeout=None):
@@ -137,8 +139,13 @@ class Device:
         if self.fail_disconnect:
             error_handler(RuntimeError("disconnect refused"))
             return
-        self.properties.values[("org.bluez.Device1", "Connected")] = False
-        reply_handler()
+        def done():
+            self.properties.values[("org.bluez.Device1", "Connected")] = False
+            reply_handler()
+        if self.delayed_disconnect:
+            self.queue.items.extend((lambda: None, done))
+        else:
+            done()
 
 
 class Characteristic:
@@ -212,9 +219,9 @@ class FakeDbus:
 def environment(profile="FMNA", connected=False, discovering=False, powered=True,
                 delayed_connect=False, delayed_write=False, fail_disconnect=False,
                 fail_stop_notify=False, connect_without_reply=False, write_error=None,
-                disconnect_on_write_error=False, disconnect_on_write_success=False):
+                disconnect_on_write_error=False, disconnect_on_write_success=False,
+                delayed_disconnect=False):
     choices = {
-        "AirTag": (module.AIRTAG_SERVICE, module.AIRTAG_CHARACTERISTIC, ("write",)),
         "FMNA": (module.FMNA_SERVICE, module.FMNA_CHARACTERISTIC, ("write", "indicate")),
         "DULT": (module.DULT_SERVICE, module.DULT_CHARACTERISTIC, ("write", "notify")),
     }
@@ -225,7 +232,7 @@ def environment(profile="FMNA", connected=False, discovering=False, powered=True
         ("org.bluez.Device1", "ServicesResolved"): True,
     })
     device = Device(device_properties, queue, delayed_connect, fail_disconnect,
-                    connect_without_reply)
+                    connect_without_reply, delayed_disconnect)
     def mark_disconnected():
         if disconnect_on_write_error:
             device_properties.values[("org.bluez.Device1", "Connected")] = False
@@ -280,6 +287,10 @@ def test_run_sound_cleanup_commands_and_preconditions():
         bus, _, device, _, queue, _, _ = environment(fail_disconnect=True)
         expect_error(lambda: invoke(bus, queue), "Command accepted; cleanup failed")
         assert device.events[-1] == ("disconnect", 5)
+        bus, _, device, _, queue, _, _ = environment(delayed_disconnect=True)
+        assert invoke(bus, queue) == ("FMNA", False)
+        assert device.events[-1] == ("disconnect", 5)
+        assert not device.properties.values[("org.bluez.Device1", "Connected")]
         bus, _, _, characteristic, queue, _, _ = environment(fail_stop_notify=True)
         expect_error(lambda: invoke(bus, queue), "notification cleanup")
         assert characteristic.events[-1] == ("stop-notify", 5)
@@ -326,56 +337,275 @@ def test_cancel_and_object_removal_cleanup():
         module.adapter_stable_id = original
 
 
-def test_airtag_remote_disconnect_after_submission_is_accepted():
+class FakePexpect:
+    EOF = object()
+    TIMEOUT = object()
+
+
+class FakeTerminal:
+    def __init__(self, events, terminate_error=None, close_error=None, stay_alive=False):
+        self.events = list(events)
+        self.commands = []
+        self.after = ""
+        self.before = ""
+        self.seen_before = []
+        self.terminated = False
+        self.closed = False
+        self.terminate_error = terminate_error
+        self.close_error = close_error
+        self.stay_alive = stay_alive
+
+    def sendline(self, command):
+        self.commands.append(command)
+
+    def expect(self, _patterns, timeout=None):
+        assert 0 < timeout <= 0.1
+        if not self.events:
+            return 3
+        event = self.events.pop(0)
+        index, self.after = event[:2]
+        self.before = event[2] if len(event) > 2 else ""
+        self.seen_before.append(self.before)
+        return index
+
+    def isalive(self):
+        return not self.terminated
+
+    def terminate(self, force=False):
+        assert force
+        if self.terminate_error:
+            raise RuntimeError(self.terminate_error)
+        if not self.stay_alive:
+            self.terminated = True
+
+    def close(self, force=False):
+        assert force
+        if self.close_error:
+            raise RuntimeError(self.close_error)
+        self.closed = True
+        if not self.stay_alive:
+            self.terminated = True
+
+
+def service_line(uuid=module.AIRTAG_SERVICE, start="0001", end="0030"):
+    return ("attr handle: 0x" + start + ", end grp handle: 0x" + end +
+            " uuid: " + uuid + "\r\n")
+
+
+def characteristic_line(uuid=module.AIRTAG_CHARACTERISTIC, properties="08", handle="0025",
+                        declaration="0024"):
+    return ("handle: 0x" + declaration + ", char properties: 0x" + properties +
+            ", char value handle: 0x" + handle + ", uuid: " + uuid + "\r\n")
+
+
+def test_bluez_582_gatttool_output_contract():
+    # Literal formats emitted by BlueZ 5.82 attrib/interactive.c callbacks.
+    service = module.PRIMARY_ROW.fullmatch(service_line().strip())
+    assert service and service.groups() == ("0x0001", "0x0030", module.AIRTAG_SERVICE)
+    characteristic = module.CHARACTERISTIC_ROW.fullmatch(characteristic_line().strip())
+    assert characteristic and characteristic.groups() == (
+        "0x0024", "08", "0x0025", module.AIRTAG_CHARACTERISTIC)
+    assert not module.PRIMARY_ROW.fullmatch("attr handle: 0x0001 uuid: " + module.AIRTAG_SERVICE)
+    assert not module.CHARACTERISTIC_ROW.fullmatch(
+        "char properties: 0x08, char value handle: 0x0025, uuid: " +
+        module.AIRTAG_CHARACTERISTIC)
+
+
+def direct_events(services=None, characteristics=None,
+                  final=(0, "Characteristic value was written successfully"),
+                  early_prompts=True):
+    services = [service_line()] if services is None else services
+    characteristics = [characteristic_line()] if characteristics is None else characteristics
+    ansi_prompt = "\x1b[0;94m[AA:BB:CC:DD:EE:FF][LE]>\x1b[0m " if early_prompts else ""
+    events = [(0, "Connection successful")]
+    events += [(0, line, ansi_prompt if index == 0 else "")
+               for index, line in enumerate(services)]
+    events.append((1, "sec-level: low"))
+    events += [(0, line, ansi_prompt if index == 0 else "")
+               for index, line in enumerate(characteristics)]
+    events += [(1, "sec-level: low"), final]
+    return events
+
+
+def direct_invoke(terminal, cancelled=lambda: False, monotonic=lambda: 0.0,
+                  stable_id=lambda _adapter: "a" * 64, powered=True,
+                  discovering=False):
+    original = module.adapter_stable_id
+    module.adapter_stable_id = stable_id
+    try:
+        factory_calls = []
+        def factory(program, args):
+            factory_calls.append((program, args))
+            return terminal
+        bus, _, _, _, _, _, _ = environment(powered=powered, discovering=discovering)
+        result = module.run_airtag_direct(
+            FakeDbus, bus, "hci7", "a" * 64, "AA:BB:CC:DD:EE:FF", "random",
+            cancelled=cancelled, monotonic=monotonic, terminal_factory=factory,
+            pexpect_module=FakePexpect)
+        assert factory_calls == [(module.GATTTOOL,
+                                  ["-i", "hci7", "-b", "AA:BB:CC:DD:EE:FF",
+                                   "-t", "random", "-I"])]
+        return result
+    finally:
+        module.adapter_stable_id = original
+
+
+def test_airtag_direct_success_and_exact_characteristic():
+    terminal = FakeTerminal(direct_events())
+    assert direct_invoke(terminal) == "AirTag"
+    assert terminal.commands == [
+        "connect", "primary", "sec-level", "characteristics 0001 0030", "sec-level",
+        "char-write-req 0x0025 AF"]
+    assert terminal.commands.count("char-write-req 0x0025 AF") == 1
+    assert terminal.terminated and terminal.closed
+
+    for characteristics, expected in (
+        ([characteristic_line(uuid=module.FMNA_CHARACTERISTIC)], "uniquely"),
+        ([characteristic_line(), characteristic_line(handle="0027", declaration="0026")],
+         "uniquely"),
+        ([characteristic_line(properties="04")], "write-with-response"),
+        ([characteristic_line(handle="0042", declaration="0041")], "uniquely"),
+    ):
+        terminal = FakeTerminal(direct_events(characteristics=characteristics)[:-1])
+        expect_error(lambda: direct_invoke(terminal), expected)
+        assert not any(command.startswith("char-write-req") for command in terminal.commands)
+        assert terminal.terminated and terminal.closed
+
+
+def test_airtag_direct_requires_ready_exact_adapter():
+    terminal = FakeTerminal(direct_events())
+    expect_error(lambda: direct_invoke(terminal, powered=False), "adapter is off")
+    assert terminal.commands == []
+
+    terminal = FakeTerminal(direct_events())
+    expect_error(lambda: direct_invoke(terminal, discovering=True),
+                 "Stop Bluetooth discovery")
+    assert terminal.commands == []
+
+
+def test_airtag_direct_requires_unique_exact_service():
+    other = "00001800-0000-1000-8000-00805f9b34fb"
+    for services in (
+        [service_line(uuid=other)],
+        [service_line(), service_line(start="0040", end="0060")],
+    ):
+        terminal = FakeTerminal(direct_events(services=services)[:-1])
+        expect_error(lambda: direct_invoke(terminal), "service must be uniquely")
+        assert "characteristics 0001 0030" not in terminal.commands
+        assert not any(command.startswith("char-write-req") for command in terminal.commands)
+        assert terminal.closed
+
+    terminal = FakeTerminal([(0, "Connection successful"),
+                             (2, "Discover all primary services failed: I/O",
+                              "\x1b[0;94m[AA:BB:CC:DD:EE:FF][LE]>\x1b[0m ")])
+    expect_error(lambda: direct_invoke(terminal), "service discovery failed")
+    assert terminal.commands == ["connect", "primary"]
+    assert terminal.closed
+
+
+def test_airtag_direct_ignores_early_prompts_and_uses_completion_barriers():
+    terminal = FakeTerminal(direct_events(early_prompts=True))
+    assert direct_invoke(terminal) == "AirTag"
+    assert any("\x1b[0;94m" in value for value in terminal.seen_before)
+    assert terminal.commands.count("sec-level") == 2
+    assert terminal.commands.index("sec-level") < terminal.commands.index("characteristics 0001 0030")
+    assert terminal.commands[-1] == "char-write-req 0x0025 AF"
+
+    # A prompt with no result rows is not completion and must time out closed.
+    terminal = FakeTerminal([(0, "Connection successful"),
+                             (4, "", "\x1b[0;94m[AA:BB:CC:DD:EE:FF][LE]>\x1b[0m ")])
+    def clock():
+        if terminal.commands and terminal.commands[-1] == "primary":
+            return 11.0 if not terminal.events else 0.0
+        return 0.0
+    expect_error(lambda: direct_invoke(terminal, monotonic=clock), "timed out")
+    assert terminal.commands == ["connect", "primary"]
+
+
+def test_airtag_direct_failures_cancellation_and_uncertainty():
+    terminal = FakeTerminal([(1, "Connection refused")])
+    expect_error(lambda: direct_invoke(terminal), "connection failed")
+    assert terminal.commands == ["connect"] and terminal.closed
+
+    terminal = FakeTerminal(direct_events())
+    identities = iter(("a" * 64, "b" * 64))
+    expect_error(lambda: direct_invoke(terminal, stable_id=lambda _adapter: next(identities)),
+                 "identity changed")
+    assert terminal.commands == ["connect"] and terminal.closed
+
+    terminal = FakeTerminal(direct_events())
+    def cancel_before_submit():
+        return (terminal.commands and terminal.commands[-1] == "sec-level" and
+                len(terminal.events) == 1)
+    expect_error(lambda: direct_invoke(terminal, cancel_before_submit), "cancelled")
+    assert not any(command.startswith("char-write-req") for command in terminal.commands)
+    assert terminal.closed
+
+    terminal = FakeTerminal(direct_events(final=(2, "")))
+    expect_error(lambda: direct_invoke(terminal), "submission uncertain: terminal ended")
+    assert terminal.commands.count("char-write-req 0x0025 AF") == 1
+    assert terminal.closed
+
+    terminal = FakeTerminal(direct_events(final=(1, "Error: write failed")))
+    expect_error(lambda: direct_invoke(terminal), "command failed")
+    assert terminal.commands.count("char-write-req 0x0025 AF") == 1
+    assert terminal.closed
+
+    terminal = FakeTerminal(direct_events())
+    def cancel_after_submit():
+        return bool(terminal.commands and terminal.commands[-1].startswith("char-write-req"))
+    expect_error(lambda: direct_invoke(terminal, cancel_after_submit), "submission uncertain")
+    assert terminal.commands.count("char-write-req 0x0025 AF") == 1
+    assert terminal.closed
+
+
+def test_airtag_direct_post_submit_timeout_is_uncertain_and_not_retried():
+    terminal = FakeTerminal(direct_events(final=(3, "")))
+    post_submit_ticks = {"count": 0}
+    def clock():
+        if terminal.commands and terminal.commands[-1].startswith("char-write-req"):
+            post_submit_ticks["count"] += 1
+            return 0.0 if post_submit_ticks["count"] == 1 else 11.0
+        return 0.0
+    expect_error(lambda: direct_invoke(terminal, monotonic=clock),
+                 "submission uncertain")
+    assert terminal.commands.count("char-write-req 0x0025 AF") == 1
+    assert terminal.closed
+
+
+def test_airtag_direct_cleanup_failures_are_not_accepted():
+    for terminal, detail in (
+        (FakeTerminal(direct_events(), terminate_error="terminate refused"), "terminate refused"),
+        (FakeTerminal(direct_events(), close_error="wait failed"), "wait failed"),
+        (FakeTerminal(direct_events(), stay_alive=True), "still running"),
+    ):
+        try:
+            direct_invoke(terminal)
+        except ValueError as error:
+            assert "cleanup failed" in str(error) and detail in str(error)
+        else:
+            raise AssertionError("expected cleanup failure")
+        assert terminal.commands.count("char-write-req 0x0025 AF") == 1
+
+    terminal = FakeTerminal([(1, "Connection refused")], close_error="wait failed")
+    try:
+        direct_invoke(terminal)
+    except ValueError as error:
+        assert "connection failed" in str(error) and "cleanup failed" in str(error)
+        assert "wait failed" in str(error)
+    else:
+        raise AssertionError("expected combined primary and cleanup failure")
+
+
+def test_bluez_failure_still_uses_disconnect_cleanup():
     original = module.adapter_stable_id
     module.adapter_stable_id = lambda _adapter: "a" * 64
     try:
         failed = FakeDbusError("org.bluez.Error.Failed")
-        bus, _, device, characteristic, queue, _, _ = environment(
-            "AirTag", write_error=failed, disconnect_on_write_error=True)
-        assert invoke(bus, queue) == ("AirTag", True)
-        assert any(event[0] == "write" for event in characteristic.events)
-        assert device.events == [("connect", 15)]
-
-        bus, _, device, _, queue, _, _ = environment("AirTag", write_error=failed)
+        bus, _, device, characteristic, queue, _, _ = environment("FMNA", write_error=failed)
         expect_error(lambda: invoke(bus, queue), "org.bluez.Error.Failed")
+        assert sum(event[0] == "write" for event in characteristic.events) == 1
         assert device.events[-1] == ("disconnect", 5)
-
-        no_reply = FakeDbusError("org.freedesktop.DBus.Error.NoReply")
-        bus, _, device, _, queue, _, _ = environment(
-            "AirTag", write_error=no_reply, disconnect_on_write_error=True)
-        expect_error(lambda: invoke(bus, queue), "org.freedesktop.DBus.Error.NoReply")
-        assert device.events == [("connect", 15)]
-
-        bus, _, device, _, queue, _, _ = environment(
-            "AirTag", disconnect_on_write_success=True)
-        assert invoke(bus, queue) == ("AirTag", False)
-        assert device.events == [("connect", 15)]
-
-        not_connected = FakeDbusError("org.bluez.Error.NotConnected")
-        bus, _, device, _, queue, _, _ = environment(
-            "AirTag", write_error=not_connected, disconnect_on_write_error=True)
-        assert invoke(bus, queue) == ("AirTag", True)
-        assert device.events == [("connect", 15)]
-        bus, _, device, _, queue, _, _ = environment("AirTag", write_error=not_connected)
-        expect_error(lambda: invoke(bus, queue), "org.bluez.Error.NotConnected")
-        assert device.events[-1] == ("disconnect", 5)
-
-        bus, _, device, characteristic, queue, _, _ = environment("AirTag")
-        characteristic.on_write_success = lambda: queue.items.append(
-            lambda: device.properties.values.__setitem__(
-                ("org.bluez.Device1", "Connected"), False))
-        assert invoke(bus, queue) == ("AirTag", False)
-        assert device.events == [("connect", 15)]
-
-        bus, _, device, _, queue, _, _ = environment("AirTag")
-        assert invoke(bus, queue) == ("AirTag", False)
-        assert device.events[-1] == ("disconnect", 5)
-
-        bus, _, device, _, queue, _, _ = environment(
-            "FMNA", write_error=failed, disconnect_on_write_error=True)
-        expect_error(lambda: invoke(bus, queue), "org.bluez.Error.Failed")
-        assert device.events == [("connect", 15)]
     finally:
         module.adapter_stable_id = original
 
@@ -385,9 +615,9 @@ def test_identity_rechecked_before_write():
     values = iter(("a" * 64, "a" * 64, "a" * 64, "b" * 64))
     module.adapter_stable_id = lambda _adapter: next(values)
     try:
-        bus, _, device, characteristic, queue, _, _ = environment("AirTag")
+        bus, _, device, characteristic, queue, _, _ = environment("FMNA")
         expect_error(lambda: invoke(bus, queue), "identity changed")
-        assert not characteristic.events
+        assert not any(event[0] == "write" for event in characteristic.events)
         assert device.events[-1] == ("disconnect", 5)
     finally:
         module.adapter_stable_id = original
@@ -395,7 +625,7 @@ def test_identity_rechecked_before_write():
 
 def test_disconnect_before_write_is_not_accepted():
     original = module.adapter_stable_id
-    bus, _, device, characteristic, queue, _, _ = environment("AirTag")
+    bus, _, device, characteristic, queue, _, _ = environment("FMNA")
     checks = {"count": 0}
 
     def stable(_adapter):
@@ -407,7 +637,7 @@ def test_disconnect_before_write_is_not_accepted():
     module.adapter_stable_id = stable
     try:
         expect_error(lambda: invoke(bus, queue), "disconnected before command")
-        assert not characteristic.events
+        assert not any(event[0] == "write" for event in characteristic.events)
         assert device.events == [("connect", 15)]
     finally:
         module.adapter_stable_id = original
@@ -418,8 +648,14 @@ def test_runtime_contracts():
     ui_text = (ROOT / "src/viewmodel/base_viewmodel.cpp").read_text()
     wrapper_text = (ROOT / "src/platform/radio_power.cpp").read_text()
     assert "DBusGMainLoop(set_as_default=True)" in helper_text
-    assert 'outcome = "Submitted " if submitted_disconnect else "Accepted "' in helper_text
-    assert 'print("status\t" + outcome + name' in helper_text
+    assert 'GATTTOOL = "/usr/bin/gatttool"' in helper_text
+    assert 'child.sendline("char-write-req " + handle + " AF")' in helper_text
+    assert 'child.sendline("sec-level")' in helper_text
+    assert 'child, "primary", PRIMARY_ROW' in helper_text
+    assert '"characteristics %04x %04x" % (service_start, service_end)' in helper_text
+    assert "pexpect_module.spawn(" in helper_text
+    assert "shell=True" not in helper_text
+    assert 'print("status\\tAccepted " + name' in helper_text
     assert "std::chrono::seconds(55)" in ui_text
     assert "attempt < 300" in wrapper_text and "attempt < 120" in wrapper_text
 
@@ -429,7 +665,15 @@ def main():
     test_target_selection_is_exact_and_allowlisted()
     test_run_sound_cleanup_commands_and_preconditions()
     test_cancel_and_object_removal_cleanup()
-    test_airtag_remote_disconnect_after_submission_is_accepted()
+    test_bluez_582_gatttool_output_contract()
+    test_airtag_direct_success_and_exact_characteristic()
+    test_airtag_direct_requires_ready_exact_adapter()
+    test_airtag_direct_requires_unique_exact_service()
+    test_airtag_direct_ignores_early_prompts_and_uses_completion_barriers()
+    test_airtag_direct_failures_cancellation_and_uncertainty()
+    test_airtag_direct_post_submit_timeout_is_uncertain_and_not_retried()
+    test_airtag_direct_cleanup_failures_are_not_accepted()
+    test_bluez_failure_still_uses_disconnect_cleanup()
     test_identity_rechecked_before_write()
     test_disconnect_before_write_is_not_accepted()
     test_runtime_contracts()

@@ -190,15 +190,25 @@ public:
     BluetoothFindMySoundSession& operator=(const BluetoothFindMySoundSession&) = delete;
     ~BluetoothFindMySoundSession();
     bool start(const std::string& adapter, const std::string& stable_id,
-               const std::string& address, const std::string& address_type);
-    void stop();
+               const std::string& address, const std::string& address_type,
+               bool direct_airtag);
+    std::string stop();
     std::string poll();
     bool active() const { return socket_ >= 0; }
 private:
+    friend struct BluetoothFindMySoundSessionTestPeer;
     int socket_{-1}, child_{-1};
     std::string pending_, terminal_status_;
+    std::string ingest_output(std::string_view bytes);
+    std::string drain_output();
     void finish_stop();
 };
+bool is_airtag_advertisement(std::string_view manufacturer_data);
+bool accumulate_airtag_evidence(bool prior, std::string_view manufacturer_data) noexcept;
+bool is_findmy_submission_uncertain(std::string_view status) noexcept;
+bool is_findmy_accepted_status(std::string_view status) noexcept;
+bool preserve_findmy_stop_status(std::string_view status) noexcept;
+std::string findmy_cancel_status(std::string_view helper_status, bool timed_out);
 std::string begin_radio_session();
 void end_radio_session(const std::string& directory);
 RadioInventory read_radios(std::string id, bool enable, const std::string& directory);
