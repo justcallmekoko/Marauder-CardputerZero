@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.106 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.107 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -646,6 +646,22 @@ if(BUILD_TESTING AND USE_DESKTOP)
         target_include_directories(radio_power_transport_test PRIVATE src/platform)
         target_link_libraries(radio_power_transport_test PRIVATE ${PROJECT_NAME}_platform Threads::Threads)
         add_test(NAME radio_power_transport_test COMMAND radio_power_transport_test)
+
+        # Exercise the real Linux fork/socket cancellation drain and child-reap path.
+        # Compile direct sources so the desktop platform library is not linked a second
+        # time with conflicting USE_DESKTOP semantics.
+        add_executable(radio_power_transport_linux_test
+            tests/radio_power_transport_test.cpp
+            src/platform/radio_power.cpp
+            src/platform/deauth_attack.cpp
+            src/platform/ble_classify.cpp
+            src/platform/wireless_adapters.cpp
+            src/platform/wireless_capabilities.cpp
+        )
+        target_include_directories(radio_power_transport_linux_test PRIVATE src/platform)
+        target_compile_definitions(radio_power_transport_linux_test PRIVATE USE_DESKTOP=0)
+        target_link_libraries(radio_power_transport_linux_test PRIVATE Threads::Threads)
+        add_test(NAME radio_power_transport_linux_test COMMAND radio_power_transport_linux_test)
     endif()
     add_executable(evil_portal_test tests/evil_portal_test.cpp src/platform/evil_portal.cpp)
     target_include_directories(evil_portal_test PRIVATE src/platform)
