@@ -169,11 +169,11 @@ void AdaptersScreen::render_bluetooth() {
     const auto details = std::string(active ? "SELECTED" : "AVAILABLE") + "  " + radio.name + "\n" +
         radio.product + "\n" + radio.location + "  " + radio.state + "\n" + radio.driver +
         (radio.detail.empty() ? "" : "\n" + vm.screen_text(radio.detail)) +
-        (radio.state == "On" ? "\nEnter to use for collection" : "\nEnable in Radio setup");
+        (radio.state == "On" ? "\nEnter to select" : "\nEnter to select; enable for scans");
     lv_label_set_text(expanded_, details.c_str());
-    set_key_guide(radio.state == "On" && !vm.radio_busy() ?
-        (summary ? "F/X Browse  Enter Use  D Info  Esc Back" :
-                   "F/X Browse  Enter Use  D List  Esc Back") :
+    set_key_guide(!vm.radio_busy() ?
+        (summary ? "F/X Browse  Enter Select  D Info  Esc Back" :
+                   "F/X Browse  Enter Select  D List  Esc Back") :
         (summary ? "F/X Browse  D Info  Esc Back" : "F/X Browse  D List  Esc Back"));
 }
 } // namespace screen
