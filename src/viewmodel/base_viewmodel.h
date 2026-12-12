@@ -419,6 +419,7 @@ public:
     void show_bluetooth_page(uint32_t filter, bool device_list = false);
     void show_find_my_sound_page();
     void show_bluetooth_adapters_page();
+    void show_radio_setup_page(bool focus_bluetooth = false);
     void move_bluetooth_adapter(int direction);
     void select_bluetooth_adapter();
     std::vector<std::size_t> bluetooth_adapter_indices() const;

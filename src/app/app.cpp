@@ -75,7 +75,7 @@ public:
     }
 
 private:
-    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters,
+    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters, OpenRadioSetup,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
                               DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
@@ -136,6 +136,7 @@ private:
                     if (dialog_action_ == DialogAction::Exit) view_model_.request_quit();
                     else if (dialog_action_ == DialogAction::OpenAdapters) view_model_.show_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenBluetoothAdapters) view_model_.show_bluetooth_adapters_page();
+                    else if (dialog_action_ == DialogAction::OpenRadioSetup) view_model_.show_radio_setup_page(true);
                     else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
                     else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
@@ -452,6 +453,8 @@ private:
                 if (bluetooth_item) {
                     const auto warning = cached ? std::string{} : view_model_.bluetooth_collection_warning();
                     if (warning.empty()) view_model_.marauder_menu_activate();
+                    else if (warning == "Enable selected Bluetooth adapter")
+                        show_confirmation(warning, "Enter Radio Setup", DialogAction::OpenRadioSetup);
                     else show_confirmation(warning, "Enter BT Setup", DialogAction::OpenBluetoothAdapters);
                     return true;
                 }
