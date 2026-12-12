@@ -46,17 +46,15 @@ A populated AP, station, probe-request, Pineapple, Bluetooth-device, or Remote I
 
 ## Install and update
 
-Once listed in the CardputerZero AppStore, install or update Marauder there. Until then, use a CI test package as described below. The Store listing and the app's GitHub Release updater are separate delivery paths; the in-app updater checks this repository's published GitHub releases.
-
-Download a successful **arm64-package** artifact from [GitHub Actions](https://github.com/justcallmekoko/Marauder-CardputerZero/actions/workflows/ci.yml). Extract the `Marauder_<version>_rev1_arm64.deb` and adjacent `.sha256` file, compare the package digest with the checksum, and copy the package to the Cardputer using USB or SSH. From the directory containing it, run:
+Download the ARM64 `.deb` and adjacent `.sha256` file from the [latest GitHub release](https://github.com/justcallmekoko/Marauder-CardputerZero/releases/latest). Compare the package's SHA-256 digest with the checksum file, then copy the `.deb` to the Cardputer Zero by USB or SSH. From the directory containing the package on the Cardputer, run:
 
 ```sh
 sudo apt install ./Marauder_*_arm64.deb
 ```
 
-Open **APPLaunch → Marauder**. The package declares its runtime dependencies so `apt` can install any that are missing. The local user must be in the `sudo` group for the restricted Wi-Fi monitor and passive Bluetooth helpers.
+Open **APPLaunch → Marauder**. The package declares its runtime dependencies so `apt` can install any that are missing. The local user must be in the `sudo` group for the restricted Wi-Fi monitor and passive Bluetooth helpers. Development builds remain available as short-lived **arm64-package** artifacts from [GitHub Actions](https://github.com/justcallmekoko/Marauder-CardputerZero/actions/workflows/ci.yml). Once Marauder is listed in the CardputerZero AppStore, that Store is another install and update option.
 
-For published releases, open **Device → App Updates**. The screen checks the latest release, shows its notes, and offers a confirmed install when the version is newer. Keep the Cardputer connected to the internet and powered during installation, then exit and reopen Marauder. Press `D` to check again. This uses the versioned ARM64 package attached to a GitHub Release; short-lived CI test artifacts do not appear as updates. If no release is published yet, use the manual package method above. User settings, captures, GPS logs, and maps in the home directory are outside the application package. See the [installation guide](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki/Install-and-Update) for details.
+For published releases, open **Device → App Updates**. The screen checks the latest release, shows its notes, and offers a confirmed install when the version is newer. Keep the Cardputer connected to the internet and powered during installation, then exit and reopen Marauder. Press `D` to check again. This uses the versioned ARM64 package attached to a GitHub Release; short-lived CI test artifacts do not appear as updates. The Store listing and the in-app GitHub Release updater are separate delivery paths. User settings, captures, GPS logs, and maps in the home directory are outside the application package. See the [installation guide](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki/Install-and-Update) for details.
 
 ## Build from source
 
