@@ -309,7 +309,8 @@ RawHciPollResult BluetoothRawHciSession::poll() {
                     case RawHciUpdateKind::Progress:
                         result = {RawHciPollKind::Progress, "Advertising " +
                             std::to_string(update.current) + "/" + std::to_string(update.total) +
-                            " from " + update.address};
+                            " from " + update.address, update.current, update.total,
+                            update.address, update.payload};
                         break;
                     case RawHciUpdateKind::Done:
                         restored_ = true;

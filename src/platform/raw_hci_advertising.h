@@ -25,6 +25,10 @@ enum class RawHciPollKind {
 struct RawHciPollResult {
     RawHciPollKind kind{RawHciPollKind::None};
     std::string message;
+    unsigned current{};
+    unsigned total{};
+    std::string address;
+    std::string payload;
     bool empty() const noexcept { return kind == RawHciPollKind::None; }
 };
 

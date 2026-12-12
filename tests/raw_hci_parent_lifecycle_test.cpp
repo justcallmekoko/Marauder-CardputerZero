@@ -59,6 +59,40 @@ std::string drain(platform::BluetoothRawHciSession& session) {
 }
 
 int main() {
+    // Progress carries the validated data the compact Apple Juice screen needs.
+    {
+        int ends[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) == 0);
+        const auto child = fork();
+        CHECK(child >= 0);
+        if (child == 0) {
+            close(ends[0]);
+            const char frames[] = "status\tReady\n"
+                "progress\t2\t30\t02:44:CF:84:79:5A\t0AFF4C000F05C027112233\n";
+            (void)write(ends[1], frames, sizeof(frames) - 1);
+            char byte{};
+            while (read(ends[1], &byte, 1) > 0) {}
+            const char terminal[] = "done\t2\trestored\n";
+            (void)write(ends[1], terminal, sizeof(terminal) - 1);
+            close(ends[1]);
+            _exit(0);
+        }
+        close(ends[1]);
+        platform::BluetoothRawHciSession session;
+        platform::BluetoothRawHciSessionTestPeer::attach(session, ends[0], child);
+        platform::RawHciPollResult progress;
+        for (int attempt = 0; attempt < 50 && progress.kind != platform::RawHciPollKind::Progress; ++attempt) {
+            progress = session.poll();
+            usleep(20000);
+        }
+        CHECK(progress.current == 2 && progress.total == 30);
+        CHECK(progress.address == "02:44:CF:84:79:5A");
+        CHECK(progress.payload == "0AFF4C000F05C027112233");
+        session.stop();
+        (void)drain(session);
+        CHECK(session.restored());
+    }
+
     // Abrupt process death must never be mistaken for a restoration report.
     {
         int ends[2];
