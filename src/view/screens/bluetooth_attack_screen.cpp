@@ -42,19 +42,19 @@ void BluetoothAttackScreen::build_content(lv_obj_t* content) {
 
 void BluetoothAttackScreen::build_apple_juice(lv_obj_t* content) {
     const auto colors = view::palette(view_model().is_dark_mode());
-    const auto label = [&](int x, int y, int width, const lv_font_t* font, lv_color_t color) {
+    const auto label = [&](int x, int y, int width, int size, lv_color_t color) {
         auto* object = lv_label_create(content);
         lv_obj_set_pos(object, x, y);
         lv_obj_set_width(object, width);
         lv_label_set_long_mode(object, LV_LABEL_LONG_CLIP);
-        lv_obj_set_style_text_font(object, font, 0);
+        auto* font = assets().load_standard_font(size);
+        lv_obj_set_style_text_font(object, font ? font : LV_FONT_DEFAULT, 0);
         lv_obj_set_style_text_color(object, color, 0);
         return object;
     };
-    auto* title_font = assets().load_standard_font(20);
-    profile_ = label(10, 2, 202, title_font ? title_font : &lv_font_montserrat_20, colors.text);
+    profile_ = label(10, 2, 202, 20, colors.text);
     lv_label_set_text(profile_, "Apple Juice");
-    state_ = label(229, 8, 80, &lv_font_montserrat_10, colors.info);
+    state_ = label(229, 8, 80, 10, colors.info);
     lv_obj_set_style_text_align(state_, LV_TEXT_ALIGN_RIGHT, 0);
     phase_dot_ = lv_obj_create(content);
     lv_obj_remove_style_all(phase_dot_);
@@ -62,8 +62,8 @@ void BluetoothAttackScreen::build_apple_juice(lv_obj_t* content) {
     lv_obj_set_size(phase_dot_, 5, 5);
     lv_obj_set_style_radius(phase_dot_, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(phase_dot_, LV_OPA_COVER, 0);
-    adapter_ = label(10, 29, 230, &lv_font_montserrat_10, colors.text_disabled);
-    auto* transmit = label(254, 29, 56, &lv_font_montserrat_10, colors.warning);
+    adapter_ = label(10, 29, 230, 10, colors.text_disabled);
+    auto* transmit = label(254, 29, 56, 10, colors.warning);
     lv_obj_set_style_text_align(transmit, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_text(transmit, "BLE TX");
     auto* rule = lv_obj_create(content);
@@ -72,12 +72,12 @@ void BluetoothAttackScreen::build_apple_juice(lv_obj_t* content) {
     lv_obj_set_size(rule, 300, 1);
     lv_obj_set_style_bg_color(rule, colors.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    rotation_ = label(10, 50, 62, &lv_font_montserrat_28, colors.text);
-    rotation_total_ = label(72, 67, 98, &lv_font_montserrat_10, colors.text_disabled);
-    auto* kind_heading = label(177, 53, 133, &lv_font_montserrat_10, colors.text_disabled);
+    rotation_ = label(10, 50, 62, 28, colors.text);
+    rotation_total_ = label(72, 67, 98, 10, colors.text_disabled);
+    auto* kind_heading = label(177, 53, 133, 10, colors.text_disabled);
     lv_label_set_text(kind_heading, "CURRENT PAYLOAD");
-    payload_type_ = label(177, 68, 133, &lv_font_montserrat_14, colors.info);
-    address_ = label(10, 84, 300, &lv_font_montserrat_10, colors.text_disabled);
+    payload_type_ = label(177, 68, 133, 14, colors.info);
+    address_ = label(10, 84, 300, 10, colors.text_disabled);
     progress_ = lv_bar_create(content);
     lv_obj_set_pos(progress_, 10, 96);
     lv_obj_set_size(progress_, 300, 4);
@@ -87,7 +87,7 @@ void BluetoothAttackScreen::build_apple_juice(lv_obj_t* content) {
     lv_obj_set_style_bg_opa(progress_, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(progress_, colors.info, LV_PART_INDICATOR);
     lv_obj_set_style_radius(progress_, 2, LV_PART_INDICATOR);
-    status_ = label(10, 102, 300, &lv_font_montserrat_10, colors.text);
+    status_ = label(10, 102, 300, 10, colors.text);
     lv_obj_set_height(status_, 22);
     lv_label_set_long_mode(status_, LV_LABEL_LONG_WRAP);
 }
