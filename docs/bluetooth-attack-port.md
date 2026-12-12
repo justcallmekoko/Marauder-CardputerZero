@@ -43,8 +43,11 @@ final rotation. The UI's fixed contract is 30 rotations with a full 1000 ms dwel
 and a conservative 60-second rotation safety cap; the helper reserves the bounded
 HCI-command budget before starting another rotation, and parent cleanup time is
 additional and shown as such. The helper retains the pre-session MGMT settings, closes the user
-channel after advertising-disable/reset, and re-reads and exactly compares the
-post-session settings before it reports restored. A query, identity, close, HCI
+channel after advertising-disable/reset, re-resolves the same stable physical identity and
+current MGMT index through BlueZ/kernel reattach settlement, and uses only MGMT Set Powered
+when the initial powered state must be restored. It then requires the complete initial settings
+to remain unchanged through a bounded stability window before it reports restored. A query,
+identity, close, HCI
 cleanup, or comparison failure reports restoration failed instead; failures before
 the user channel is acquired report restored because no controller mutation was
 attempted. Stdin EOF, SIGHUP, SIGINT, SIGQUIT, SIGTERM, identity change, bounds, or

@@ -68,11 +68,16 @@ def test_identity_and_arguments():
         expect_error(lambda: module.validate_args(
             ["apple-juice", "hci7", "0" * 64, "17", "1", "1", "250"], sys_class),
             "identity", "identity changed")
+        assert module.resolve_adapter(stable, sys_class) == ("hci7", 7)
+        renamed = node.with_name("hci9")
+        node.rename(renamed)
+        node = renamed
+        assert module.resolve_adapter(stable, sys_class) == ("hci9", 9)
         moved = root / "devices/platform/moved/uart-bluetooth"
         moved.mkdir(parents=True)
         (node / "device").unlink()
         (node / "device").symlink_to(moved, target_is_directory=True)
-        assert module.adapter_stable_id("hci7", sys_class) != stable
+        assert module.adapter_stable_id("hci9", sys_class) != stable
 
 
 def _contend(root, stable, ready, release):
@@ -380,13 +385,22 @@ class FakeSocket:
 
 
 def info_packet(settings=0, opcode=module.MGMT_OP_READ_INFO, status=0,
-                declared_length=None, response_size=module.MGMT_READ_INFO_RESPONSE_SIZE):
+                declared_length=None, response_size=module.MGMT_READ_INFO_RESPONSE_SIZE,
+                controller=7):
     response = bytearray(response_size)
     if response_size >= 17:
         struct.pack_into("<I", response, 13, settings)
     body = struct.pack("<HB", opcode, status) + response
     length = len(body) if declared_length is None else declared_length
-    return struct.pack("<HHH", module.MGMT_EV_CMD_COMPLETE, 7, length) + body
+    return struct.pack("<HHH", module.MGMT_EV_CMD_COMPLETE, controller, length) + body
+
+
+def powered_packet(settings=0, status=0, event=module.MGMT_EV_CMD_COMPLETE, controller=7):
+    response = struct.pack("<I", settings)
+    body = struct.pack("<HB", module.MGMT_OP_SET_POWERED, status)
+    if event == module.MGMT_EV_CMD_COMPLETE:
+        body += response
+    return struct.pack("<HHH", event, controller, len(body)) + body
 
 
 def with_readable_socket(call):
@@ -413,6 +427,13 @@ def test_mgmt_and_hci_packet_framing():
     status_packet = struct.pack("<HHH", module.MGMT_EV_CMD_STATUS, 7, len(status_body)) + status_body
     expect_error(lambda: with_readable_socket(lambda: module.mgmt_read_info(
         FakeSocket((status_packet,)), 7)), "state", "rejected")
+
+    powered = FakeSocket((powered_packet(0x12),))
+    assert with_readable_socket(lambda: module.mgmt_set_powered(powered, 7, False)) == 0x12
+    assert powered.sent == [struct.pack("<HHH", module.MGMT_OP_SET_POWERED, 7, 1) + b"\x00"]
+    rejected = FakeSocket((powered_packet(status=0x0c, event=module.MGMT_EV_CMD_STATUS),))
+    expect_error(lambda: with_readable_socket(lambda: module.mgmt_set_powered(
+        rejected, 7, False)), "restore", "rejected")
 
     opcode = module.LE_SET_ADVERTISE_ENABLE
     complete = bytes((module.HCI_EVENT_PKT, module.EVT_CMD_COMPLETE, 4, 1,
@@ -463,7 +484,7 @@ def test_main_privilege_and_restoration_order():
     originals = {name: getattr(module, name) for name in (
         "validate_args", "ExclusiveLease", "adapter_stable_id", "open_hci_socket",
         "mgmt_read_info", "ensure_dedicated_off", "HciTransport", "drop_privileges",
-        "run_rotations", "cleanup", "verify_restoration")}
+        "run_rotations", "cleanup", "restore_controller")}
     original_signal = module.signal.signal
     module.validate_args = lambda _args: {"stable_id": stable, "adapter": "hci7",
         "controller": 7, "seed": 17, "seconds": 1, "rotations": 1, "interval_ms": 250}
@@ -476,35 +497,131 @@ def test_main_privilege_and_restoration_order():
     module.ensure_dedicated_off = lambda _settings: order.append("state-gate")
     module.HciTransport = lambda _socket: object()
     module.drop_privileges = lambda: order.append("drop-privileges")
-    module.run_rotations = lambda *_args, **_kwargs: order.append("rotations") or 1
+    def cancelled_rotations(_request, _transport, cancellation, _identity_ok):
+        order.append("rotations")
+        cancellation.stop()
+        order.append("cancelled")
+        return 1
+
+    module.run_rotations = cancelled_rotations
     module.cleanup = lambda _transport: order.append("cleanup")
-    module.verify_restoration = lambda *_args: order.append("verify-restoration")
+    restoration_fails = [False]
+
+    def restore(*_args):
+        order.append("restore-controller")
+        if restoration_fails[0]:
+            raise module.SessionError("restore", "bounded restoration proof failed")
+
+    module.restore_controller = restore
     module.signal.signal = lambda *_args: None
     output = io.StringIO()
     try:
         with contextlib.redirect_stdout(output):
             assert module.main([]) == 0
+        assert output.getvalue().strip().splitlines()[-1] == "done\t1\trestored"
+        assert order.index("open-user") < order.index("drop-privileges") < order.index("rotations")
+        assert order.index("cancelled") < order.index("cleanup")
+        assert order.index("cleanup") < order.index("close-user") < order.index("restore-controller")
+        assert order.index("restore-controller") < order.index("close-control") < order.index("lease-close")
+
+        # A cleanup path must never claim restored when the bounded proof fails.
+        restoration_fails[0] = True
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            assert module.main([]) == 1
+        terminal = output.getvalue().strip().splitlines()[-1].split("\t")
+        assert terminal[:3] == ["error", "restore", "failed"]
+        assert "bounded restoration proof failed" in terminal[3]
     finally:
         for name, value in originals.items():
             setattr(module, name, value)
         module.signal.signal = original_signal
-    assert output.getvalue().strip().splitlines()[-1] == "done\t1\trestored"
-    assert order.index("open-user") < order.index("drop-privileges") < order.index("rotations")
-    assert order.index("cleanup") < order.index("close-user") < order.index("verify-restoration")
-    assert order.index("verify-restoration") < order.index("close-control") < order.index("lease-close")
 
 
-def test_restoration_verification():
-    original = module.mgmt_read_info
-    module.mgmt_read_info = lambda _control, _controller: 0x12
-    try:
-        module.verify_restoration(object(), 7, 0x12, lambda: True)
-        expect_error(lambda: module.verify_restoration(object(), 7, 0x13, lambda: True),
-                     "restore", "not restored")
-        expect_error(lambda: module.verify_restoration(object(), 7, 0x12, lambda: False),
-                     "restore", "identity changed")
-    finally:
-        module.mgmt_read_info = original
+class RestorationClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_delayed_bluez_repower_and_delayed_drift():
+    clock = RestorationClock()
+    initial = 0x12
+    restored = [False]
+    sets = []
+
+    def read_info(_control, controller):
+        assert controller == 7
+        # The first verification reads match. BlueZ then powers the adapter at
+        # two seconds, proving a single immediate read would have lied.
+        return initial | module.MGMT_SETTING_POWERED if clock.now >= 2.0 and not restored[0] else initial
+
+    def set_powered(_control, controller, powered):
+        sets.append((clock.now, controller, powered))
+        restored[0] = True
+        return initial
+
+    controller = module.restore_controller(
+        object(), "a" * 64, initial, resolver=lambda _stable: ("hci7", 7),
+        read_info=read_info, set_powered=set_powered, monotonic=clock.monotonic,
+        sleeper=clock.sleep, settle_seconds=1.0, stable_seconds=2.0,
+        timeout_seconds=8.0, poll_seconds=0.5)
+    assert controller == 7
+    assert sets == [(2.0, 7, False)]
+    assert clock.now >= 4.5
+
+
+def test_restoration_index_churn_uses_stable_identity():
+    clock = RestorationClock()
+
+    def resolver(_stable):
+        if clock.now < 0.5:
+            return ("hci7", 7)
+        if clock.now < 1.0:
+            return None
+        return ("hci9", 9)
+
+    seen = []
+    controller = module.restore_controller(
+        object(), "b" * 64, 0x12, resolver=resolver,
+        read_info=lambda _control, index: seen.append(index) or 0x12,
+        set_powered=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected power change")),
+        monotonic=clock.monotonic, sleeper=clock.sleep, settle_seconds=1.0,
+        stable_seconds=1.0, timeout_seconds=5.0, poll_seconds=0.25)
+    assert controller == 9 and seen[-1] == 9 and 7 in seen
+
+
+def test_set_powered_failure_and_honest_timeout():
+    clock = RestorationClock()
+    expect_error(lambda: module.restore_controller(
+        object(), "c" * 64, 0x12, resolver=lambda _stable: ("hci7", 7),
+        read_info=lambda *_args: 0x13,
+        set_powered=lambda *_args: (_ for _ in ()).throw(
+            module.SessionError("restore", "set powered failed")),
+        monotonic=clock.monotonic, sleeper=clock.sleep, settle_seconds=0.0,
+        stable_seconds=1.0, timeout_seconds=2.0, poll_seconds=0.25),
+        "restore", "set powered failed")
+
+    clock = RestorationClock()
+    expect_error(lambda: module.restore_controller(
+        object(), "c" * 64, 0x12, resolver=lambda _stable: ("hci7", 7),
+        read_info=lambda *_args: 0x16,
+        set_powered=lambda *_args: (_ for _ in ()).throw(AssertionError("must not mutate")),
+        monotonic=clock.monotonic, sleeper=clock.sleep, settle_seconds=0.0,
+        stable_seconds=1.0, timeout_seconds=2.0, poll_seconds=0.25),
+        "restore", "unrelated settings")
+
+    clock = RestorationClock()
+    expect_error(lambda: module.restore_controller(
+        object(), "d" * 64, 0x12, resolver=lambda _stable: None,
+        monotonic=clock.monotonic, sleeper=clock.sleep, settle_seconds=0.0,
+        stable_seconds=1.0, timeout_seconds=1.0, poll_seconds=0.25),
+        "restore", "bounded verification window")
 
 
 def test_four_field_terminal_errors_and_signals():
@@ -556,7 +673,9 @@ def main():
     test_mgmt_and_hci_packet_framing()
     test_privilege_drop_order()
     test_main_privilege_and_restoration_order()
-    test_restoration_verification()
+    test_delayed_bluez_repower_and_delayed_drift()
+    test_restoration_index_churn_uses_stable_identity()
+    test_set_powered_failure_and_honest_timeout()
     test_four_field_terminal_errors_and_signals()
     print("Raw HCI advertising helper contracts passed")
 

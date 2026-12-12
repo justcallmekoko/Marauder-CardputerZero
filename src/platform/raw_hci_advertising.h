@@ -11,10 +11,11 @@
 namespace platform {
 
 inline constexpr auto kRawHciReadyTimeout = std::chrono::seconds(4);
-// Helper cleanup can consume three independent two-second HCI/MGMT waits.
-inline constexpr auto kRawHciTermGrace = std::chrono::seconds(7);
-inline constexpr auto kRawHciKillGrace = std::chrono::seconds(8);
-inline constexpr auto kRawHciCleanupTimeout = std::chrono::seconds(9);
+// Cleanup includes HCI disable/reset plus BlueZ reattach settlement and a stable
+// post-restore observation window. Keep it outside the 60-second RF contract.
+inline constexpr auto kRawHciTermGrace = std::chrono::seconds(21);
+inline constexpr auto kRawHciKillGrace = std::chrono::seconds(24);
+inline constexpr auto kRawHciCleanupTimeout = std::chrono::seconds(24);
 
 enum class RawHciUpdateKind { Status, Progress, Done, Error };
 enum class RawHciPollKind {

@@ -31,6 +31,10 @@ MIN_INTERVAL_MS = 250
 MAX_INTERVAL_MS = 30000
 HCI_COMMAND_TIMEOUT_SECONDS = 2.0
 ROTATION_COMMAND_COUNT = 5
+RELEASE_SETTLE_SECONDS = 5.0
+RESTORATION_STABLE_SECONDS = 3.0
+RESTORATION_TIMEOUT_SECONDS = 15.0
+RESTORATION_POLL_SECONDS = 0.25
 LOCK_ROOT = Path("/run/lock/marauder-bluetooth")
 
 AF_BLUETOOTH = getattr(socket, "AF_BLUETOOTH", 31)
@@ -41,6 +45,7 @@ HCI_DEV_NONE = 0xffff
 HCI_DEV_MAX = 255
 SOCKADDR_HCI_SIZE = 6
 MGMT_OP_READ_INFO = 0x0004
+MGMT_OP_SET_POWERED = 0x0005
 MGMT_EV_CMD_COMPLETE = 0x0001
 MGMT_EV_CMD_STATUS = 0x0002
 MGMT_SETTING_POWERED = 1 << 0
@@ -130,6 +135,26 @@ def adapter_stable_id(adapter, sys_class=Path("/sys/class")):
         raise SessionError("identity", "Selected Bluetooth adapter identity unavailable") from error
     identity = hardware_identity(node, physical)
     return hashlib.sha256(("Bluetooth:" + identity).encode()).hexdigest()
+
+
+def resolve_adapter(stable_id, sys_class=Path("/sys/class")):
+    """Resolve one live MGMT index by physical identity, never by old hci name."""
+    matches = []
+    try:
+        adapters = sorted((sys_class / "bluetooth").iterdir(), key=lambda path: path.name)
+    except OSError:
+        return None
+    for node in adapters:
+        if not ADAPTER.fullmatch(node.name):
+            continue
+        try:
+            if adapter_stable_id(node.name, sys_class) == stable_id:
+                matches.append((node.name, int(node.name[3:])))
+        except SessionError:
+            continue
+    if len(matches) > 1:
+        raise SessionError("restore", "Bluetooth adapter identity resolved to multiple controllers")
+    return matches[0] if matches else None
 
 
 def canonical_unsigned(value, label, lower, upper):
@@ -354,6 +379,52 @@ def mgmt_read_info(sock, controller, timeout=2.0):
         raise SessionError("state", "Bluetooth controller state query failed") from error
 
 
+def mgmt_set_powered(sock, controller, powered, timeout=2.0):
+    """Apply the sole allowlisted MGMT mutation and return current settings."""
+    try:
+        parameters = bytes((1 if powered else 0,))
+        sock.sendall(struct.pack("<HHH", MGMT_OP_SET_POWERED, controller, len(parameters)) + parameters)
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SessionError("restore", "Bluetooth controller power restoration timed out")
+            readable, _, _ = select.select((sock,), (), (), remaining)
+            if not readable:
+                continue
+            packet = sock.recv(1024)
+            if len(packet) < 6:
+                raise SessionError("restore", "Malformed Bluetooth power response")
+            event, index, length = struct.unpack_from("<HHH", packet)
+            if length != len(packet) - 6:
+                raise SessionError("restore", "Malformed Bluetooth power response")
+            if index != controller:
+                continue
+            body = packet[6:]
+            if event == MGMT_EV_CMD_STATUS:
+                if len(body) != 3:
+                    raise SessionError("restore", "Malformed Bluetooth power status response")
+                opcode, status = struct.unpack_from("<HB", body)
+                if opcode == MGMT_OP_SET_POWERED:
+                    raise SessionError("restore", f"Bluetooth controller power restoration rejected ({status})")
+                continue
+            if event != MGMT_EV_CMD_COMPLETE or len(body) < 3:
+                continue
+            opcode, status = struct.unpack_from("<HB", body)
+            if opcode != MGMT_OP_SET_POWERED:
+                continue
+            response = body[3:]
+            if status:
+                raise SessionError("restore", f"Bluetooth controller power restoration failed ({status})")
+            if len(response) != 4:
+                raise SessionError("restore", "Malformed Bluetooth power completion response")
+            return struct.unpack("<I", response)[0]
+    except SessionError:
+        raise
+    except OSError as error:
+        raise SessionError("restore", "Bluetooth controller power restoration failed") from error
+
+
 def ensure_dedicated_off(settings):
     if settings & MGMT_SETTING_POWERED:
         raise SessionError("state", "Dedicated controller must be powered off before raw HCI use")
@@ -478,21 +549,64 @@ def cleanup(transport):
         raise SessionError("restore", "; ".join(failures))
 
 
-def verify_restoration(control, controller, initial_settings, identity_ok):
-    failures = []
-    try:
-        if not identity_ok():
-            failures.append("Bluetooth adapter identity changed during restoration verification")
-    except Exception as error:
-        failures.append(clean(error))
-    try:
-        current_settings = mgmt_read_info(control, controller)
-        if current_settings != initial_settings:
-            failures.append("Bluetooth controller settings were not restored")
-    except Exception as error:
-        failures.append(clean(error))
-    if failures:
-        raise SessionError("restore", "; ".join(failures))
+def restore_controller(control, stable_id, initial_settings,
+                       resolver=resolve_adapter, read_info=mgmt_read_info,
+                       set_powered=mgmt_set_powered, monotonic=time.monotonic,
+                       sleeper=time.sleep, settle_seconds=RELEASE_SETTLE_SECONDS,
+                       stable_seconds=RESTORATION_STABLE_SECONDS,
+                       timeout_seconds=RESTORATION_TIMEOUT_SECONDS,
+                       poll_seconds=RESTORATION_POLL_SECONDS):
+    """Wait through reattach, restore power, then prove settings stay stable."""
+    started = monotonic()
+    settle_deadline = started + settle_seconds
+    deadline = started + timeout_seconds
+    stable_since = None
+    stable_controller = None
+    last_failure = "Bluetooth adapter did not reattach"
+    unrelated_mask = 0xffffffff ^ MGMT_SETTING_POWERED
+
+    while monotonic() <= deadline:
+        try:
+            resolved = resolver(stable_id)
+        except SessionError:
+            raise
+        except Exception as error:
+            last_failure = clean(error) or "Bluetooth adapter identity resolution failed"
+            resolved = None
+        if resolved is None:
+            stable_since = None
+            stable_controller = None
+        else:
+            _adapter, controller = resolved
+            try:
+                current_settings = read_info(control, controller)
+                last_failure = "Bluetooth controller settings were not restored"
+            except Exception as error:
+                last_failure = clean(error) or "Bluetooth controller state query failed"
+                current_settings = None
+                stable_since = None
+                stable_controller = None
+
+            now = monotonic()
+            if current_settings is not None and now >= settle_deadline:
+                if ((current_settings ^ initial_settings) & unrelated_mask) != 0:
+                    raise SessionError("restore",
+                                       "Bluetooth controller unrelated settings were not restored")
+                if (current_settings ^ initial_settings) & MGMT_SETTING_POWERED:
+                    set_powered(control, controller, bool(initial_settings & MGMT_SETTING_POWERED))
+                    stable_since = None
+                    stable_controller = None
+                else:
+                    if stable_controller != controller:
+                        stable_controller = controller
+                        stable_since = now
+                    elif stable_since is not None and now - stable_since >= stable_seconds:
+                        return controller
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleeper(min(poll_seconds, remaining))
+    raise SessionError("restore", last_failure + " within the bounded verification window")
 
 
 def close_socket(sock):
@@ -549,9 +663,7 @@ def main(args):
             restoration_error = restoration_error or close_socket(user)
             user = None
             try:
-                verify_restoration(
-                    control, request["controller"], initial_settings,
-                    lambda: adapter_stable_id(request["adapter"]) == request["stable_id"])
+                restore_controller(control, request["stable_id"], initial_settings)
             except SessionError as error:
                 restoration_error = restoration_error or error
         else:
