@@ -24,6 +24,12 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
           NEEDRESTART_MODE: a
         run: |
+          # The runner's Microsoft feed is unrelated to this build and can reject apt updates.
+          for source in /etc/apt/sources.list.d/*; do
+            if sudo grep -q 'packages.microsoft.com' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
           sudo -E apt-get update -qq -o Dpkg::Use-Pty=0
           sudo -E apt-get install -y -qq --no-install-recommends -o Dpkg::Use-Pty=0 \
             ninja-build \
@@ -68,6 +74,11 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
           NEEDRESTART_MODE: a
         run: |
+          for source in /etc/apt/sources.list.d/*; do
+            if sudo grep -q 'packages.microsoft.com' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
           sudo -E apt-get update -qq -o Dpkg::Use-Pty=0
           sudo -E apt-get install -y -qq --no-install-recommends -o Dpkg::Use-Pty=0 \
             ninja-build \
