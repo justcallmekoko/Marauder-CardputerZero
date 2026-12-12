@@ -5,21 +5,26 @@
   "version": "0.6.114",
   "description": "Marauder system and radio toolkit for Cardputer Zero",
   "store": {
-    "summary": "System diagnostics and radio toolkit for Cardputer Zero",
-    "description": "A native C++ and LVGL Marauder port for Cardputer Zero with system diagnostics, radio setup, and live monitor-mode Wi-Fi reconnaissance. Access points and observed clients appear from raw 802.11 frames, with advertised security suites, four-way frame progress, and PMKID sightings. Passive Bluetooth HCI advertisement collection offers live device lists, filters, and signal views. GPS wardriving records nearby Wi-Fi APs and Bluetooth devices. For authorized lab use, bounded and confirmation-gated deauthentication and channel-switch-announcement tools target observed devices without claiming over-air delivery. A selected-SSID Karma workflow can turn one retained named probe request into a five-minute, open Evil Portal session with explicit review and automatic cleanup.",
+    "summary": "Wi-Fi, Bluetooth, GPS, and wardriving tools for Cardputer Zero",
+    "description": "Marauder brings Wi-Fi and Bluetooth discovery, raw frame monitoring, GPS wardriving, and Remote ID detection to Cardputer Zero. Explore access points, stations, probe requests, and Bluetooth devices with information and signal views. Save Wi-Fi PCAP captures and geotagged wardrive logs. Wardrive with local adapters or as a C5 Wardriver cluster core, with channel controls, geofences, offline maps, and optional WiGLE and WDGWars uploads. Active radio tools require review and use bounded sessions. Some functions require a compatible monitor-mode Wi-Fi adapter, Bluetooth controller, GPS receiver, or network connection.",
     "categories": [
       "Security",
-      "System Tools"
+      "Radio & Comms"
     ],
     "screenshots": [
-      "screenshot/marauder-dashboard.png"
+      "screenshot/marauder-dashboard.png",
+      "screenshot/store/access-points.png",
+      "screenshot/store/ap-security.png",
+      "screenshot/store/channel-analyzer.png",
+      "screenshot/store/bluetooth-activity.png",
+      "screenshot/store/wardrive-channels.png"
     ],
     "icon": "assets/images/jcmk-marauder-icon-v2.png",
     "license": "AGPL-3.0-only",
     "source_repo": "https://github.com/justcallmekoko/Marauder-CardputerZero",
     "author": {
       "github": "justcallmekoko",
-      "display_name": "Just Call Me Koko"
+      "display_name": "JustCallMeKoko LLC"
     },
     "share_code": "MARA",
     "permissions": {
