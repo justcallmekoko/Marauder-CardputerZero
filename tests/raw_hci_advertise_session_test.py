@@ -3,11 +3,14 @@
 import importlib.machinery
 import importlib.util
 import multiprocessing
+import ctypes
+import errno
 import os
 from pathlib import Path
 import contextlib
 import io
 import signal
+import socket
 import struct
 import subprocess
 import tempfile
@@ -252,6 +255,118 @@ def test_controller_state_gate():
                  "state", "powered off")
 
 
+def test_native_sockaddr_hci_bind_and_errors():
+    assert ctypes.sizeof(module.SockaddrHci) == 6
+    assert [getattr(module.SockaddrHci, field).offset for field in
+            ("hci_family", "hci_dev", "hci_channel")] == [0, 2, 4]
+
+    class BindSocket:
+        def __init__(self, descriptor=47):
+            self.descriptor = descriptor
+
+        def fileno(self):
+            return self.descriptor
+
+    calls = []
+
+    def capture_bind(descriptor, address, length):
+        calls.append((descriptor, ctypes.string_at(address, length), length))
+        return 0
+
+    module.bind_hci_socket(BindSocket(), module.HCI_CHANNEL_USER, 7, capture_bind)
+    module.bind_hci_socket(
+        BindSocket(48), module.HCI_CHANNEL_CONTROL, module.HCI_DEV_NONE, capture_bind)
+    assert calls == [
+        (47, struct.pack("@HHH", module.AF_BLUETOOTH, 7, module.HCI_CHANNEL_USER), 6),
+        (48, struct.pack("@HHH", module.AF_BLUETOOTH, module.HCI_DEV_NONE,
+                         module.HCI_CHANNEL_CONTROL), 6),
+    ]
+    user = module.SockaddrHci.from_buffer_copy(calls[0][1])
+    control = module.SockaddrHci.from_buffer_copy(calls[1][1])
+    assert (user.hci_family, user.hci_dev, user.hci_channel) == (
+        module.AF_BLUETOOTH, 7, module.HCI_CHANNEL_USER)
+    assert (control.hci_family, control.hci_dev, control.hci_channel) == (
+        module.AF_BLUETOOTH, module.HCI_DEV_NONE, module.HCI_CHANNEL_CONTROL)
+
+    for channel, controller in ((0, 7), (2, 7), (4, 7),
+                                (module.HCI_CHANNEL_USER, -1),
+                                (module.HCI_CHANNEL_USER, 256),
+                                (module.HCI_CHANNEL_USER, True),
+                                (module.HCI_CHANNEL_CONTROL, 7)):
+        try:
+            module.bind_hci_socket(BindSocket(), channel, controller, capture_bind)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid HCI bind accepted")
+    assert len(calls) == 2
+
+    def failed_bind(_descriptor, _address, _length):
+        ctypes.set_errno(errno.EBUSY)
+        return -1
+
+    try:
+        module.bind_hci_socket(BindSocket(), module.HCI_CHANNEL_USER, 7, failed_bind)
+    except OSError as error:
+        assert error.errno == errno.EBUSY
+    else:
+        raise AssertionError("native bind failure was not propagated")
+
+
+def test_open_hci_socket_cloexec_and_cleanup():
+    created = []
+    observed = []
+
+    class CreatedSocket:
+        def __init__(self, family, socket_type, protocol):
+            self.descriptor = os.open(os.devnull, os.O_RDONLY)
+            self.closed = False
+            self.arguments = (family, socket_type, protocol)
+            created.append(self)
+
+        def fileno(self):
+            return self.descriptor
+
+        def close(self):
+            if not self.closed:
+                os.close(self.descriptor)
+                self.closed = True
+
+    def successful_bind(descriptor, address, length):
+        observed.append((descriptor, ctypes.string_at(address, length)))
+        return 0
+
+    sock = module.open_hci_socket(
+        module.HCI_CHANNEL_USER, 7, CreatedSocket, successful_bind)
+    try:
+        assert created[0].arguments[0] == module.AF_BLUETOOTH
+        assert created[0].arguments[1] & socket.SOCK_RAW
+        if getattr(socket, "SOCK_CLOEXEC", 0):
+            assert created[0].arguments[1] & socket.SOCK_CLOEXEC
+        assert created[0].arguments[2] == module.BTPROTO_HCI
+        assert not os.get_inheritable(sock.fileno())
+        assert observed[0][1] == struct.pack(
+            "@HHH", module.AF_BLUETOOTH, 7, module.HCI_CHANNEL_USER)
+    finally:
+        sock.close()
+
+    def failed_bind(_descriptor, _address, _length):
+        ctypes.set_errno(errno.EACCES)
+        return -1
+
+    try:
+        module.open_hci_socket(
+            module.HCI_CHANNEL_USER, 7, CreatedSocket, failed_bind)
+    except module.SessionError as error:
+        assert error.phase == "ownership"
+        assert "Unable to take" in str(error)
+        assert isinstance(error.__cause__, OSError)
+        assert error.__cause__.errno == errno.EACCES
+    else:
+        raise AssertionError("open HCI bind failure was not wrapped")
+    assert created[-1].closed
+
+
 class FakeSocket:
     def __init__(self, packets=()):
         self.packets = list(packets)
@@ -436,6 +551,8 @@ def main():
     test_rotation_cancellation_and_identity_change()
     test_stdin_eof_and_restoration_failures()
     test_controller_state_gate()
+    test_native_sockaddr_hci_bind_and_errors()
+    test_open_hci_socket_cloexec_and_cleanup()
     test_mgmt_and_hci_packet_framing()
     test_privilege_drop_order()
     test_main_privilege_and_restoration_order()

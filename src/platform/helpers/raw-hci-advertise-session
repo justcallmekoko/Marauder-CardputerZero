@@ -9,6 +9,8 @@ the kernel-enforced exclusive lease.  The helper additionally takes a process
 lease so a second invocation fails before touching the controller.
 """
 from pathlib import Path
+import ctypes
+import errno
 import fcntl
 import hashlib
 import os
@@ -36,6 +38,8 @@ BTPROTO_HCI = getattr(socket, "BTPROTO_HCI", 1)
 HCI_CHANNEL_USER = 1
 HCI_CHANNEL_CONTROL = 3
 HCI_DEV_NONE = 0xffff
+HCI_DEV_MAX = 255
+SOCKADDR_HCI_SIZE = 6
 MGMT_OP_READ_INFO = 0x0004
 MGMT_EV_CMD_COMPLETE = 0x0001
 MGMT_EV_CMD_STATUS = 0x0002
@@ -51,6 +55,32 @@ LE_SET_ADVERTISING_PARAMETERS = 0x2006
 LE_SET_ADVERTISING_DATA = 0x2008
 LE_SET_ADVERTISE_ENABLE = 0x200a
 HCI_RESET = 0x0c03
+
+
+class SockaddrHci(ctypes.Structure):
+    """Native Linux ``struct sockaddr_hci`` from <bluetooth/hci.h>.
+
+    Linux defines all three fields as 16-bit native-endian values: sa_family_t,
+    unsigned short hci_dev, and unsigned short hci_channel.  Keeping the ABI
+    declaration here avoids Python's version-dependent AF_BLUETOOTH tuple
+    encoder, which cannot represent hci_channel on all supported releases.
+    """
+
+    _fields_ = (("hci_family", ctypes.c_ushort),
+                ("hci_dev", ctypes.c_ushort),
+                ("hci_channel", ctypes.c_ushort))
+
+
+if (ctypes.sizeof(SockaddrHci) != SOCKADDR_HCI_SIZE or
+        SockaddrHci.hci_family.offset != 0 or
+        SockaddrHci.hci_dev.offset != 2 or
+        SockaddrHci.hci_channel.offset != 4):
+    raise RuntimeError("Unsupported Linux sockaddr_hci ABI")
+
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_LIBC_BIND = _LIBC.bind
+_LIBC_BIND.argtypes = (ctypes.c_int, ctypes.POINTER(SockaddrHci), ctypes.c_uint)
+_LIBC_BIND.restype = ctypes.c_int
 
 
 class SessionError(RuntimeError):
@@ -243,16 +273,38 @@ def rotation_commands(address, payload):
             (LE_SET_ADVERTISE_ENABLE, b"\x01"))
 
 
-def open_hci_socket(channel, controller):
+def bind_hci_socket(sock, channel, controller, bind_call=_LIBC_BIND):
+    if channel == HCI_CHANNEL_CONTROL:
+        if controller != HCI_DEV_NONE:
+            raise ValueError("HCI control channel requires HCI_DEV_NONE")
+    elif channel == HCI_CHANNEL_USER:
+        if (not isinstance(controller, int) or isinstance(controller, bool) or
+                not 0 <= controller <= HCI_DEV_MAX):
+            raise ValueError("Invalid HCI user-channel controller")
+    else:
+        raise ValueError("Unsupported HCI channel")
+
+    address = SockaddrHci(AF_BLUETOOTH, controller, channel)
+    ctypes.set_errno(0)
+    if bind_call(sock.fileno(), ctypes.byref(address), ctypes.sizeof(address)) != 0:
+        error_number = ctypes.get_errno() or errno.EIO
+        raise OSError(error_number, os.strerror(error_number))
+
+
+def open_hci_socket(channel, controller, socket_factory=socket.socket, bind_call=_LIBC_BIND):
+    sock = None
     try:
-        sock = socket.socket(AF_BLUETOOTH, socket.SOCK_RAW | socket.SOCK_CLOEXEC, BTPROTO_HCI)
-        sock.bind((controller, channel))
+        socket_type = socket.SOCK_RAW | getattr(socket, "SOCK_CLOEXEC", 0)
+        sock = socket_factory(AF_BLUETOOTH, socket_type, BTPROTO_HCI)
+        os.set_inheritable(sock.fileno(), False)
+        bind_hci_socket(sock, channel, controller, bind_call)
         return sock
-    except OSError as error:
-        try:
-            sock.close()
-        except (NameError, OSError):
-            pass
+    except (OSError, ValueError) as error:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
         raise SessionError("ownership", "Unable to take exclusive HCI controller ownership") from error
 
 
