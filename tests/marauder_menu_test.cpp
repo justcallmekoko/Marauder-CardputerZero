@@ -150,9 +150,13 @@ int main() {
         menu.activate() != MarauderMenuAction::OpenBluetoothFindMySound) return 54;
     select_index(menu, 0);
     menu.activate();
-    if (menu.item_count() != 1 || std::string(menu.title()) != "Bluetooth > Attacks > Advertisements" ||
+    if (menu.item_count() != 2 || std::string(menu.title()) != "Bluetooth > Attacks > Advertisements" ||
         menu.item(0).radio != model::RadioRequirement::Bluetooth ||
         menu.activate() != MarauderMenuAction::OpenBluetoothSwiftPair) return 54;
+    menu.next();
+    if (std::string(menu.item(1).label) != "Apple Juice" ||
+        menu.item(1).radio != model::RadioRequirement::None ||
+        menu.activate() != MarauderMenuAction::OpenBluetoothAppleJuice) return 54;
     menu.back();
     menu.back();
     select_index(menu, 3);

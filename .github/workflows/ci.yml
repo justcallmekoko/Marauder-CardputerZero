@@ -48,7 +48,7 @@ jobs:
 
       - name: Check Bluetooth discovery helper
         run: |
-          python3 -m py_compile src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session
+          python3 -m py_compile src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/raw-hci-advertise-session src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session
           python3 tests/wardrive_upload_test.py
           python3 tests/app_updater_test.py
 
@@ -88,10 +88,12 @@ jobs:
             -P .agents/skills/cardputerzero-package-release/scripts/validate_app_builder.cmake
           dpkg-deb -x "$package" "$RUNNER_TEMP/marauder-payload"
           dpkg-deb -e "$package" "$RUNNER_TEMP/marauder-control"
+          python3 tests/package_content_test.py --package "$package"
           test -x "$RUNNER_TEMP/marauder-control/postinst"
           test -x "$RUNNER_TEMP/marauder-control/postrm"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-session"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-advertise-session"
+          test "$(stat -c '%a' "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/raw-hci-advertise-session")" = 755
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/bluetooth-findmy-sound"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/ble-hci-monitor"
           test -x "$RUNNER_TEMP/marauder-payload/usr/lib/marauder/wardrive-upload"

@@ -79,6 +79,10 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> bluetooth_advertisement_attacks = {
         {"Swift Pair", Color::Orange, Action::OpenBluetoothSwiftPair, Id::Main, false, true, RadioRequirement::Bluetooth},
+        // Raw HCI requires the explicitly selected dedicated controller to be Off,
+        // so the page performs its own stricter gate instead of the normal On-only
+        // Bluetooth collection preflight. Opening the review page never transmits.
+        {"Apple Juice", Color::Red, Action::OpenBluetoothAppleJuice, Id::Main, false, true, RadioRequirement::None},
     };
     static const std::vector<Item> bluetooth_setup = {
         {"Bluetooth Adapter", Color::Purple, Action::OpenBluetoothAdapters, Id::Main, false, true},
