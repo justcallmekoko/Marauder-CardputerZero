@@ -1921,6 +1921,19 @@ void BaseViewModel::show_bluetooth_adapters_page() {
     publish_navigation();
     refresh_radios();
 }
+void BaseViewModel::show_radio_setup_page(bool focus_bluetooth) {
+    if (focus_bluetooth) {
+        for (std::size_t i = 0; i < radios().size(); ++i) {
+            if (radios()[i].id == model_.selected_bluetooth_id()) {
+                radio_cursor_ = i;
+                break;
+            }
+        }
+    }
+    model_.set_current_page(model::AppPage::RadioSetup);
+    publish_navigation();
+    refresh_radios();
+}
 void BaseViewModel::move_bluetooth_adapter(int direction) {
     const auto count = bluetooth_adapter_indices().size();
     if (count) bluetooth_radio_cursor_ = (bluetooth_radio_cursor_ + count + (direction < 0 ? count - 1 : 1)) % count;
@@ -4815,9 +4828,7 @@ void BaseViewModel::marauder_menu_activate() {
             show_map_packs_page();
             break;
         case Action::OpenRadioSetup:
-            model_.set_current_page(model::AppPage::RadioSetup);
-            publish_navigation();
-            refresh_radios();
+            show_radio_setup_page();
             break;
         case Action::WigleName:
         case Action::WigleToken:
