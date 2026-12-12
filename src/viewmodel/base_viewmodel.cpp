@@ -1621,6 +1621,10 @@ void BaseViewModel::show_bluetooth_apple_juice_page() {
     bluetooth_attack_state_ = BluetoothAttackState::Review;
     bluetooth_attack_failed_ = false;
     bluetooth_attack_name_ = "No packets transmitted";
+    bluetooth_attack_rotation_ = 0;
+    bluetooth_attack_rotation_total_ = 30;
+    bluetooth_attack_address_.clear();
+    bluetooth_attack_payload_type_.clear();
     bluetooth_attack_adapter_ = radio ? radio->product + " (" + radio->name + ")" :
                                         "Selected adapter unavailable";
     const auto warning = raw_hci_bluetooth_warning();
@@ -1647,6 +1651,9 @@ void BaseViewModel::bluetooth_attack_enter() {
         bluetooth_attack_status_ = bluetooth_attack_raw_hci() ?
             "Review required; controller must remain powered off" : "Review required";
         bluetooth_attack_name_ = bluetooth_attack_raw_hci() ? "No packets transmitted" : "";
+        bluetooth_attack_rotation_ = 0;
+        bluetooth_attack_address_.clear();
+        bluetooth_attack_payload_type_.clear();
         return;
     }
     const auto warning = bluetooth_attack_raw_hci() ? raw_hci_bluetooth_warning() :
@@ -1721,6 +1728,14 @@ void BaseViewModel::update_bluetooth_attack() {
             bluetooth_attack_state_ = raw_hci_event_state(bluetooth_attack_state_, update.kind);
             if (update.kind == platform::RawHciPollKind::Ready ||
                 update.kind == platform::RawHciPollKind::Progress) {
+                if (update.kind == platform::RawHciPollKind::Progress && !stop_latched) {
+                    bluetooth_attack_rotation_ = update.current;
+                    bluetooth_attack_rotation_total_ = update.total;
+                    bluetooth_attack_address_ = update.address;
+                    bluetooth_attack_payload_type_ =
+                        update.payload.rfind("0AFF4C000F", 0) == 0 ? "Action prompt" :
+                        update.payload.rfind("14FF4C0007", 0) == 0 ? "Device prompt" : "Apple payload";
+                }
                 if (!stop_latched) bluetooth_attack_name_ =
                     update.kind == platform::RawHciPollKind::Ready ?
                         "Controller ready; beginning bounded rotation" : update.message;

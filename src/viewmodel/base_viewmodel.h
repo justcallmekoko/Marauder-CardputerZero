@@ -397,6 +397,10 @@ public:
     const std::string& bluetooth_attack_name() const { return bluetooth_attack_name_; }
     const std::string& bluetooth_attack_profile() const { return bluetooth_attack_profile_text_; }
     const std::string& bluetooth_attack_limits() const { return bluetooth_attack_limits_; }
+    unsigned bluetooth_attack_rotation() const { return bluetooth_attack_rotation_; }
+    unsigned bluetooth_attack_rotation_total() const { return bluetooth_attack_rotation_total_; }
+    const std::string& bluetooth_attack_address() const { return bluetooth_attack_address_; }
+    const std::string& bluetooth_attack_payload_type() const { return bluetooth_attack_payload_type_; }
     bool bluetooth_attack_raw_hci() const {
         return bluetooth_attack_profile_ == BluetoothAttackProfile::AppleJuice;
     }
@@ -867,6 +871,8 @@ private:
     BluetoothAttackProfile bluetooth_attack_profile_{BluetoothAttackProfile::SwiftPair};
     std::string bluetooth_attack_status_, bluetooth_attack_adapter_, bluetooth_attack_name_;
     std::string bluetooth_attack_profile_text_, bluetooth_attack_limits_;
+    unsigned bluetooth_attack_rotation_{}, bluetooth_attack_rotation_total_{};
+    std::string bluetooth_attack_address_, bluetooth_attack_payload_type_;
     std::chrono::steady_clock::time_point bluetooth_attack_started_{};
     bool quit_after_bluetooth_attack_{};
     bool bluetooth_attack_failed_{};

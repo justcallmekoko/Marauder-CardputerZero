@@ -84,9 +84,16 @@ assert "RawHciPollKind::Progress" in update
 assert "stop_latched && buffered_activity" in update
 assert "RawHciPollKind::ExpectedStop" in update
 assert "raw_hci_finished_state(restored, bluetooth_attack_failed_)" in update
+assert "bluetooth_attack_rotation_ = update.current" in update
+assert "bluetooth_attack_address_ = update.address" in update
+assert "bluetooth_attack_payload_type_" in update
 assert "bluetooth_attack_profile()" in screen
 assert "bluetooth_attack_limits()" in screen
 assert "TRANSMITS BLE" in screen
+assert "build_apple_juice(content)" in screen
+assert "bluetooth_attack_rotation()" in screen
+assert "bluetooth_attack_payload_type()" in screen
+assert "lv_bar_set_value(progress_" in screen
 
 # Helper/parent identity checks and the process-wide BlueZ/raw-HCI lease remain wired.
 assert helper.count('adapter_stable_id(request["adapter"]) != request["stable_id"]') >= 2
