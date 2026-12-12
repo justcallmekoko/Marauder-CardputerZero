@@ -58,8 +58,8 @@ void BluetoothAttackScreen::build_apple_juice(lv_obj_t* content) {
     lv_obj_set_style_text_align(state_, LV_TEXT_ALIGN_RIGHT, 0);
     phase_dot_ = lv_obj_create(content);
     lv_obj_remove_style_all(phase_dot_);
-    lv_obj_set_pos(217, 11);
-    lv_obj_set_size(5, 5);
+    lv_obj_set_pos(phase_dot_, 217, 11);
+    lv_obj_set_size(phase_dot_, 5, 5);
     lv_obj_set_style_radius(phase_dot_, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(phase_dot_, LV_OPA_COVER, 0);
     adapter_ = label(10, 29, 230, &lv_font_montserrat_10, colors.text_disabled);
