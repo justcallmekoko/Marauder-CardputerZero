@@ -106,7 +106,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"App Updates", Color::Cyan, Action::OpenUpdates, Id::Main, false, true},
     };
     static const std::vector<Item> wardrive_settings = {
-        {"Channel dwell", Color::Green, Action::CycleWardriveDwell, Id::Main, false, true},
+        {"Channel dwell", Color::Green, Action::None, Id::WardriveDwell, true, true},
         {"Priority channels", Color::Yellow, Action::CycleWardrivePriority, Id::Main, false, true},
         {"WiFi adapters", Color::Cyan, Action::CycleWardriveAdapters, Id::Main, false, true},
         {"Cluster mode", Color::Purple, Action::CycleWardriveMode, Id::Main, false, true},
@@ -114,6 +114,10 @@ const std::vector<Item>& items_for(Id menu) {
         {"C5 encryption", Color::Purple, Action::CycleClusterEncryption, Id::Main, false, true},
         {"C5 shared key", Color::Purple, Action::ClusterKey, Id::Main, false, true},
         {"Geofences", Color::Magenta, Action::OpenGeofences, Id::Main, false, true},
+    };
+    static const std::vector<Item> wardrive_dwell = {
+        {"Dwell time", Color::Green, Action::CycleWardriveDwell, Id::Main, false, true},
+        {"Smart weighting", Color::Cyan, Action::ToggleWardriveSmartWeighting, Id::Main, false, true},
     };
     static const std::vector<Item> display = {
         {"Brightness", Color::Green, Action::Brightness, Id::Main, false, true},
@@ -158,6 +162,7 @@ const std::vector<Item>& items_for(Id menu) {
         case Id::Location: return location;
         case Id::Device: return device;
         case Id::WardriveSettings: return wardrive_settings;
+        case Id::WardriveDwell: return wardrive_dwell;
         case Id::Display: return display;
         case Id::Accounts: return accounts;
     }
@@ -181,6 +186,7 @@ const char* title_for(Id menu) {
         case Id::Location: return "Location";
         case Id::Device: return "Device";
         case Id::WardriveSettings: return "Wardrive Settings";
+        case Id::WardriveDwell: return "Channel Dwell";
         case Id::Display: return "Display & Privacy";
         case Id::Accounts: return "Accounts & Uploads";
         case Id::FilesAndMemory: return "Files & Storage";
@@ -205,6 +211,7 @@ const MarauderMenuItem& MarauderMenuModel::item(std::size_t index) const {
 std::size_t MarauderMenuModel::columns() const {
     switch (current_menu()) {
         case MarauderMenuId::WardriveSettings:
+        case MarauderMenuId::WardriveDwell:
         case MarauderMenuId::Display:
         case MarauderMenuId::Device:
         case MarauderMenuId::FilesAndMemory:

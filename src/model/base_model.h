@@ -84,6 +84,7 @@ public:
     bool traffic_monitor_source() const { return traffic_monitor_source_; }
     bool cycle_traffic_source();
     unsigned wardrive_dwell_ms() const { return wardrive_dwell_ms_; }
+    bool wardrive_smart_weighting() const { return wardrive_smart_weighting_; }
     unsigned wardrive_priority() const { return wardrive_priority_; }
     bool wardrive_all_idle_adapters() const { return wardrive_all_idle_adapters_; }
     WardriveMode wardrive_mode() const { return wardrive_mode_; }
@@ -93,6 +94,7 @@ public:
     bool set_cluster_encryption(bool enabled);
     bool set_wardrive_link_id(const std::string& stable_id);
     bool cycle_wardrive_dwell();
+    bool toggle_wardrive_smart_weighting();
     bool cycle_wardrive_priority();
     bool cycle_wardrive_adapters();
     const std::array<Geofence, kMaxGeofences>& geofences() const { return geofences_; }
@@ -117,6 +119,7 @@ private:
     std::string selected_bluetooth_id_;
     bool traffic_monitor_source_{true};
     unsigned wardrive_dwell_ms_{650};
+    bool wardrive_smart_weighting_{};
     unsigned wardrive_priority_{};
     bool wardrive_all_idle_adapters_{true};
     WardriveMode wardrive_mode_{WardriveMode::Auto};

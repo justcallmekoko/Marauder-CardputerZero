@@ -27,6 +27,7 @@ enum class MarauderMenuId {
     Device,
     Accounts,
     WardriveSettings,
+    WardriveDwell,
     Display,
     FilesAndMemory,
 };
@@ -78,6 +79,7 @@ enum class MarauderMenuAction {
     CycleBatteryDisplay,
     CycleCensor,
     CycleWardriveDwell,
+    ToggleWardriveSmartWeighting,
     CycleWardrivePriority,
     CycleWardriveAdapters,
     CycleWardriveMode,

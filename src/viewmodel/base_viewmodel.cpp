@@ -4674,6 +4674,8 @@ void BaseViewModel::marauder_menu_activate() {
         resource_error_ = "Could not save graph source";
     if (action == Action::CycleWardriveDwell && !model_.cycle_wardrive_dwell())
         resource_error_ = "Could not save channel dwell";
+    if (action == Action::ToggleWardriveSmartWeighting && !model_.toggle_wardrive_smart_weighting())
+        resource_error_ = "Could not save smart weighting";
     if (action == Action::CycleWardrivePriority && !model_.cycle_wardrive_priority())
         resource_error_ = "Could not save channel priority";
     if (action == Action::CycleWardriveAdapters && !model_.cycle_wardrive_adapters())
@@ -4812,6 +4814,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::CycleCache:
         case Action::CycleTrafficSource:
         case Action::CycleWardriveDwell:
+        case Action::ToggleWardriveSmartWeighting:
         case Action::CycleWardrivePriority:
         case Action::CycleWardriveAdapters:
         case Action::CycleWardriveMode:
@@ -4836,6 +4839,8 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     if (action == Action::Reserve) return model_.reserve_mib() ? std::to_string(model_.reserve_mib()) + " MiB" : "Off";
     if (action == Action::CycleTrafficSource) return model_.traffic_monitor_source() ? "Monitor" : "Adapter";
     if (action == Action::CycleWardriveDwell) return std::to_string(model_.wardrive_dwell_ms()) + " ms";
+    if (action == Action::ToggleWardriveSmartWeighting)
+        return model_.wardrive_smart_weighting() ? "On (local)" : "Off";
     if (action == Action::CycleWardriveAdapters)
         return model_.wardrive_all_idle_adapters() ? "All idle" : "Selected";
     if (action == Action::CycleWardriveMode)
@@ -5192,6 +5197,7 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
         active_sessions.emplace(id, &monitor_session_for(id));
     const auto all_idle = model_.wardrive_all_idle_adapters();
     const auto dwell = model_.wardrive_dwell_ms();
+    const auto smart_weighting = model_.wardrive_smart_weighting();
     const auto priority = model_.wardrive_priority();
     const auto link_id = model_.wardrive_link_id();
     const bool fast_legacy_ack = std::none_of(model_.geofences().begin(),
@@ -5206,11 +5212,11 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
         lv_timer_set_period(wifi_scan_timer_, 40);
     try {
         wifi_scan_thread_ = std::thread([this, adapters, selected, active_sessions,
-                                         all_idle, dwell, priority, mode, link_id,
+                                         all_idle, dwell, priority, smart_weighting, mode, link_id,
                                          encrypt_c5, fast_legacy_ack, lmk, packet_number_path,
                                          restored_receipts = std::move(restored_receipts)] {
             run_wardrive_capture(adapters, selected, active_sessions, all_idle, dwell,
-                                 priority, mode, link_id, encrypt_c5, fast_legacy_ack, lmk,
+                                 priority, smart_weighting, mode, link_id, encrypt_c5, fast_legacy_ack, lmk,
                                  packet_number_path, restored_receipts);
         });
     } catch (const std::system_error&) {
@@ -5223,7 +5229,7 @@ void BaseViewModel::start_wardrive_capture(bool clear_results) {
 void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::AdapterInfo> adapters,
                                           std::string selected_id,
                                           std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
-                                          bool all_idle, unsigned dwell_ms, unsigned priority,
+                                          bool all_idle, unsigned dwell_ms, unsigned priority, bool smart_weighting,
                                           model::WardriveMode mode, std::string link_id,
                                           bool encrypt_c5, bool fast_legacy_ack,
                                           platform::cluster::Lmk lmk,
@@ -5242,6 +5248,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         std::vector<unsigned> channels;
         std::size_t next_channel{};
         Clock::time_point next_tune{};
+        platform::wireless::WardriveSmartDwell smart_dwell;
     };
     std::stable_sort(adapters.begin(), adapters.end(), [&](const auto& a, const auto& b) {
         return a.stable_id == selected_id && b.stable_id != selected_id;
@@ -5325,6 +5332,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (!wifi_capture_stop_) wifi_capture_failed_ = true;
         return;
     }
+    const bool weight_local_radios = smart_weighting && !core;
     for (const auto& adapter : adapters) {
         if (wifi_capture_stop_) break;
         if (mode == model::WardriveMode::Cluster || adapter.stable_id == link.id) continue;
@@ -5478,7 +5486,10 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
                     (radio.id == selected_id || radios.size() == 1))
                     wardrive_tuned_frequency_ = mhz;
                 radio.next_channel = (radio.next_channel + 1) % radio.channels.size();
-                radio.next_tune = Clock::now() + std::chrono::milliseconds(dwell_ms);
+                const auto elapsed = static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
+                radio.next_tune = Clock::now() + std::chrono::milliseconds(
+                    weight_local_radios ? radio.smart_dwell.dwell_ms(mhz, dwell_ms, elapsed) : dwell_ms);
             }
             ready.push_back({radio.capture, POLLIN, 0});
         }
@@ -5524,6 +5535,15 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
             }
             platform::wireless::FrameObservation frame;
             if (!platform::wireless::parse_monitor_frame(bytes, static_cast<std::size_t>(count), frame)) continue;
+            if (weight_local_radios && frame.frequency_mhz > 0) {
+                const auto elapsed = static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
+                for (auto& radio : radios) if (radio.capture == item.fd) {
+                    radio.smart_dwell.observe(static_cast<unsigned>(frame.frequency_mhz), frame.bssid, elapsed);
+                    radio.smart_dwell.observe(static_cast<unsigned>(frame.frequency_mhz), frame.client, elapsed);
+                    break;
+                }
+            }
             std::lock_guard<std::mutex> lock(wifi_scan_mutex_);
             if (incoming_frames_.size() < 1024) incoming_frames_.push_back(std::move(frame));
         }
@@ -5541,7 +5561,7 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #else
     (void)adapters; (void)selected_id; (void)active_sessions;
-    (void)all_idle; (void)dwell_ms; (void)priority; (void)mode; (void)link_id;
+    (void)all_idle; (void)dwell_ms; (void)priority; (void)smart_weighting; (void)mode; (void)link_id;
     (void)restored_receipts;
     if (!wifi_capture_stop_) wifi_capture_failed_ = true;
 #endif
