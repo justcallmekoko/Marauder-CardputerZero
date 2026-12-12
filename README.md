@@ -21,6 +21,7 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 - Select an internal or USB controller. **Discover** includes Nearby Devices and filtered Find My, iBeacon, Flipper, Flock, Meta, and serial-module views.
 - **Monitor → Raw Advertisements** shows received LE advertising reports, available field bytes, RSSI, display filters, and an optional device-list builder. Device actions include information and passive Fox hunt.
 - **Monitor → Activity Analyzer** graphs the selected controller's received advertisement reports per second, with a live rate, peak, and most recent device. Press `Enter` to pause or resume and `D` to restart.
+- **Attacks → Advertisement tools** includes reviewed, bounded Swift Pair and Apple Juice sessions. Find My Sound is available for a freshly observed compatible device. A local send or accepted request does not guarantee that another device displayed a prompt or played sound.
 - Device-type labels are candidate classifications based on received evidence. Bluetooth PCAP recording and arbitrary Bluetooth packet transmission are not available.
 
 ### Location, recordings, and files
@@ -28,7 +29,7 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 - **Location** provides GPS status and track recording, Wi-Fi and Bluetooth Remote ID detection, and an aircraft map. Optional offline map packs can also be used in the wardrive map.
 - Wi-Fi Remote ID listens on channel 6 and, when supported by the selected adapter, channel 149. Beacon transmitters on other channels are outside this focused scan; Bluetooth detection runs separately.
 - Collection checks for a selected, available radio before starting. Wi-Fi capture requires monitor mode; Bluetooth collection requires a selected, enabled controller. Remote ID and wardriving can continue with one transport after an on-screen warning when the other is unavailable.
-- **Wardrive** logs Wi-Fi AP and Bluetooth observations only when a valid GPS fix is held. It offers feed, map, channel-distribution, and radio-block views. Settings control channel dwell, priority channels, whether one or all idle Wi-Fi adapters participate, and up to ten named circular geofences. Open **Device → Wardrive Settings → Geofences** to enter a center and radius or mark the current GPS location. Press **S** while editing latitude or longitude to change its sign. Inside an enabled fence, wardrive logging and unique counts pause; the wardrive header shows the nearest fence and distance to its center in feet or miles. A device seen without a fix or inside a fence can be recorded if it is observed again after collection resumes.
+- **Wardrive** logs Wi-Fi AP and Bluetooth observations only when a valid GPS fix is held. It offers feed, map, channel-distribution, and radio-block views. Settings control channel dwell, priority channels, whether one or all idle Wi-Fi adapters participate, smart weighting of busier channels during local collection, and up to ten named circular geofences. Open **Device → Wardrive Settings → Geofences** to enter a center and radius or mark the current GPS location. Press **S** while editing latitude or longitude to change its sign. Inside an enabled fence, wardrive logging and unique counts pause; the wardrive header shows the nearest fence and distance to its center in feet or miles. A device seen without a fix or inside a fence can be recorded if it is observed again after collection resumes.
 - **Cluster wardrive** can use the Cardputer as a C5 Wardriver Core. Choose **Auto + local**, **Local only**, or **Nodes only** in **Device → Wardrive Settings → Cluster mode**. Select an idle Core link radio there, or leave selection on Auto. The Core radio stays on channel 6 for node contact; other idle radios can collect in their own channel blocks. A radio already connected to a Wi-Fi network is excluded. The wardrive radio view shows the Core link, local adapters, C5 node assignments and BLE role, and external 6 GHz Pager nodes. A Core link requires a monitor adapter that can transmit full-length ESP-NOW vendor action frames on channel 6; probe-only injection support does not establish compatibility. Plaintext mode supports C5 nodes and the Pager payload. For encrypted C5 clusters, enter the shared key and enable **C5 encryption** in Wardrive Settings. That mode requires encrypted node traffic after the initial Core reply and cannot pair with the plaintext Pager payload. Encrypted C5 interoperability still needs a physical C5 node test.
 
   On the tested Pineapple Pager, its MT7921u USB monitor interface initially reported channel 6 but did not reliably transmit node frames there. Stopping the node, reloading `mt7921u`, and running `wifi up radio1` let OpenWrt recreate `wlan1mon`; the Pager then paired with the Cardputer Core. The Pager's onboard Nighthawk connection stayed up. Check the radio name on your Pager before applying this device-specific recovery.
@@ -44,6 +45,8 @@ Use `F`/`X` for up/down and `Z`/`C` for left/right. `Enter` selects and `Esc` go
 A populated AP, station, probe-request, Pineapple, Bluetooth-device, or Remote ID list opens without starting a new scan. Press `D` there to clear it and start fresh collection. On supported live lists, `S` searches, `O` changes sort order, and `V` saves a recon session. `P` controls Wi-Fi PCAP recording on supported screens. See the [keyboard reference](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki/Keyboard-Reference) for each screen's controls.
 
 ## Install and update
+
+Once listed in the CardputerZero AppStore, install or update Marauder there. Until then, use a CI test package as described below. The Store listing and the app's GitHub Release updater are separate delivery paths; the in-app updater checks this repository's published GitHub releases.
 
 Download a successful **arm64-package** artifact from [GitHub Actions](https://github.com/justcallmekoko/Marauder-CardputerZero/actions/workflows/ci.yml). Extract the `Marauder_<version>_rev1_arm64.deb` and adjacent `.sha256` file, compare the package digest with the checksum, and copy the package to the Cardputer using USB or SSH. From the directory containing it, run:
 
@@ -73,6 +76,8 @@ cmake --workflow --preset cp0-cross-package
 ```
 
 The cross preset downloads and verifies the pinned Cardputer Zero BSP sysroot when absent. The Debian package is written to `dist/`. The [CI workflow](https://github.com/justcallmekoko/Marauder-CardputerZero/blob/main/.github/workflows/ci.yml) shows a working Ubuntu dependency setup.
+
+Maintainers preparing a Store submission can follow the [release and submission guide](docs/Store-Submission.md).
 
 ## Use and license
 
