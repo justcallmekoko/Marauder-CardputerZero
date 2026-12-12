@@ -178,6 +178,11 @@ bool BaseModel::cycle_reserve() { return cycle_choice("reserve-mib", reserve_mib
 bool BaseModel::cycle_wardrive_dwell() {
     return cycle_choice("wardrive-dwell-ms", wardrive_dwell_ms_, wardrive_dwell_levels);
 }
+bool BaseModel::toggle_wardrive_smart_weighting() {
+    if (!save_value("wardrive-smart-weighting", wardrive_smart_weighting_ ? "off" : "on")) return false;
+    wardrive_smart_weighting_ = !wardrive_smart_weighting_;
+    return true;
+}
 bool BaseModel::cycle_wardrive_priority() {
     return cycle_choice("wardrive-priority", wardrive_priority_, wardrive_priority_profiles);
 }
@@ -254,6 +259,7 @@ BaseModel::BaseModel() {
     dim_seconds_ = load_choice("idle-seconds", dim_delays);
     reserve_mib_ = load_choice("reserve-mib", reserves);
     wardrive_dwell_ms_ = load_choice("wardrive-dwell-ms", wardrive_dwell_levels);
+    wardrive_smart_weighting_ = read_value("wardrive-smart-weighting") == "on";
     wardrive_priority_ = load_choice("wardrive-priority", wardrive_priority_profiles);
     wardrive_all_idle_adapters_ = read_value("wardrive-all-idle") != "off";
     const auto mode = read_value("wardrive-mode");

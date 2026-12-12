@@ -2,7 +2,10 @@
 #pragma once
 #include "channel_survey.h"
 #include <algorithm>
+#include <cstdint>
+#include <iterator>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace platform::wireless {
@@ -10,6 +13,49 @@ struct WardriveRadioPlan {
     std::string stable_id;
     std::vector<unsigned> supported;
     std::vector<unsigned> channels;
+};
+
+// Local-radio dwell weighting uses distinct devices seen recently, rather than
+// packet volume. Every channel still gets its base dwell on every pass.
+class WardriveSmartDwell {
+public:
+    void observe(unsigned mhz, const std::string& address, std::uint64_t now_ms) {
+        if (!mhz || address.empty()) return;
+        auto& devices = seen_[mhz];
+        if (const auto found = devices.find(address); found != devices.end()) {
+            found->second = now_ms;
+            return;
+        }
+        if (devices.size() == 256) {
+            const auto oldest = std::min_element(devices.begin(), devices.end(),
+                [](const auto& a, const auto& b) { return a.second < b.second; });
+            devices.erase(oldest);
+        }
+        devices.emplace(address, now_ms);
+    }
+
+    unsigned dwell_ms(unsigned mhz, unsigned base_ms, std::uint64_t now_ms) {
+        if (now_ms - last_prune_ms_ >= 5000) {
+            last_prune_ms_ = now_ms;
+            for (auto channel = seen_.begin(); channel != seen_.end();) {
+                auto& devices = channel->second;
+                for (auto device = devices.begin(); device != devices.end();)
+                    device = now_ms - device->second > 120000 ? devices.erase(device) : std::next(device);
+                channel = devices.empty() ? seen_.erase(channel) : std::next(channel);
+            }
+        }
+        const auto found = seen_.find(mhz);
+        if (found == seen_.end()) return base_ms;
+        std::size_t highest = 0;
+        for (const auto& [frequency, devices] : seen_) {
+            (void)frequency;
+            highest = std::max(highest, devices.size());
+        }
+        return highest ? base_ms + static_cast<unsigned>(2ULL * base_ms * found->second.size() / highest) : base_ms;
+    }
+private:
+    std::unordered_map<unsigned, std::unordered_map<std::string, std::uint64_t>> seen_;
+    std::uint64_t last_prune_ms_{};
 };
 
 inline bool wardrive_priority_channel(unsigned mhz, unsigned profile) {

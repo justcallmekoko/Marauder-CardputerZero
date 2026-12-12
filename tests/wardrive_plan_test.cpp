@@ -21,4 +21,15 @@ int main() {
     for (const auto& radio : mixed)
         for (auto mhz : radio.channels)
             assert(std::find(radio.supported.begin(), radio.supported.end(), mhz) != radio.supported.end());
+
+    platform::wireless::WardriveSmartDwell smart;
+    assert(smart.dwell_ms(2412, 650, 0) == 650);
+    smart.observe(2412, "ap-a", 1);
+    smart.observe(2412, "ap-a", 2); // repeated frames do not inflate concentration
+    smart.observe(2437, "ap-b", 2);
+    smart.observe(2437, "sta-b", 2);
+    assert(smart.dwell_ms(2412, 650, 3) == 1300);
+    assert(smart.dwell_ms(2437, 650, 3) == 1950);
+    assert(smart.dwell_ms(2462, 650, 3) == 650); // quiet channels still get a visit
+    assert(smart.dwell_ms(2437, 650, 125001) == 650); // old sightings expire
 }

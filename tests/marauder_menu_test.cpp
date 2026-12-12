@@ -192,7 +192,7 @@ int main() {
     if (std::string(menu.item(2).label) != "Wardrive Settings" ||
         menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 8) return 83;
     const MarauderMenuAction wardrive_actions[] = {
-        MarauderMenuAction::CycleWardriveDwell,
+        MarauderMenuAction::None,
         MarauderMenuAction::CycleWardrivePriority,
         MarauderMenuAction::CycleWardriveAdapters,
         MarauderMenuAction::CycleWardriveMode,
@@ -203,6 +203,14 @@ int main() {
     };
     for (std::size_t i = 0; i < 8; ++i) {
         if (!select_index(menu, i) || menu.activate() != wardrive_actions[i]) return 67 + static_cast<int>(i);
+        if (i == 0) {
+            if (menu.depth() != 4 || menu.item_count() != 2 || menu.columns() != 1 ||
+                std::string(menu.title()) != "Channel Dwell" ||
+                menu.activate() != MarauderMenuAction::CycleWardriveDwell) return 75;
+            select_index(menu, 1);
+            if (menu.activate() != MarauderMenuAction::ToggleWardriveSmartWeighting) return 76;
+            menu.back();
+        }
     }
     menu.back();
     if (menu.selected_index() != 2) return 70;

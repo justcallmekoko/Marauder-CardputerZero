@@ -804,7 +804,7 @@ private:
     void run_wardrive_capture(std::vector<platform::wireless::AdapterInfo> adapters,
                               std::string selected_id,
                               std::unordered_map<std::string, platform::MonitorSession*> active_sessions,
-                              bool all_idle, unsigned dwell_ms, unsigned priority,
+                              bool all_idle, unsigned dwell_ms, unsigned priority, bool smart_weighting,
                               model::WardriveMode mode, std::string link_id,
                               bool encrypt_c5, bool fast_legacy_ack,
                               platform::cluster::Lmk lmk,

@@ -102,9 +102,8 @@ assert "/usr/lib/marauder/raw-hci-advertise-session apple-juice hci[0-9]*" in su
 assert "/run/lock/marauder-bluetooth" in postinst
 assert "raw_hci_attack_ui_test" in cmake
 
-# PR #43 uses 0.6.110 from the same 0.6.109 base; this branch is distinct.
-assert "VERSION 0.6.111" in cmake
-assert manifest["version"] == "0.6.111"
+# The package manifest must carry the same app version as CMake.
+assert f'VERSION {manifest["version"]}' in cmake
 assert '"Apple Juice"' in menu and "OpenBluetoothAppleJuice" in menu
 assert "RadioRequirement::None" in menu[menu.index('"Apple Juice"') - 350:menu.index('"Apple Juice"') + 250]
 

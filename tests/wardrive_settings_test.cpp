@@ -13,6 +13,7 @@ int main() {
     {
         model::BaseModel settings;
         assert(settings.wardrive_dwell_ms() == 650);
+        assert(!settings.wardrive_smart_weighting());
         assert(settings.wardrive_priority() == 0);
         assert(settings.wardrive_all_idle_adapters());
         assert(settings.wardrive_mode() == model::WardriveMode::Auto);
@@ -27,6 +28,7 @@ int main() {
         assert(stat(key_path.c_str(), &key_info) == 0 && (key_info.st_mode & 0777) == 0600);
         assert(settings.set_cluster_encryption(true));
         assert(settings.cycle_wardrive_dwell() && settings.wardrive_dwell_ms() == 300);
+        assert(settings.toggle_wardrive_smart_weighting() && settings.wardrive_smart_weighting());
         assert(settings.cycle_wardrive_priority() && settings.wardrive_priority() == 1);
         assert(settings.cycle_wardrive_adapters() && !settings.wardrive_all_idle_adapters());
         assert(settings.cycle_wardrive_mode() && settings.wardrive_mode() == model::WardriveMode::Local);
@@ -40,6 +42,8 @@ int main() {
     {
         model::BaseModel reopened;
         assert(reopened.wardrive_dwell_ms() == 300);
+        assert(reopened.wardrive_smart_weighting());
+        assert(reopened.toggle_wardrive_smart_weighting() && !reopened.wardrive_smart_weighting());
         assert(reopened.wardrive_priority() == 1);
         assert(!reopened.wardrive_all_idle_adapters());
         assert(reopened.wardrive_mode() == model::WardriveMode::Cluster);
