@@ -478,7 +478,8 @@ def test_main_privilege_and_restoration_order():
     order = []
 
     class OrderedLease:
-        def __init__(self, _stable):
+        def __init__(self, _stable, adapter=None):
+            assert adapter == "hci7"
             order.append("lease-acquire")
 
         def close(self):
