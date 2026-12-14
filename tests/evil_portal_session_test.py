@@ -418,6 +418,8 @@ try:
                     output = ("Station 02:00:00:00:00:01 (on wlan9)\n"
                               "\tsignal: -45 dBm\n"
                               "Station 02:00:00:00:00:02 (on wlan9)\n")
+                elif args[:4] == (module.IW, "dev", "wlan9", "link"):
+                    output = "Not connected."
                 else:
                     output = f"Interface wlan9\n\ttype {self.interface_type}\n"
             elif args[:3] == (module.NMCLI, "-g", "GENERAL.NM-MANAGED"):

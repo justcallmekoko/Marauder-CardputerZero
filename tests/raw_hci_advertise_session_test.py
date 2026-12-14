@@ -449,12 +449,22 @@ def test_mgmt_and_hci_packet_framing():
 
 def test_privilege_drop_order():
     calls = []
+    identity = {"uid": 0, "gid": 0}
     originals = {name: getattr(module.os, name) for name in
                  ("setgroups", "setgid", "setuid", "getuid", "geteuid", "getgid", "getegid")}
     module.os.setgroups = lambda groups: calls.append(("setgroups", groups))
-    module.os.setgid = lambda gid: calls.append(("setgid", gid))
-    module.os.setuid = lambda uid: calls.append(("setuid", uid))
-    module.os.getuid = module.os.geteuid = module.os.getgid = module.os.getegid = lambda: 65534
+    def setgid(gid):
+        calls.append(("setgid", gid))
+        identity["gid"] = gid
+
+    def setuid(uid):
+        calls.append(("setuid", uid))
+        identity["uid"] = uid
+
+    module.os.setgid = setgid
+    module.os.setuid = setuid
+    module.os.getuid = module.os.geteuid = lambda: identity["uid"]
+    module.os.getgid = module.os.getegid = lambda: identity["gid"]
     try:
         module.drop_privileges()
     finally:
