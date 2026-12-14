@@ -139,6 +139,13 @@ def change(device, enable):
         return
     if device.kind == "GPS":
         raise ValueError("GPS is session-local")
+    if device.kind == "WiFi" and not enable:
+        # A saved radio preference must never tear down the connection currently
+        # carrying the device's network access during startup restoration.
+        link = subprocess.run(["/usr/sbin/iw", "dev", device.name, "link"],
+                              capture_output=True, text=True, timeout=2)
+        if link.returncode != 0 or not link.stdout.startswith("Not connected."):
+            raise ValueError("Connected or unverified WiFi adapter")
     set_soft(device, not enable)
     if device.kind == "Bluetooth" and enable:
         set_power(device, True)
