@@ -3,6 +3,7 @@
 """Root helper for one bounded captive-portal session."""
 
 import dataclasses
+import ctypes
 import datetime
 import fcntl
 import hashlib
@@ -226,7 +227,7 @@ def validate_control_socket(expected_uid, input_fd=0, output_fd=1):
     try:
         if (control.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM or
                 control.getsockopt(socket.SOL_SOCKET, socket.SO_DOMAIN) != socket.AF_UNIX or
-                control.getsockname() not in ("", b"") or
+                control.getsockname() not in ("", b"", "/run/marauder-radio.sock", b"/run/marauder-radio.sock") or
                 control.getpeername() not in ("", b"")):
             raise ValueError("Unsafe portal control channel")
         peer_pid, peer_uid, _peer_gid = struct.unpack(
@@ -732,7 +733,7 @@ class BoundedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def drop_privileges(uid, gid):
-    """Permanently enter the sudo caller's identity before parsing HTTP."""
+    """Enter the requested identity and shed radio capabilities before parsing HTTP."""
     if os.geteuid() == 0:
         os.setgroups([])
         if hasattr(os, "setresgid"):
@@ -745,6 +746,17 @@ def drop_privileges(uid, gid):
             os.setuid(uid)
     if os.geteuid() != uid or os.getegid() != gid:
         raise OSError("Could not enter caller identity")
+    if os.environ.get("MARAUDER_RADIO_SERVICE") == "1":
+        libc = ctypes.CDLL(None, use_errno=True)
+        class Header(ctypes.Structure):
+            _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int)]
+        class Data(ctypes.Structure):
+            _fields_ = [("effective", ctypes.c_uint32), ("permitted", ctypes.c_uint32),
+                        ("inheritable", ctypes.c_uint32)]
+        empty = (Data * 2)()
+        if (libc.prctl(47, 4, 0, 0, 0) != 0 or
+                libc.capset(ctypes.byref(Header(0x20080522, 0)), ctypes.byref(empty)) != 0):
+            raise OSError("Could not drop portal capabilities")
 
 
 def _close_worker_fds(keep):
@@ -829,7 +841,7 @@ def http_worker_main(arguments):
 
 class Runtime:
     def __init__(self, config, uid, gid, home, html, credentials, runner=None,
-                 sys_net=Path("/sys/class/net"), http_address=None, run_root="/run"):
+                 sys_net=Path("/sys/class/net"), http_address=None, run_root=None):
         self.config = config
         self.uid = uid
         self.gid = gid
@@ -838,7 +850,7 @@ class Runtime:
         self.credentials = credentials
         self.runner = runner or CommandRunner()
         self.sys_net = Path(sys_net)
-        self.run_root = run_root
+        self.run_root = run_root or os.environ.get("RUNTIME_DIRECTORY", "/run")
         self.lock_fd = -1
         self.children = []
         self.http_pid = -1
@@ -896,20 +908,26 @@ class Runtime:
         if not match or match.group(1) not in ("managed", "monitor"):
             raise ValueError("Interface must be in managed or monitor mode")
         self.original_type = match.group(1)
+        if self._command(IW, "dev", self.config.interface, "link") != "Not connected.":
+            raise ValueError("Active WiFi connection")
         if socket.if_nametoindex(self.config.interface) != self.config.ifindex:
             raise ValueError("Interface identity changed")
 
     def _save_network_state(self):
-        managed = self._command(NMCLI, "-g", "GENERAL.NM-MANAGED", "dev", "show",
-                                self.config.interface).lower()
-        self.original_managed = managed == "yes"
-        autoconnect = self._command(NMCLI, "-g", "GENERAL.AUTOCONNECT", "dev", "show",
+        if os.environ.get("MARAUDER_RADIO_SERVICE") == "1":
+            self.original_managed = self.original_autoconnect = False
+            self.original_state = "10"  # The unprivileged client holds NetworkManager idle.
+        else:
+            managed = self._command(NMCLI, "-g", "GENERAL.NM-MANAGED", "dev", "show",
                                     self.config.interface).lower()
-        if autoconnect not in ("yes", "no"):
-            raise ValueError("Cannot snapshot NetworkManager state")
-        self.original_autoconnect = autoconnect == "yes"
-        self.original_state = self._command(NMCLI, "-g", "GENERAL.STATE", "dev", "show",
-                                            self.config.interface).split()[0]
+            self.original_managed = managed == "yes"
+            autoconnect = self._command(NMCLI, "-g", "GENERAL.AUTOCONNECT", "dev", "show",
+                                        self.config.interface).lower()
+            if autoconnect not in ("yes", "no"):
+                raise ValueError("Cannot snapshot NetworkManager state")
+            self.original_autoconnect = autoconnect == "yes"
+            self.original_state = self._command(NMCLI, "-g", "GENERAL.STATE", "dev", "show",
+                                                self.config.interface).split()[0]
         if self.original_state not in ("10", "20", "30"):
             raise ValueError("Interface is busy or connected")
         flags = int((self.sys_net / self.config.interface / "flags").read_text().strip(), 16)
@@ -1164,7 +1182,11 @@ class Runtime:
         # iOS can issue a one-shot probe immediately after DHCP and cache a
         # failed result, so make HTTP and DNS ready before the AP is joinable.
         self._start_http_worker()
-        self.children.append(self.runner.popen(DNSMASQ, "--no-daemon", "--conf-file=" + dnsmasq))
+        dnsmasq_args = [DNSMASQ, "--no-daemon", "--conf-file=" + dnsmasq]
+        if os.environ.get("MARAUDER_RADIO_SERVICE") == "1":
+            dnsmasq_args.append("--user=")
+            dnsmasq_args.append("--dhcp-leasefile=" + os.path.join(self.runtime_dir, "dnsmasq.leases"))
+        self.children.append(self.runner.popen(*dnsmasq_args))
         time.sleep(0.2)
         if self.children[-1].poll() is not None:
             raise ValueError("Captive DNS failed to start")
@@ -1305,7 +1327,8 @@ def run_session(config, uid, gid, home, html, credentials, runner=None):
                 if not line or line == b"STOP\n":
                     break
                 raise ValueError("Invalid portal control request")
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Portal session failure: {error}", file=sys.stderr)
         emit_status("ERROR", "Portal service stopped unexpectedly")
         result = 1
     finally:
@@ -1326,12 +1349,30 @@ def run_session(config, uid, gid, home, html, credentials, runner=None):
 def main():
     if len(sys.argv) > 1:
         return http_worker_main(sys.argv)
-    if os.geteuid() != 0 or len(sys.argv) != 1:
+    if len(sys.argv) != 1:
         emit_status("ERROR", "Portal permission required")
         return 1
     try:
         line = sys.stdin.buffer.readline(MAX_PROTOCOL_LINE + 1)
         config = parse_start_line(line)
+        if os.environ.get("MARAUDER_RADIO_SERVICE") == "1":
+            peer_uid = int(os.environ["MARAUDER_PEER_UID"])
+            validate_control_socket(peer_uid)
+            html_fd = int(os.environ["MARAUDER_HTML_FD"])
+            credentials_fd = int(os.environ["MARAUDER_CREDENTIALS_FD"])
+            html = bytearray()
+            while len(html) <= MAX_HTML_BYTES:
+                chunk = os.read(html_fd, min(65536, MAX_HTML_BYTES + 1 - len(html)))
+                if not chunk:
+                    break
+                html.extend(chunk)
+            os.close(html_fd)
+            if not html or len(html) > MAX_HTML_BYTES:
+                raise ValueError("Invalid portal HTML size")
+            with os.fdopen(credentials_fd, "a", encoding="utf-8", buffering=1) as credentials:
+                return run_session(config, os.geteuid(), os.getegid(), "", html, credentials)
+        if os.geteuid() != 0:
+            raise ValueError("Portal permission required")
         uid, gid, home = caller_identity()
         validate_control_socket(uid)
         html = open_portal_html(config.html_path, uid, home)

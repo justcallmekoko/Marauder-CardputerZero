@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+# The previous release owns a legacy privilege rule that its removal script cleans up.
+if [ "${1:-}" = upgrade ] && dpkg --compare-versions "${2:-0}" lt 0.6.117; then
+    echo "Remove the old Marauder package before installing this release; user data is retained." >&2
+    exit 1
+fi

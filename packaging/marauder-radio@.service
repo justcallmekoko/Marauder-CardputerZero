@@ -1,0 +1,14 @@
+[Unit]
+Description=Marauder radio session
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/marauder/radio-service
+StandardInput=socket
+StandardOutput=inherit
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+UMask=0077
+RuntimeDirectory=marauder-radio-%i

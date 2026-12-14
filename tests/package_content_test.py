@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Validate raw-HCI package payload and maintainer scripts without host mutation."""
+"""Validate radio-service package payload and maintainer scripts without host mutation."""
 from pathlib import Path
 import argparse
 import os
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -24,33 +23,15 @@ def run_script(script, action, staged, check=True):
         capture_output=True, check=check)
 
 
-def smoke_scripts(postinst, postrm, sudoers):
+def smoke_scripts(preinst, postinst, postrm):
     with tempfile.TemporaryDirectory() as raw:
         staged = Path(raw)
-        packaged_rule = staged / "usr/share/marauder_cardputerzero/marauder-monitor.sudoers"
-        packaged_rule.parent.mkdir(parents=True)
-        shutil.copyfile(sudoers, packaged_rule)
-        (staged / "etc/sudoers.d").mkdir(parents=True)
-
+        assert run_script(preinst, "install", staged).returncode == 0
+        result = subprocess.run(["/bin/sh", str(preinst), "upgrade", "0.6.116-rev1"],
+                                text=True, capture_output=True)
+        assert result.returncode != 0 and "Remove the old Marauder" in result.stderr
         run_script(postinst, "configure", staged)
-        lock_dir = staged / "run/lock/marauder-bluetooth"
-        installed_rule = staged / "etc/sudoers.d/marauder-monitor"
-        assert lock_dir.is_dir() and mode(lock_dir) == 0o755
-        assert installed_rule.read_text() == sudoers.read_text()
-        assert mode(installed_rule) == 0o440
-        subprocess.run(["/usr/sbin/visudo", "-cf", str(installed_rule)], check=True,
-                       stdout=subprocess.DEVNULL)
-
         run_script(postrm, "remove", staged)
-        assert not installed_rule.exists()
-        assert not lock_dir.exists()
-
-        installed_rule.write_text("unrelated local policy\n")
-        result = run_script(postinst, "configure", staged, check=False)
-        assert result.returncode != 0
-        assert installed_rule.read_text() == "unrelated local policy\n"
-        run_script(postrm, "purge", staged)
-        assert installed_rule.read_text() == "unrelated local policy\n"
 
 
 def validate_package(package):
@@ -67,18 +48,22 @@ def validate_package(package):
         assert helper.read_bytes() == (
             ROOT / "src/platform/helpers/raw-hci-advertise-session").read_bytes()
 
-        sudoers = payload / "usr/share/marauder_cardputerzero/marauder-monitor.sudoers"
-        assert sudoers.is_file() and not sudoers.is_symlink() and mode(sudoers) == 0o644
-        assert sudoers.read_bytes() == (ROOT / "packaging/marauder-monitor.sudoers").read_bytes()
-        subprocess.run(["/usr/sbin/visudo", "-cf", str(sudoers)], check=True,
-                       stdout=subprocess.DEVNULL)
+        for name in ("radio-client", "radio-service"):
+            candidate = payload / "usr/lib/marauder" / name
+            assert candidate.is_file() and not candidate.is_symlink() and mode(candidate) == 0o755
+            assert candidate.read_bytes() == (ROOT / "src/platform/helpers" / name).read_bytes()
+        for name in ("marauder-radio.socket", "marauder-radio@.service"):
+            candidate = payload / "usr/lib/systemd/system" / name
+            assert candidate.is_file() and not candidate.is_symlink()
+            assert candidate.read_bytes() == (ROOT / "packaging" / name).read_bytes()
+        assert not list(payload.rglob("*.sudoers"))
 
-        postinst, postrm = control / "postinst", control / "postrm"
-        for script in (postinst, postrm):
+        preinst, postinst, postrm = (control / name for name in ("preinst", "postinst", "postrm"))
+        for script in (preinst, postinst, postrm):
             assert script.is_file() and not script.is_symlink() and mode(script) == 0o755
             assert script.read_bytes() == (ROOT / "packaging" / script.name).read_bytes()
             subprocess.run(["/bin/sh", "-n", str(script)], check=True)
-        smoke_scripts(postinst, postrm, sudoers)
+        smoke_scripts(preinst, postinst, postrm)
 
 
 def main():
@@ -89,10 +74,10 @@ def main():
     if args.package:
         validate_package(args.package.resolve())
     else:
-        postinst, postrm = ROOT / "packaging/postinst", ROOT / "packaging/postrm"
-        for script in (postinst, postrm):
+        preinst, postinst, postrm = (ROOT / "packaging" / name for name in ("preinst", "postinst", "postrm"))
+        for script in (preinst, postinst, postrm):
             subprocess.run(["/bin/sh", "-n", str(script)], check=True)
-        smoke_scripts(postinst, postrm, ROOT / "packaging/marauder-monitor.sudoers")
+        smoke_scripts(preinst, postinst, postrm)
     print("Package payload and staged maintainer-script contracts passed")
 
 

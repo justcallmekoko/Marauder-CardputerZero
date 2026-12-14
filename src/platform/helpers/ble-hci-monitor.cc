@@ -94,7 +94,8 @@ int main(int argc, char** argv) {
         close(monitor);
         return 3;
     }
-    if (setgroups(0, nullptr) != 0 || setgid(65534) != 0 || setuid(65534) != 0) {
+    if (geteuid() == 0 &&
+        (setgroups(0, nullptr) != 0 || setgid(65534) != 0 || setuid(65534) != 0)) {
         close(monitor);
         return 3;
     }
