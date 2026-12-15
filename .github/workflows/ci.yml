@@ -159,4 +159,10 @@ jobs:
           package="dist/Marauder_${version}_rev1_arm64.deb"
           test -s "$package"
           sha256sum -c "$package.sha256"
-          gh release create "$GITHUB_REF_NAME" "$package" "$package.sha256" --generate-notes --verify-tag
+          # Keep a stable asset name so the documented one-line installer follows the latest release.
+          cp "$package" dist/Marauder_arm64.deb
+          (cd dist && sha256sum Marauder_arm64.deb > Marauder_arm64.deb.sha256)
+          gh release create "$GITHUB_REF_NAME" \
+            "$package" "$package.sha256" \
+            dist/Marauder_arm64.deb dist/Marauder_arm64.deb.sha256 \
+            --generate-notes --verify-tag

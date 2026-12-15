@@ -46,15 +46,15 @@ A populated AP, station, probe-request, Pineapple, Bluetooth-device, or Remote I
 
 ## Install and update
 
-Download the ARM64 `.deb` and adjacent `.sha256` file from the [latest GitHub release](https://github.com/justcallmekoko/Marauder-CardputerZero/releases/latest). Compare the package's SHA-256 digest with the checksum file, then copy the `.deb` to the Cardputer Zero by USB or SSH. From the directory containing the package on the Cardputer, run:
+On the Cardputer Zero, run this one line to download the latest ARM64 package, verify its checksum, and install it with its dependencies:
 
 ```sh
-sudo apt install ./Marauder_*_arm64.deb
+curl -fL -o Marauder_arm64.deb https://github.com/justcallmekoko/Marauder-CardputerZero/releases/latest/download/Marauder_arm64.deb && curl -fL -o Marauder_arm64.deb.sha256 https://github.com/justcallmekoko/Marauder-CardputerZero/releases/latest/download/Marauder_arm64.deb.sha256 && sha256sum -c Marauder_arm64.deb.sha256 && sudo apt install -y ./Marauder_arm64.deb
 ```
 
-Open **APPLaunch → Marauder**. The package declares its runtime dependencies so `apt` can install any that are missing. Development builds remain available as short-lived **arm64-package** artifacts from [GitHub Actions](https://github.com/justcallmekoko/Marauder-CardputerZero/actions/workflows/ci.yml). Once Marauder is listed in the CardputerZero AppStore, that Store is another install and update option.
+Open **APPLaunch → Marauder**. The files download to the current directory and can be removed after installation. The versioned `.deb` and checksum remain available on the [release page](https://github.com/justcallmekoko/Marauder-CardputerZero/releases/latest) for manual transfers. Development builds remain available as short-lived **arm64-package** artifacts from [GitHub Actions](https://github.com/justcallmekoko/Marauder-CardputerZero/actions/workflows/ci.yml). Once Marauder is listed in the CardputerZero AppStore, that Store is another install and update option.
 
-If you manually installed Marauder version 0.6.116 or older, run `sudo apt remove marauder` before installing the AppStore version. The older package removes its own legacy radio permission rule when removed. Captures and settings in your home directory remain available. Versions 0.6.117 and newer can upgrade directly.
+If you manually installed Marauder version 0.6.116 or older, run `sudo apt remove marauder` before using the one-liner or installing from the AppStore. The older package removes its own legacy radio permission rule when removed. Captures and settings in your home directory remain available. Versions 0.6.117 and newer can upgrade directly.
 
 Open **Device → App Updates** to compare the installed version with the approved AppStore listing. When an update is available, exit Marauder, open AppStore, refresh its catalog, and update Marauder there. The screen can show release notes when they are available, or indicate that a GitHub release is still awaiting AppStore approval. Press `D` to check again. Marauder does not install packages itself. User settings, captures, GPS logs, and maps in the home directory are outside the application package. See the [installation guide](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki/Install-and-Update) for details.
 
