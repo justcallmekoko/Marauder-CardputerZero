@@ -1,7 +1,32 @@
 #!/bin/sh
 set -eu
 
-if [ "${1:-}" = configure ] && [ -z "${DPKG_ROOT:-}" ]; then
-    systemctl daemon-reload
-    systemctl enable --now marauder-radio.socket
+if [ "${1:-}" = configure ]; then
+    root=${DPKG_ROOT:-}
+    case "$root" in ""|/*) ;; *) echo "Invalid DPKG_ROOT" >&2; exit 1;; esac
+
+    # Older packages install this rule outside dpkg's payload. Their postrm
+    # removes it on uninstall, but not on upgrade. Remove only byte-for-byte
+    # known Marauder versions; leave an unrelated file alone.
+    legacy=$root/etc/sudoers.d/marauder-monitor
+    if [ -L "$legacy" ]; then
+        echo "Refusing symlink at legacy sudo rule: $legacy" >&2
+        exit 1
+    fi
+    if [ -f "$legacy" ] && grep -Fqx '# Managed by the marauder package; removed on package removal.' "$legacy"; then
+        checksum=$(sha256sum "$legacy" | cut -d ' ' -f1)
+        case "$checksum" in
+            faa06da1c353a25d9d59645ac8e6b137e1a9dc1ca9bf566fbbcaa2bf39734f8b|3703ca41a28ec09f99713764c946cbbf658bd87ede4b5ed79eff5fe4ab118b00|4c13e757f9c6dd42100410119803f3d7f1d48dde1540e9f1315c479ad69f35aa|06832647e9d16ff3f2583d125c5e2eb9e7f4fcbd49da9b41bb45874ccbf6ead2|0e5fc16272c1ec41240bc15154fe4b6f38180ca4f40926be2e118d6a95f60ab3)
+                rm -f "$legacy" ;;
+            *)
+                echo "Legacy Marauder sudo rule was modified; review $legacy before upgrading." >&2
+                exit 1 ;;
+        esac
+    fi
+    rmdir "$root/run/lock/marauder-bluetooth" 2>/dev/null || true
+
+    if [ -z "$root" ]; then
+        systemctl daemon-reload
+        systemctl enable --now marauder-radio.socket
+    fi
 fi
