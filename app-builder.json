@@ -2,7 +2,7 @@
   "app_name": "Marauder",
   "package_name": "marauder",
   "bin_name": "marauder_cardputerzero",
-  "version": "0.6.116",
+  "version": "0.6.121",
   "description": "Marauder system and radio toolkit for Cardputer Zero",
   "store": {
     "summary": "Wi-Fi, Bluetooth, GPS, and wardriving tools for Cardputer Zero",
@@ -33,7 +33,7 @@
       "imu": false,
       "network": true,
       "additional_hardware": true,
-      "background_service": false,
+      "background_service": true,
       "external_display": false
     }
   }

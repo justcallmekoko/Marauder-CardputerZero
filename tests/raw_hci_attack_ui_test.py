@@ -16,8 +16,8 @@ radio = (ROOT / "src/platform/radio_power.cpp").read_text()
 helper = (ROOT / "src/platform/helpers/raw-hci-advertise-session").read_text()
 cmake = (ROOT / "CMakeLists.txt").read_text()
 package = (ROOT / "cmake/cm0-package.cmake").read_text()
-sudoers = (ROOT / "packaging/marauder-monitor.sudoers").read_text()
-postinst = (ROOT / "packaging/postinst").read_text()
+service = (ROOT / "src/platform/helpers/radio-service").read_text()
+unit = (ROOT / "packaging/marauder-radio@.service").read_text()
 manifest = json.loads((ROOT / "app-builder.json").read_text())
 
 show = vm[vm.index("void BaseViewModel::show_bluetooth_apple_juice_page()"):
@@ -102,11 +102,11 @@ assert "BluetoothAdapterLease adapter_lease_" in raw_header
 assert radio.count("adapter_lease_.acquire(stable_id)") >= 2
 assert "adapter_lease_.acquire(stable_id)" in raw
 
-# Runtime install path, command shape, lock directory, and sudo policy agree.
+# Runtime install path, command shape, and bounded service permissions agree.
 assert "src/platform/helpers/raw-hci-advertise-session" in package
-assert 'char helper[] = "/usr/lib/marauder/raw-hci-advertise-session"' in raw
-assert "/usr/lib/marauder/raw-hci-advertise-session apple-juice hci[0-9]*" in sudoers
-assert "/run/lock/marauder-bluetooth" in postinst
+assert 'char client[] = "/usr/lib/marauder/radio-client"' in raw
+assert '"raw-hci": ("raw-hci-advertise-session", 7)' in service
+assert "DynamicUser=yes" in unit and "CAP_NET_RAW" in unit
 assert "raw_hci_attack_ui_test" in cmake
 
 # The package manifest must carry the same app version as CMake.

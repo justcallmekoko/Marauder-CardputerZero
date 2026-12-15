@@ -1,9 +1,10 @@
-"""Release metadata validation for the privileged updater."""
+"""AppStore-only update notification behavior."""
+
+import contextlib
 import importlib.machinery
 import importlib.util
 import io
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -15,52 +16,54 @@ loader.exec_module(updater)
 
 
 class UpdaterTest(unittest.TestCase):
-    def test_version_comparison(self):
-        self.assertLess(updater.version("0.6.86"), updater.version("v0.6.87"))
+    def test_version_comparison_includes_package_revision(self):
+        self.assertLess(updater.version("0.6.119-rev1"), updater.version("v0.6.120"))
+        self.assertLess(updater.version("0.6.120-1"), updater.version("0.6.120-rev2"))
         with self.assertRaises(ValueError):
-            updater.version("0.6.87;rm -rf /")
+            updater.version("0.6.120;rm -rf /")
 
-    def test_rejects_unverified_release(self):
-        release = {
-            "tag_name": "v0.6.87",
-            "assets": [{"name": "Marauder_0.6.87_rev1_arm64.deb", "size": 100,
-                        "digest": "", "browser_download_url": "https://example.org/file"}],
-        }
-        class Response:
-            def __enter__(self): return self
-            def __exit__(self, *_): return None
-            def read(self, *_): return __import__("json").dumps(release).encode()
-        with patch.object(updater.urllib.request, "urlopen", return_value=Response()):
-            with self.assertRaisesRegex(ValueError, "digest"):
-                updater.latest()
+    def test_store_entry_must_match_marauder_and_be_approved(self):
+        catalog = {"apps": [
+            {"package": "other", "version": "9.0.0"},
+            {"package": "marauder", "version": "0.6.121", "review_status": "pending"},
+            {"download": {"package": "marauder"}, "version": "0.6.120-rev1",
+             "review_status": "approved"},
+        ]}
+        self.assertEqual(updater.store_version(catalog), "0.6.120-rev1")
+        self.assertIsNone(updater.store_version({"apps": catalog["apps"][:2]}))
 
-    def test_matching_release(self):
-        release = {
-            "tag_name": "v0.6.87", "body": "Improved updates",
-            "assets": [{"name": "Marauder_0.6.87_rev1_arm64.deb", "size": 100,
-                        "digest": "sha256:" + "a" * 64,
-                        "browser_download_url": "https://github.com/justcallmekoko/Marauder-CardputerZero/releases/download/v0.6.87/Marauder_0.6.87_rev1_arm64.deb"}],
-        }
-        class Response:
-            def __enter__(self): return self
-            def __exit__(self, *_): return None
-            def read(self, *_): return __import__("json").dumps(release).encode()
-        with patch.object(updater.urllib.request, "urlopen", return_value=Response()):
-            self.assertEqual(updater.latest()[1], "v0.6.87")
+    def check_output(self, current, catalog, release=None):
+        output = io.StringIO()
+        with patch.object(updater, "installed_version", return_value=current), \
+             patch.object(updater, "fetch_json", return_value=catalog), \
+             patch.object(updater, "latest_release", return_value=release), \
+             contextlib.redirect_stdout(output):
+            updater.check()
+        return output.getvalue()
 
-    def test_bad_download_never_reaches_package_manager(self):
-        release = ((0, 6, 87), "v0.6.87",
-                   {"browser_download_url": "https://github.com/justcallmekoko/Marauder-CardputerZero/releases/download/v0.6.87/Marauder_0.6.87_rev1_arm64.deb",
-                    "size": 3}, "0" * 64, "notes")
-        original_tempdir = tempfile.TemporaryDirectory
-        with patch.object(updater.os, "geteuid", return_value=0, create=True), \
-             patch.object(updater, "installed_version", return_value="0.6.86"), \
-             patch.object(updater, "latest", return_value=release), \
-             patch.object(updater.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")), \
-             patch.object(updater.tempfile, "TemporaryDirectory", side_effect=lambda **_: original_tempdir()), \
-             patch.object(updater.subprocess, "run", side_effect=AssertionError("apt must not run")):
-            with self.assertRaisesRegex(ValueError, "checksum"):
-                updater.install()
+    def test_newer_store_version_directs_user_to_appstore(self):
+        result = self.check_output("0.6.119-rev1", {"apps": [
+            {"package": "marauder", "version": "0.6.120-rev1"}]},
+            ("v0.6.120", "Improved update check"))
+        self.assertIn("STATE available", result)
+        self.assertIn("Open AppStore", result)
+        self.assertIn("NOTE Improved update check", result)
+        self.assertNotIn("install", result.lower())
+
+    def test_github_only_release_is_not_advertised_as_installable(self):
+        result = self.check_output("0.6.119-rev1", {"apps": [
+            {"package": "marauder", "version": "0.6.119-rev1"}]},
+            ("v0.6.120", "Awaiting review"))
+        self.assertIn("STATE pending", result)
+        self.assertIn("awaits AppStore approval", result)
+
+    def test_current_and_unlisted(self):
+        self.assertIn("STATE current", self.check_output("0.6.120-rev1", {"apps": [
+            {"package": "marauder", "version": "0.6.120-rev1"}]}))
+        self.assertIn("STATE unavailable", self.check_output("0.6.120-rev1", {"apps": []}))
+
+    def test_check_rejects_unknown_command(self):
+        self.assertNotIn("install", updater.__dict__)
 
 
 if __name__ == "__main__":

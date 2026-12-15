@@ -106,15 +106,15 @@ std::string MonitorSession::start(MonitorIdentity identity) {
     if (!err) {
         err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
-        char sudo[] = "/usr/bin/sudo", noninteractive[] = "-n", helper[] = "/usr/lib/marauder/monitor-session";
+        char client[] = "/usr/lib/marauder/radio-client", operation[] = "monitor";
         std::string mac = identity.permanent_mac.empty() ? "-" : identity.permanent_mac;
         std::string device = identity.device_path.empty() ? "-" : identity.device_path;
         std::string recovery = identity.recovery_only ? "1" : "0";
-        char* args[] = {sudo, noninteractive, helper, const_cast<char*>(name.c_str()),
+        char* args[] = {client, operation, const_cast<char*>(name.c_str()),
                         const_cast<char*>(identity.ifindex.c_str()), const_cast<char*>(mac.c_str()),
                         const_cast<char*>(device.c_str()), const_cast<char*>(identity.phy_path.c_str()),
                         const_cast<char*>(recovery.c_str()), nullptr};
-        if (!err) err = posix_spawn(&child_, sudo, &actions, nullptr, args, environ);
+        if (!err) err = posix_spawn(&child_, client, &actions, nullptr, args, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
     close(ends[1]);
@@ -1147,9 +1147,9 @@ bool BluetoothHciSession::start(const std::string& adapter) {
     if (!err) {
         err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
-        char sudo[] = "/usr/bin/sudo", no_prompt[] = "-n", helper[] = "/usr/lib/marauder/ble-hci-monitor";
-        char* args[] = {sudo, no_prompt, helper, const_cast<char*>(adapter.c_str()), nullptr};
-        if (!err) err = posix_spawn(&child_, sudo, &actions, nullptr, args, environ);
+        char client[] = "/usr/lib/marauder/radio-client", operation[] = "ble-monitor";
+        char* args[] = {client, operation, const_cast<char*>(adapter.c_str()), nullptr};
+        if (!err) err = posix_spawn(&child_, client, &actions, nullptr, args, environ);
         posix_spawn_file_actions_destroy(&actions);
     }
     close(ends[1]);

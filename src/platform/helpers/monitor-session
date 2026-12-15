@@ -251,9 +251,13 @@ def transmit_deauth(name, bssid, target, rounds):
     return sent
 
 def run(*args):
-    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
-                            text=True, env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin"},
-                            timeout=5, check=True)
+    try:
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin"},
+                                timeout=5, check=True)
+    except subprocess.CalledProcessError as error:
+        print(f"Radio command failed: {args[0]}: {error.stderr.strip()}", file=sys.stderr)
+        raise
     return result.stdout.strip()
 
 def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, recovery_only):
@@ -303,7 +307,8 @@ def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, r
                     raise ValueError("Radio already in use")
         if run(IW, "dev", name, "link") != "Not connected.":
             raise ValueError("Active WiFi connection")
-        state = run(NM, "-g", "GENERAL.STATE", "dev", "show", name).split()[0]
+        state = ("10" if os.environ.get("MARAUDER_RADIO_SERVICE") == "1" else
+                 run(NM, "-g", "GENERAL.STATE", "dev", "show", name).split()[0])
         if state not in ("10", "30"):
             raise ValueError("Adapter busy or unavailable")
         managed = change_mode and state == "30"
@@ -461,7 +466,7 @@ def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, r
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 7 or os.geteuid() != 0:
+        if len(sys.argv) != 7:
             raise ValueError("Monitor permission required")
         lease(*sys.argv[1:])
     except (OSError, ValueError, subprocess.SubprocessError) as err:

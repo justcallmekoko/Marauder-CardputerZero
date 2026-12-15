@@ -12,5 +12,4 @@ struct Result {
     std::vector<std::string> notes;
 };
 Result check();
-Result install();
 }

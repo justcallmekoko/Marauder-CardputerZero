@@ -25,8 +25,8 @@ struct Config {
 
 struct Paths {
     std::filesystem::path sudo{"/usr/bin/sudo"};
-    std::filesystem::path helper{"/usr/lib/marauder/evil-portal-session"};
-    bool use_sudo{true};
+    std::filesystem::path helper{"/usr/lib/marauder/radio-client"};
+    bool use_sudo{false};
 };
 
 enum class State { Stopped, Starting, Running, Stopping, Error };

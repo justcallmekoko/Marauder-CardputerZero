@@ -623,10 +623,8 @@ public:
     void toggle_system_info_details();
     void show_updates_page();
     void check_updates();
-    void select_update();
     void move_update_notes(int direction);
     bool update_busy() const { return update_job_.valid(); }
-    bool update_confirming() const { return update_confirm_; }
     const platform::update::Result& update_result() const { return update_result_; }
     std::string update_notes_window() const;
     lv_subject_t* update_subject() { return update_generation_.native(); }
@@ -1138,8 +1136,6 @@ private:
     std::future<platform::update::Result> update_job_;
     reactive::IntSubject update_generation_{0};
     std::size_t update_note_offset_{};
-    bool update_confirm_{};
-    bool update_installing_{};
     platform::diagnostics::Snapshot diagnostics_snapshot_;
     std::vector<platform::wireless::AdapterInfo> adapters_;
     std::string adapter_error_;

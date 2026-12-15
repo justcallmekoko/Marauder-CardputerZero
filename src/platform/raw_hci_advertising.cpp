@@ -206,15 +206,14 @@ bool BluetoothRawHciSession::start_apple_juice(
     int error = posix_spawn_file_actions_init(&actions);
     if (!error) error = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
     if (!error) error = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
-    char sudo[] = "/usr/bin/sudo";
-    char no_prompt[] = "-n";
-    char helper[] = "/usr/lib/marauder/raw-hci-advertise-session";
+    char client[] = "/usr/lib/marauder/radio-client";
+    char operation[] = "raw-hci";
     char profile[] = "apple-juice";
-    char* arguments[] = {sudo, no_prompt, helper, profile, const_cast<char*>(adapter.c_str()),
+    char* arguments[] = {client, operation, profile, const_cast<char*>(adapter.c_str()),
         const_cast<char*>(stable_id.c_str()), const_cast<char*>(seed_text.c_str()),
         const_cast<char*>(seconds_text.c_str()), const_cast<char*>(rotations_text.c_str()),
         const_cast<char*>(interval_text.c_str()), nullptr};
-    if (!error) error = posix_spawn(&child_, sudo, &actions, nullptr, arguments, environ);
+    if (!error) error = posix_spawn(&child_, client, &actions, nullptr, arguments, environ);
     posix_spawn_file_actions_destroy(&actions);
     close(ends[1]);
     if (error) { close(ends[0]); child_ = -1; adapter_lease_.release(); return false; }

@@ -96,7 +96,7 @@ int main() {
     {
         std::ofstream output(helper);
         output << "#!/bin/sh\n"
-                  "[ \"$#\" -eq 0 ] || exit 90\n"
+                  "[ \"$#\" -eq 1 ] && [ \"$1\" = portal ] || exit 90\n"
                   "IFS= read -r request || exit 91\n"
                   "case \"$request\" in START*) ;; *) exit 92 ;; esac\n"
                   "printf 'STATUS\\tRUNNING\\t52756e6e696e67\\n'\n"

@@ -290,7 +290,7 @@ bool Session::start(const Config& config, std::string& error) {
             ::execl(paths_.sudo.c_str(), paths_.sudo.c_str(), "-n", "--",
                     paths_.helper.c_str(), static_cast<char*>(nullptr));
         else
-            ::execl(paths_.helper.c_str(), paths_.helper.c_str(), static_cast<char*>(nullptr));
+            ::execl(paths_.helper.c_str(), paths_.helper.c_str(), "portal", static_cast<char*>(nullptr));
         _exit(127);
     }
     ::setpgid(pid, pid);

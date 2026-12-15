@@ -132,6 +132,17 @@ def bluetooth_power(name):
                              "/org/bluez/"+name,"org.bluez.Adapter1","Powered"],capture_output=True,text=True)
     return {"b true":"On","b false":"Off"}.get(result.stdout.strip(),"Unknown")
 
+def wifi_link_in_use():
+    for node in (SYS / "net").glob("*"):
+        if not ((node / "wireless").exists() or (node / "phy80211").exists()):
+            continue
+        link = subprocess.run(["/usr/sbin/iw", "dev", node.name, "link"],
+                              capture_output=True, text=True, timeout=2)
+        if link.returncode != 0 or not link.stdout.startswith("Not connected."):
+            return True
+    return False
+
+
 def change(device, enable):
     if device.state not in ("On","Off") or not device.switch:
         raise ValueError("Device unavailable")
@@ -139,6 +150,9 @@ def change(device, enable):
         return
     if device.kind == "GPS":
         raise ValueError("GPS is session-local")
+    if device.kind == "WiFi" and not enable and wifi_link_in_use():
+        # Blocking one PHY can make NetworkManager turn off Wi-Fi globally.
+        raise ValueError("An active or unverified WiFi link is in use")
     set_soft(device, not enable)
     if device.kind == "Bluetooth" and enable:
         set_power(device, True)

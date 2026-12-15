@@ -1,14 +1,7 @@
 #!/bin/sh
 set -eu
 
-case "${1:-}" in
-    remove|purge)
-        root=${DPKG_ROOT:-}
-        case "$root" in ""|/*) ;; *) echo "Invalid DPKG_ROOT" >&2; exit 1;; esac
-        target=$root/etc/sudoers.d/marauder-monitor
-        if [ -f "$target" ] && grep -Fqx '# Managed by the marauder package; removed on package removal.' "$target"; then
-            rm -f "$target"
-        fi
-        rmdir "$root/run/lock/marauder-bluetooth" 2>/dev/null || true
-        ;;
-esac
+if [ "${1:-}" = remove ] && [ -z "${DPKG_ROOT:-}" ]; then
+    systemctl disable --now marauder-radio.socket || true
+    systemctl daemon-reload
+fi

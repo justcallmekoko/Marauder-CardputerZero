@@ -30,7 +30,7 @@ if(APP_INSTALL_SYSTEMD_SERVICE)
     )
 endif()
 
-install(PROGRAMS src/platform/helpers/radio-inventory src/platform/helpers/gps-session src/platform/helpers/monitor-session src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/raw-hci-advertise-session src/platform/helpers/bluetooth-findmy-sound src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session DESTINATION lib/marauder)
+install(PROGRAMS src/platform/helpers/radio-inventory src/platform/helpers/gps-session src/platform/helpers/monitor-session src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/raw-hci-advertise-session src/platform/helpers/bluetooth-findmy-sound src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session src/platform/helpers/radio-client src/platform/helpers/radio-service DESTINATION lib/marauder)
 if(TARGET marauder_ble_hci_monitor)
     install(TARGETS marauder_ble_hci_monitor RUNTIME DESTINATION lib/marauder)
 endif()
@@ -55,9 +55,9 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/jcmk-marauder-icon-v2.p
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/share/images"
     RENAME "marauder-icon-v2.png"
 )
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/marauder-monitor.sudoers"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/${APP_NAME}"
-)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/marauder-radio.socket"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/marauder-radio@.service"
+    DESTINATION "lib/systemd/system")
 
 install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/applications"
@@ -112,6 +112,6 @@ set(CPACK_DEBIAN_PACKAGE_DEPENDS "${APP_DEBIAN_DEPENDS}")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
 set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION TRUE)
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
-    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postinst;${CMAKE_CURRENT_SOURCE_DIR}/packaging/postrm")
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/preinst;${CMAKE_CURRENT_SOURCE_DIR}/packaging/postinst;${CMAKE_CURRENT_SOURCE_DIR}/packaging/postrm")
 
 include(CPack)
