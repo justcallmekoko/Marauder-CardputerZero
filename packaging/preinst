@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
-# The old package keeps its sudoers file during an upgrade. The new postinst
-# removes verified Marauder-owned versions after the new payload is unpacked.
-exit 0
+# Versions before the radio broker leave a privileged rule behind on upgrade.
+# Their own postrm removes it on package removal. Require that removal before
+# installing this Store-compatible package; home-directory data is retained.
+if [ "${1:-}" = upgrade ] && dpkg --compare-versions "${2:-0}" lt 0.6.117; then
+    echo "Remove the old Marauder package, then install Marauder from AppStore. Your data is retained." >&2
+    exit 1
+fi
