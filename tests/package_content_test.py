@@ -4,6 +4,7 @@
 from pathlib import Path
 import argparse
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -31,38 +32,24 @@ def smoke_scripts(preinst, postinst, postrm):
         environment["DPKG_ROOT"] = str(staged)
         result = subprocess.run(["/bin/sh", str(preinst), "upgrade", "0.6.116-rev1"],
                                 env=environment, text=True, capture_output=True)
+        assert result.returncode != 0 and "Remove the old Marauder" in result.stderr
+        result = subprocess.run(["/bin/sh", str(preinst), "upgrade", "0.6.117-rev1"],
+                                env=environment, text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
-
-        target = staged / "etc/sudoers.d/marauder-monitor"
-        target.parent.mkdir(parents=True)
-        lines = ["# Managed by the marauder package; removed on package removal.",
-                 "%sudo ALL=(root) NOPASSWD: /usr/lib/marauder/monitor-session",
-                 "%sudo ALL=(root) NOPASSWD: /usr/lib/marauder/ble-hci-monitor",
-                 "%sudo ALL=(root) NOPASSWD: /usr/lib/marauder/app-updater install",
-                 '%sudo ALL=(root) NOPASSWD: /usr/lib/marauder/evil-portal-session ""']
-        for count in range(2, 6):
-            # All historical managed rules before the raw-HCI addition.
-            target.write_bytes(("\n".join(lines[:count]) + "\n").encode())
-            run_script(postinst, "configure", staged)
-            assert not target.exists()
-        raw_hci = "%sudo ALL=(root) NOPASSWD: /usr/lib/marauder/raw-hci-advertise-session apple-juice hci[0-9]* [0-9a-f]* [0-9]* [0-9]* [0-9]* [0-9]*"
-        target.write_bytes(("\n".join(lines[:3] + [raw_hci] + lines[3:]) + "\n").encode())
         run_script(postinst, "configure", staged)
-        assert not target.exists()
-
-        target.write_bytes(("\n".join(lines) + "\n# unexpected edit\n").encode())
-        result = run_script(postinst, "configure", staged, check=False)
-        assert result.returncode != 0 and "was modified" in result.stderr
-        assert target.exists()
-        target.write_text("# unrelated local rule\n")
-        run_script(postinst, "configure", staged)
-        assert target.exists()
-        target.unlink()
-        target.symlink_to(staged / "other-sudo-rule")
-        result = run_script(postinst, "configure", staged, check=False)
-        assert result.returncode != 0 and "symlink" in result.stderr
-        target.unlink()
         run_script(postrm, "remove", staged)
+
+
+STORE_SCRIPT_PATTERN = re.compile(
+    r"rm\s+(-[a-zA-Z]+\s+)*/(\s|$|bin|etc|usr|var|home|boot|lib)"
+    r"|(curl|wget)[^|]*\|\s*(ba)?sh|mkfs|/etc/(passwd|shadow|sudoers)"
+    r"|dd\s+[^|]*of=/dev")
+
+
+def check_store_scripts(*scripts):
+    # Mirrors the Store's dangerous-pattern gate in validate-package-pr.sh.
+    for script in scripts:
+        assert not STORE_SCRIPT_PATTERN.search(script.read_text()), script
 
 
 def validate_package(package):
@@ -94,6 +81,7 @@ def validate_package(package):
             assert script.is_file() and not script.is_symlink() and mode(script) == 0o755
             assert script.read_bytes() == (ROOT / "packaging" / script.name).read_bytes()
             subprocess.run(["/bin/sh", "-n", str(script)], check=True)
+        check_store_scripts(preinst, postinst, postrm)
         smoke_scripts(preinst, postinst, postrm)
 
 
@@ -108,6 +96,7 @@ def main():
         preinst, postinst, postrm = (ROOT / "packaging" / name for name in ("preinst", "postinst", "postrm"))
         for script in (preinst, postinst, postrm):
             subprocess.run(["/bin/sh", "-n", str(script)], check=True)
+        check_store_scripts(preinst, postinst, postrm)
         smoke_scripts(preinst, postinst, postrm)
     print("Package payload and staged maintainer-script contracts passed")
 

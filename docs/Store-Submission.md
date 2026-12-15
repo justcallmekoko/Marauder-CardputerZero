@@ -9,6 +9,8 @@ This is the maintainer path for the [CardputerZero AppStore](https://github.com/
 3. Check the package with `dpkg-deb -f <package>.deb` and `dpkg-deb -c <package>.deb`. The control fields must name package `marauder`, architecture `arm64`, the owner maintainer, and its runtime dependencies. The file list must include `/usr/bin/marauder_cardputerzero`, the APPLaunch desktop entry and icon, assets, helpers, the socket-activated radio service, and notices. Confirm the radio service starts only on a local app request and stops when idle.
 4. Install this exact file on a Cardputer Zero. Check APPLaunch startup, radio setup and permissions, Wi-Fi and Bluetooth collection with compatible hardware, GPS status, capture storage, clean exit, and a package update. Capture a short real-device video for the first Store review. Do not expose credentials, coordinates, or device identifiers in the video; enable **Censor display** first.
 
+Manual installs of 0.6.116 or earlier must be removed before installing the Store package. Their own removal script clears the old radio permission rule, while a direct upgrade would leave it behind. The new package blocks that direct upgrade with an explanation. Home-directory settings and captures are retained. Test the Store package as a fresh install and as an upgrade from 0.6.117 or later.
+
 The repository CI runs the desktop tests, package-content checks, and manifest validator. A passing CI build is not a substitute for the real-device check.
 
 ## Submit
