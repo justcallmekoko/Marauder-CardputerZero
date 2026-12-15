@@ -32,24 +32,24 @@ void UpdatesScreen::render() {
     const auto colors = view::palette(view_model().is_dark_mode());
     const auto& result = view_model().update_result();
     lv_label_set_text(heading_, "APP UPDATES");
+    const std::string source = result.state == "pending" ? "Release" : "AppStore";
     const std::string versions = "Installed  " + (result.current.empty() ? std::string("...") : result.current) +
-                                 "     Latest  " + (result.latest.empty() ? std::string("--") : result.latest);
+                                 "   " + source + "  " + (result.latest.empty() ? std::string("--") : result.latest);
     lv_label_set_text(versions_, versions.c_str());
     const std::string status = result.state == "available" ? "UPDATE AVAILABLE" :
         result.state == "current" ? "UP TO DATE" : result.state == "checking" ? "CHECKING" :
-        result.state == "installed" ? "INSTALLED" : result.state == "error" ? "UPDATE ERROR" : "NO RELEASE";
+        result.state == "pending" ? "AWAITING APPSTORE" :
+        result.state == "error" ? "CHECK FAILED" : "NOT IN APPSTORE";
     lv_label_set_text(status_, status.c_str());
     const auto notes = view_model().update_notes_window();
     lv_label_set_text(notes_, notes.c_str());
-    lv_label_set_text(prompt_, view_model().update_confirming() ?
-        "Install this update? Enter to confirm" : result.message.c_str());
+    lv_label_set_text(prompt_, result.message.c_str());
     lv_obj_set_style_text_color(heading_, colors.text, 0);
     lv_obj_set_style_text_color(versions_, colors.info, 0);
     lv_obj_set_style_text_color(status_, result.state == "error" ? colors.error : colors.info, 0);
     lv_obj_set_style_text_color(notes_, colors.text, 0);
     lv_obj_set_style_text_color(prompt_, colors.text_disabled, 0);
     set_key_guide(view_model().update_busy() ? "F/X Notes    Esc Back" :
-        result.state == "available" ? "F/X Notes  Enter Install  D Check  Esc Back" :
         "F/X Notes  D Check  Esc Back");
 }
 }

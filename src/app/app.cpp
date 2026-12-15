@@ -481,7 +481,6 @@ private:
             if (action == NavigationAction::Previous) { view_model_.move_update_notes(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.move_update_notes(1); return true; }
             if (key == 'd' || key == 'D') { view_model_.check_updates(); return true; }
-            if (key == LV_KEY_ENTER) { view_model_.select_update(); return true; }
         }
         if (view_model_.current_page() == model::AppPage::BluetoothCapture) {
             if ((key == 'd' || key == 'D') &&

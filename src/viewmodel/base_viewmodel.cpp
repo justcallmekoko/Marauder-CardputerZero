@@ -524,28 +524,11 @@ void BaseViewModel::show_updates_page() {
 }
 void BaseViewModel::check_updates() {
     if (update_job_.valid()) return;
-    update_confirm_ = false;
     update_note_offset_ = 0;
-    update_result_ = {"checking", {}, {}, "Checking releases...", {}};
+    update_result_ = {"checking", {}, {}, "Checking AppStore...", {}};
     update_generation_.set(update_generation_.value() + 1);
     try { update_job_ = std::async(std::launch::async, platform::update::check); }
     catch (const std::system_error&) { update_result_ = {"error", {}, {}, "Could not start update check", {}}; }
-}
-void BaseViewModel::select_update() {
-    if (update_job_.valid() || update_result_.state != "available") return;
-    if (!update_confirm_) {
-        update_confirm_ = true;
-    } else {
-        update_confirm_ = false;
-        update_installing_ = true;
-        update_result_.message = "Downloading and installing...";
-        try { update_job_ = std::async(std::launch::async, platform::update::install); }
-        catch (const std::system_error&) {
-            update_installing_ = false;
-            update_result_.message = "Could not start installer";
-        }
-    }
-    update_generation_.set(update_generation_.value() + 1);
 }
 void BaseViewModel::move_update_notes(int direction) {
     if (direction > 0 && update_note_offset_ + 1 < update_result_.notes.size()) ++update_note_offset_;
@@ -6534,18 +6517,8 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
         }
         if (self->update_job_.valid() &&
             self->update_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            const auto previous = self->update_result_;
             try { self->update_result_ = self->update_job_.get(); }
-            catch (const std::exception&) { self->update_result_ = {"error", {}, {}, "Update operation failed", {}}; }
-            if (self->update_installing_) {
-                self->update_result_.notes = previous.notes;
-                self->update_result_.latest = previous.latest;
-                self->update_result_.current = self->update_result_.state == "installed" ?
-                    previous.latest : previous.current;
-                if (self->update_result_.state == "installed")
-                    self->update_result_.message = "Installed. Exit and reopen Marauder.";
-            }
-            self->update_installing_ = false;
+            catch (const std::exception&) { self->update_result_ = {"error", {}, {}, "Update check failed", {}}; }
             self->update_note_offset_ = 0;
             self->update_generation_.set(self->update_generation_.value() + 1);
         }

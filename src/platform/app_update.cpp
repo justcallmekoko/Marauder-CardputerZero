@@ -33,5 +33,4 @@ Result run(const char* command) {
 }
 }
 Result check() { return run("/usr/lib/marauder/app-updater check"); }
-Result install() { return run("/usr/bin/sudo -n /usr/lib/marauder/app-updater install"); }
 }

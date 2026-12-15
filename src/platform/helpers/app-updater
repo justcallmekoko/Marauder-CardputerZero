@@ -1,122 +1,124 @@
 #!/usr/bin/python3
-"""Check and install signed-in-repository Marauder Cardputer Zero releases."""
-import hashlib
+"""Read-only AppStore version check for Marauder Cardputer Zero."""
+
 import json
-import os
-from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import urllib.error
 import urllib.request
 
-API = "https://api.github.com/repos/justcallmekoko/Marauder-CardputerZero/releases/latest"
-AGENT = "Marauder-CardputerZero-Updater"
-MAX_PACKAGE = 100 * 1024 * 1024
+REGISTRY = "https://cardputerzero.github.io/generated/registry.json"
+RELEASE = "https://api.github.com/repos/justcallmekoko/Marauder-CardputerZero/releases/latest"
+AGENT = "Marauder-CardputerZero-Version-Check"
+MAX_RESPONSE = 2 * 1024 * 1024
+PACKAGE = "marauder"
+SHARE_CODE = "MARA"
 
 
 def version(value):
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", value)
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-(?:rev)?(\d+))?", value or "")
     if not match:
         raise ValueError("Unsupported release version")
-    return tuple(int(part) for part in match.groups())
+    return tuple(int(part or 0) for part in match.groups())
 
 
 def installed_version():
-    result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${Version}", "marauder"],
+    result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${Version}", PACKAGE],
                             capture_output=True, text=True, check=True, timeout=5)
-    return result.stdout.strip().split("-", 1)[0]
+    return result.stdout.strip()
 
 
-def request(url, accept="application/vnd.github+json"):
-    return urllib.request.Request(url, headers={"Accept": accept, "User-Agent": AGENT})
+def fetch_json(url):
+    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": AGENT,
+                                                  "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(request, timeout=12) as response:
+        payload = response.read(MAX_RESPONSE + 1)
+    if len(payload) > MAX_RESPONSE:
+        raise ValueError("Update metadata is too large")
+    return json.loads(payload)
 
 
-def latest():
+def store_version(data):
+    apps = data.get("apps") if isinstance(data, dict) else data
+    if not isinstance(apps, list):
+        raise ValueError("Invalid AppStore catalog")
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        download = app.get("download") if isinstance(app.get("download"), dict) else {}
+        names = (app.get("package"), app.get("deb_package"), download.get("package"))
+        named_packages = [name.lower() for name in names if isinstance(name, str)]
+        matches = PACKAGE in named_packages if named_packages else (
+            app.get("share_code") == SHARE_CODE or app.get("id") == PACKAGE)
+        if not matches or app.get("review_status", "approved") != "approved":
+            continue
+        found = app.get("version")
+        if isinstance(found, str):
+            version(found)
+            return found
+    return None
+
+
+def latest_release():
     try:
-        with urllib.request.urlopen(request(API), timeout=12) as response:
-            release = json.load(response)
+        release = fetch_json(RELEASE)
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
         raise
-    tag = release["tag_name"]
-    number = version(tag)
-    expected = f"Marauder_{tag.lstrip('v')}_rev1_arm64.deb"
-    assets = [asset for asset in release.get("assets", []) if asset.get("name") == expected]
-    if len(assets) != 1:
-        raise ValueError("Release has no matching ARM64 package")
-    asset = assets[0]
-    digest = asset.get("digest", "")
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-        raise ValueError("Release package has no SHA-256 digest")
-    if not 0 < asset.get("size", 0) <= MAX_PACKAGE:
-        raise ValueError("Release package size is invalid")
-    url = asset.get("browser_download_url", "")
-    if not url.startswith("https://github.com/justcallmekoko/Marauder-CardputerZero/releases/download/"):
-        raise ValueError("Unexpected package host")
-    return number, tag, asset, digest[7:], release.get("body") or "No release notes provided."
+    tag = release.get("tag_name") if isinstance(release, dict) else None
+    if not isinstance(tag, str):
+        raise ValueError("Invalid release metadata")
+    version(tag)
+    notes = release.get("body")
+    return tag, notes if isinstance(notes, str) and notes else "No release notes provided."
 
 
-def check():
-    current = installed_version()
-    print("CURRENT " + current)
-    release = latest()
-    if release is None:
-        print("STATE unavailable")
-        print("MESSAGE No published release yet")
-        return
-    number, tag, _, _, notes = release
-    print("LATEST " + tag)
-    print("STATE " + ("available" if number > version(current) else "current"))
+def print_notes(notes):
     for line in notes.splitlines()[:24]:
         clean = "".join(char for char in line if char.isprintable()).strip()
         if clean:
             print("NOTE " + clean[:110])
 
 
-def install():
-    if os.geteuid() != 0:
-        raise ValueError("Administrator permission required")
-    release = latest()
-    if release is None:
-        raise ValueError("No published release yet")
-    number, _, asset, digest, _ = release
-    if number <= version(installed_version()):
+def check():
+    current = installed_version()
+    print("CURRENT " + current)
+    listed = store_version(fetch_json(REGISTRY))
+    release = None
+    try:
+        release = latest_release()
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        pass  # The AppStore catalog remains authoritative when GitHub is unavailable.
+
+    if listed and version(listed) > version(current):
+        print("LATEST " + listed)
+        print("STATE available")
+        print("MESSAGE Open AppStore, refresh its catalog, and update Marauder there.")
+        if release and version(release[0])[:3] == version(listed)[:3]:
+            print_notes(release[1])
+    elif release and version(release[0]) > version(current) and (not listed or version(release[0]) > version(listed)):
+        print("LATEST " + release[0])
+        print("STATE pending")
+        print("MESSAGE New release awaits AppStore approval. Check AppStore later.")
+        print_notes(release[1])
+    elif listed:
+        print("LATEST " + listed)
         print("STATE current")
-        return
-    with tempfile.TemporaryDirectory(prefix="marauder-update-", dir="/var/tmp") as directory:
-        package = Path(directory) / "Marauder-update.deb"
-        total = 0
-        checksum = hashlib.sha256()
-        with urllib.request.urlopen(request(asset["browser_download_url"], "application/octet-stream"), timeout=30) as response, package.open("wb") as output:
-            while chunk := response.read(1024 * 1024):
-                total += len(chunk)
-                if total > MAX_PACKAGE:
-                    raise ValueError("Package exceeds download limit")
-                checksum.update(chunk)
-                output.write(chunk)
-        if total != asset["size"] or checksum.hexdigest() != digest:
-            raise ValueError("Package checksum mismatch")
-        metadata = subprocess.run(["/usr/bin/dpkg-deb", "-f", str(package), "Package", "Architecture", "Version"],
-                                  capture_output=True, text=True, check=True, timeout=10).stdout.splitlines()
-        if len(metadata) != 3 or metadata[0] != "marauder" or metadata[1] != "arm64" or version(metadata[2].split("-", 1)[0]) != number:
-            raise ValueError("Release package metadata mismatch")
-        subprocess.run(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", str(package)],
-                       check=True, timeout=300)
-    print("STATE installed")
+        print("MESSAGE AppStore has no newer Marauder version.")
+    else:
+        print("STATE unavailable")
+        print("MESSAGE Marauder is not listed in AppStore yet.")
 
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["check"] and os.geteuid() != 0:
-            check()
-        elif sys.argv[1:] == ["install"]:
-            install()
-        else:
-            raise ValueError("Expected check or install")
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, urllib.error.URLError) as error:
+        if sys.argv[1:] != ["check"]:
+            raise ValueError("Expected check")
+        check()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
+            urllib.error.URLError, json.JSONDecodeError) as error:
         print("STATE error")
         print("MESSAGE " + str(error).replace("\n", " ")[:160])
         sys.exit(1)
