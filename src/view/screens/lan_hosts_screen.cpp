@@ -69,7 +69,7 @@ void LanHostsScreen::render() {
     else if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
         std::to_string(scan.total) +
         (scan.scanning ? " LIVE" : scan.tested < scan.total ? " STOP" : " DONE");
-    else if (host) status += "  > " + host->ip +
+    else if (view != View::Methods && host) status += "  > " + host->ip +
         (scan.probing_ports && scan.probing_ip == host->ip ? "  PROBING" : "");
     lv_label_set_text(status_, status.c_str());
     lv_obj_set_style_text_color(status_, scan.scanning || scan.probing_ports ? colors.success : colors.info, 0);

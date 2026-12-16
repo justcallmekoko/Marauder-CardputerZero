@@ -534,6 +534,7 @@ void BaseViewModel::restart_lan_scan() {
     lan_snapshot_ = lan_session_.snapshot();
     lan_view_ = LanView::Methods;
     lan_method_cursor_ = 0;
+    lan_selected_ip_.clear();
     lan_setup_status_.clear();
     lan_generation_.set(lan_generation_.value() + 1);
 }
@@ -561,6 +562,7 @@ void BaseViewModel::start_lan_scan() {
 void BaseViewModel::cycle_lan_interface() {
     lan_session_.stop();
     lan_snapshot_ = lan_session_.snapshot();
+    lan_selected_ip_.clear();
     lan_interfaces_ = platform::lan::interfaces();
     if (lan_interfaces_.empty()) {
         lan_setup_status_ = "Connect a local IPv4 interface";
