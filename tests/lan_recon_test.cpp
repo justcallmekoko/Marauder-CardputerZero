@@ -24,5 +24,8 @@ int main() {
     if (std::string(platform::lan::service_name(443)) != "HTTPS") return 8;
     if (platform::lan::os_hint_from_banner("SSH-2.0-OpenSSH_9.2p1 Debian-2") !=
         "Debian-like banner") return 9;
+    if (platform::lan::discovery_method_names(platform::lan::Arp | platform::lan::Tcp) !=
+        "ARP, TCP") return 10;
+    if (!platform::lan::discovery_method_names(0).empty()) return 11;
     return 0;
 }

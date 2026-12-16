@@ -489,7 +489,8 @@ private:
             else if (key == 'd' || key == 'D') view_model_.restart_lan_scan();
             else if ((key == 'c' || key == 'C' ||
                       (action == NavigationAction::Primary && key != LV_KEY_ENTER)) &&
-                     view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts)
+                     (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Methods))
                 view_model_.cycle_lan_interface();
             else if (action == NavigationAction::Back) view_model_.lan_back();
             return true;

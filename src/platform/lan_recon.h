@@ -10,6 +10,15 @@
 
 namespace platform::lan {
 
+enum DiscoveryMethod : unsigned {
+    Arp = 1u << 0,
+    Icmp = 1u << 1,
+    Tcp = 1u << 2,
+};
+constexpr unsigned AllDiscoveryMethods = Arp | Icmp | Tcp;
+unsigned available_discovery_methods();
+std::string discovery_method_names(unsigned methods);
+
 struct Interface {
     std::string name;
     std::string address;
@@ -56,12 +65,12 @@ public:
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     Session() = default;
-    void start(Interface iface);
+    void start(Interface iface, unsigned methods);
     void stop();
     bool inspect(std::string ip);
     Snapshot snapshot() const;
 private:
-    void discover(Interface iface);
+    void discover(Interface iface, unsigned methods);
     void probe_ports(std::string ip);
     mutable std::mutex mutex_;
     Interface iface_;

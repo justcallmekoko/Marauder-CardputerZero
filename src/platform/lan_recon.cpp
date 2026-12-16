@@ -16,6 +16,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <netinet/ip_icmp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -53,6 +54,62 @@ std::string arp_mac(const std::string& ip, const std::string& iface) {
             mac != "00:00:00:00:00:00") return mac;
     }
     return {};
+}
+
+bool arp_probe(const Interface& iface, const std::string& ip, const std::atomic<bool>& cancel) {
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    sockaddr_in local{}, remote{};
+    local.sin_family = remote.sin_family = AF_INET;
+    remote.sin_port = htons(9);
+    if (inet_pton(AF_INET, iface.address.c_str(), &local.sin_addr) != 1 ||
+        inet_pton(AF_INET, ip.c_str(), &remote.sin_addr) != 1 ||
+        bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+        close(fd); return false;
+    }
+    // A local UDP send asks the kernel to resolve the neighbor. No raw socket is needed.
+    static constexpr char marker = 0;
+    (void)sendto(fd, &marker, 1, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&remote), sizeof(remote));
+    close(fd);
+    for (int elapsed = 0; elapsed < 120 && !cancel; elapsed += 10) {
+        if (!arp_mac(ip, iface.name).empty()) return true;
+        poll(nullptr, 0, 10);
+    }
+    return !arp_mac(ip, iface.name).empty();
+}
+
+bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t sequence) {
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_ICMP);
+    if (fd < 0) return false;
+    sockaddr_in local{}, remote{};
+    local.sin_family = remote.sin_family = AF_INET;
+    if (inet_pton(AF_INET, iface.address.c_str(), &local.sin_addr) != 1 ||
+        inet_pton(AF_INET, ip.c_str(), &remote.sin_addr) != 1 ||
+        bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+        close(fd); return false;
+    }
+    icmphdr request{};
+    request.type = ICMP_ECHO;
+    request.un.echo.sequence = htons(sequence);
+    // Linux ping sockets assign the identifier and checksum for each socket.
+    if (sendto(fd, &request, sizeof(request), 0,
+               reinterpret_cast<sockaddr*>(&remote), sizeof(remote)) != sizeof(request)) {
+        close(fd); return false;
+    }
+    pollfd pfd{fd, POLLIN, 0};
+    bool answered = false;
+    if (poll(&pfd, 1, 130) > 0 && (pfd.revents & POLLIN)) {
+        icmphdr reply{};
+        sockaddr_in sender{};
+        socklen_t length = sizeof(sender);
+        const auto count = recvfrom(fd, &reply, sizeof(reply), 0,
+                                    reinterpret_cast<sockaddr*>(&sender), &length);
+        answered = count >= static_cast<ssize_t>(sizeof(reply)) &&
+                   reply.type == ICMP_ECHOREPLY && reply.un.echo.sequence == htons(sequence) &&
+                   sender.sin_addr.s_addr == remote.sin_addr.s_addr;
+    }
+    close(fd);
+    return answered;
 }
 
 // A TCP refusal is positive evidence of a live host; a timeout is not.
@@ -123,6 +180,26 @@ std::string read_banner(int fd, unsigned port) {
 }
 #endif
 } // namespace
+
+unsigned available_discovery_methods() {
+    unsigned methods = Arp | Tcp;
+#if defined(__linux__) && !USE_DESKTOP
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_ICMP);
+    if (fd >= 0) { methods |= Icmp; close(fd); }
+#endif
+    return methods;
+}
+
+std::string discovery_method_names(unsigned methods) {
+    std::string result;
+    for (const auto [bit, name] : {std::pair<unsigned, const char*>{Arp, "ARP"},
+                                   {Icmp, "ICMP"}, {Tcp, "TCP"}}) {
+        if (!(methods & bit)) continue;
+        if (!result.empty()) result += ", ";
+        result += name;
+    }
+    return result;
+}
 
 std::vector<Interface> interfaces() {
     std::vector<Interface> result;
@@ -219,20 +296,22 @@ void Session::stop() {
     ++state_.generation;
 }
 
-void Session::start(Interface iface) {
+void Session::start(Interface iface, unsigned methods) {
     stop();
     cancel_ = false;
+    methods &= available_discovery_methods();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         iface_ = iface;
         state_ = {};
         state_.total = static_cast<unsigned>(scan_addresses(iface).size());
-        state_.scanning = state_.total != 0;
-        state_.status = state_.scanning ? "Probing " + iface.name + " / " + iface.address :
+        state_.scanning = state_.total != 0 && methods != 0;
+        state_.status = !methods ? "Select at least one available method" :
+                        state_.scanning ? "Probing " + iface.name + " / " + iface.address :
                                           "No usable IPv4 subnet";
         ++state_.generation;
     }
-    if (state_.scanning) discovery_thread_ = std::thread(&Session::discover, this, std::move(iface));
+    if (state_.scanning) discovery_thread_ = std::thread(&Session::discover, this, std::move(iface), methods);
 }
 
 Snapshot Session::snapshot() const {
@@ -240,7 +319,7 @@ Snapshot Session::snapshot() const {
     return state_;
 }
 
-void Session::discover(Interface iface) {
+void Session::discover(Interface iface, unsigned methods) {
 #if defined(__linux__) && !USE_DESKTOP
     const auto addresses = scan_addresses(iface);
     std::atomic<std::size_t> next{0};
@@ -250,25 +329,35 @@ void Session::discover(Interface iface) {
             const auto index = next.fetch_add(1);
             if (index >= addresses.size()) break;
             const auto& ip = addresses[index];
-            bool answered = false;
-            for (const auto port : {80u, 443u, 22u, 445u}) {
-                if (cancel_) break;
-                if (connect_to(iface.address, ip, port, 110) != ConnectResult::Timeout) {
-                    answered = true; break;
+            const auto publish = [&](unsigned method) {
+                const auto mac = arp_mac(ip, iface.name);
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                    [&](const auto& host) { return host.ip == ip; });
+                if (found == state_.hosts.end()) {
+                    state_.hosts.push_back({ip, mac, discovery_method_names(method)});
+                    std::sort(state_.hosts.begin(), state_.hosts.end(), [](const auto& a, const auto& b) {
+                        std::uint32_t first{}, second{};
+                        ipv4(a.ip, first); ipv4(b.ip, second); return first < second;
+                    });
+                } else {
+                    if (found->mac.empty()) found->mac = mac;
+                    found->discovery += ", " + discovery_method_names(method);
+                }
+                ++state_.generation;
+            };
+            if (!cancel_ && (methods & Arp) && arp_probe(iface, ip, cancel_)) publish(Arp);
+            if (!cancel_ && (methods & Icmp) && icmp_probe(iface, ip, static_cast<std::uint16_t>(index + 1))) publish(Icmp);
+            if (!cancel_ && (methods & Tcp)) {
+                for (const auto port : {80u, 443u, 22u, 445u}) {
+                    if (cancel_) break;
+                    if (connect_to(iface.address, ip, port, 110) != ConnectResult::Timeout) {
+                        publish(Tcp); break;
+                    }
                 }
             }
-            const auto mac = arp_mac(ip, iface.name);
-            if (!mac.empty()) answered = true;
             std::lock_guard<std::mutex> lock(mutex_);
             ++state_.tested;
-            if (answered) {
-                state_.hosts.push_back({ip, mac, mac.empty() ? "TCP response" :
-                                        "Local link / TCP probe"});
-                std::sort(state_.hosts.begin(), state_.hosts.end(), [](const auto& a, const auto& b) {
-                    std::uint32_t first{}, second{};
-                    ipv4(a.ip, first); ipv4(b.ip, second); return first < second;
-                });
-            }
             ++state_.generation;
         }
     });
@@ -278,7 +367,7 @@ void Session::discover(Interface iface) {
     state_.status = cancel_ ? "Scan stopped" : "Scan complete";
     ++state_.generation;
 #else
-    (void)iface;
+    (void)iface; (void)methods;
     std::lock_guard<std::mutex> lock(mutex_);
     state_.scanning = false;
     state_.status = "LAN scan unavailable in simulator";

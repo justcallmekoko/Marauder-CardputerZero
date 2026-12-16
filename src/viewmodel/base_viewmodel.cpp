@@ -514,44 +514,69 @@ void BaseViewModel::show_dashboard_page() {
 }
 void BaseViewModel::show_lan_hosts_page() {
     lan_interfaces_ = platform::lan::interfaces();
-    lan_view_ = LanView::Hosts;
+    lan_available_methods_ = platform::lan::available_discovery_methods();
+    lan_methods_ &= lan_available_methods_;
+    lan_setup_status_.clear();
     lan_cursor_ = 0;
     lan_selected_ip_.clear();
     if (lan_interface_index_ >= lan_interfaces_.size()) lan_interface_index_ = 0;
     model_.set_current_page(model::AppPage::LanHosts);
     publish_navigation();
-    if (lan_interfaces_.empty() || lan_snapshot_.hosts.empty() ||
-        lan_scan_interface_ != lan_interfaces_[lan_interface_index_].name + "/" +
-                               lan_interfaces_[lan_interface_index_].address) restart_lan_scan();
-    else lan_generation_.set(lan_generation_.value() + 1);
+    lan_view_ = !lan_interfaces_.empty() &&
+                (!lan_snapshot_.hosts.empty() || lan_snapshot_.scanning) &&
+                lan_scan_interface_ == lan_interfaces_[lan_interface_index_].name + "/" +
+                                       lan_interfaces_[lan_interface_index_].address ?
+                LanView::Hosts : LanView::Methods;
+    lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::restart_lan_scan() {
+    lan_session_.stop();
+    lan_snapshot_ = lan_session_.snapshot();
+    lan_view_ = LanView::Methods;
+    lan_method_cursor_ = 0;
+    lan_setup_status_.clear();
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::start_lan_scan() {
     if (lan_interface_index_ >= lan_interfaces_.size()) {
-        lan_session_.stop();
-        lan_scan_interface_.clear();
-        lan_snapshot_ = {};
-        lan_snapshot_.status = "Connect WiFi or Ethernet to a local network";
-    } else {
-        lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
-                              lan_interfaces_[lan_interface_index_].address;
-        lan_session_.start(lan_interfaces_[lan_interface_index_]);
-        lan_snapshot_ = lan_session_.snapshot();
+        lan_setup_status_ = "Connect a local IPv4 interface";
+        lan_generation_.set(lan_generation_.value() + 1);
+        return;
     }
+    if (!(lan_methods_ & lan_available_methods_)) {
+        lan_setup_status_ = "Check at least one available method";
+        lan_generation_.set(lan_generation_.value() + 1);
+        return;
+    }
+    lan_setup_status_.clear();
+    lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
+                          lan_interfaces_[lan_interface_index_].address;
+    lan_session_.start(lan_interfaces_[lan_interface_index_], lan_methods_);
+    lan_snapshot_ = lan_session_.snapshot();
     lan_view_ = LanView::Hosts;
     lan_cursor_ = 0;
     lan_selected_ip_.clear();
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::cycle_lan_interface() {
+    lan_session_.stop();
+    lan_snapshot_ = lan_session_.snapshot();
     lan_interfaces_ = platform::lan::interfaces();
-    if (lan_interfaces_.empty()) { restart_lan_scan(); return; }
-    lan_interface_index_ = (lan_interface_index_ + 1) % lan_interfaces_.size();
-    restart_lan_scan();
+    if (lan_interfaces_.empty()) {
+        lan_setup_status_ = "Connect a local IPv4 interface";
+    } else {
+        lan_interface_index_ = (lan_interface_index_ + 1) % lan_interfaces_.size();
+        lan_setup_status_.clear();
+    }
+    lan_view_ = LanView::Methods;
+    lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::lan_move(int direction) {
     std::size_t count = 0;
     std::size_t* cursor = nullptr;
-    if (lan_view_ == LanView::Hosts) {
+    if (lan_view_ == LanView::Methods) {
+        count = 4; cursor = &lan_method_cursor_;
+    } else if (lan_view_ == LanView::Hosts) {
         count = lan_snapshot_.hosts.size(); cursor = &lan_cursor_;
     } else if (lan_view_ == LanView::Actions) {
         count = 4; cursor = &lan_action_cursor_;
@@ -564,7 +589,17 @@ void BaseViewModel::lan_move(int direction) {
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::lan_select() {
-    if (lan_view_ == LanView::Hosts) {
+    if (lan_view_ == LanView::Methods) {
+        if (lan_method_cursor_ == 3) start_lan_scan();
+        else {
+            static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
+            const auto bit = bits[lan_method_cursor_];
+            if (lan_available_methods_ & bit) {
+                lan_methods_ ^= bit;
+                lan_setup_status_.clear();
+            } else lan_setup_status_ = "This method is unavailable here";
+        }
+    } else if (lan_view_ == LanView::Hosts) {
         if (lan_cursor_ >= lan_snapshot_.hosts.size()) return;
         lan_selected_ip_ = lan_snapshot_.hosts[lan_cursor_].ip;
         lan_action_cursor_ = 0;
@@ -584,7 +619,12 @@ void BaseViewModel::lan_select() {
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::lan_back() {
-    if (lan_view_ == LanView::Hosts) show_dashboard_page();
+    if (lan_view_ == LanView::Methods) {
+        if (!lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
+            (lan_interface() ? lan_interface()->name + "/" + lan_interface()->address : ""))
+            lan_view_ = LanView::Hosts;
+        else show_dashboard_page();
+    } else if (lan_view_ == LanView::Hosts) show_dashboard_page();
     else if (lan_view_ == LanView::Actions) lan_view_ = LanView::Hosts;
     else lan_view_ = LanView::Actions;
     lan_generation_.set(lan_generation_.value() + 1);

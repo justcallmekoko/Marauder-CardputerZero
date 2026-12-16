@@ -55,14 +55,18 @@ void LanHostsScreen::render() {
     using View = viewmodel::BaseViewModel::LanView;
     const auto* iface = vm.lan_interface();
     const auto* host = vm.lan_cursor() < scan.hosts.size() ? &scan.hosts[vm.lan_cursor()] : nullptr;
-    lv_label_set_text(title_, view == View::Hosts ? "LAN / live hosts" :
+    lv_label_set_text(title_, view == View::Methods ? "LAN / scan setup" :
+        view == View::Hosts ? "LAN / live hosts" :
         view == View::Actions ? "LAN / host actions" :
         view == View::Information ? "LAN / information" :
         view == View::Ports ? "LAN / open ports" : "LAN / fingerprint");
-    lv_label_set_text_fmt(count_, "%u hosts", static_cast<unsigned>(scan.hosts.size()));
+    if (view == View::Methods) lv_label_set_text(count_, "METHODS");
+    else lv_label_set_text_fmt(count_, "%u hosts", static_cast<unsigned>(scan.hosts.size()));
     lv_obj_set_style_text_color(count_, colors.success, 0);
     std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
-    if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
+    if (view == View::Methods && !vm.lan_setup_status().empty())
+        status = vm.lan_setup_status();
+    else if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
         std::to_string(scan.total) +
         (scan.scanning ? " LIVE" : scan.tested < scan.total ? " STOP" : " DONE");
     else if (host) status += "  > " + host->ip +
@@ -71,7 +75,7 @@ void LanHostsScreen::render() {
     lv_obj_set_style_text_color(status_, scan.scanning || scan.probing_ports ? colors.success : colors.info, 0);
 
     std::string detail;
-    if (view == View::Hosts && scan.hosts.empty()) detail = scan.status.empty() ? "Searching local subnet..." : scan.status;
+    if (view == View::Hosts && scan.hosts.empty()) detail = scan.status.empty() ? "No hosts yet. Press D to configure a scan." : scan.status;
     else if (view == View::Information && host) {
         const auto vendor = host->mac.empty() ? std::string("Unknown") :
             platform::wireless::vendor_for_mac(host->mac);
@@ -95,10 +99,12 @@ void LanHostsScreen::render() {
         lv_obj_remove_flag(details_, LV_OBJ_FLAG_HIDDEN);
     }
 
-    const std::size_t count = view == View::Hosts ? scan.hosts.size() :
+    const std::size_t count = view == View::Methods ? 4 :
+                              view == View::Hosts ? scan.hosts.size() :
                               view == View::Actions ? 4 :
                               view == View::Ports && host ? host->open_ports.size() : 0;
-    const std::size_t cursor = view == View::Hosts ? vm.lan_cursor() :
+    const std::size_t cursor = view == View::Methods ? vm.lan_method_cursor() :
+                               view == View::Hosts ? vm.lan_cursor() :
                                view == View::Actions ? vm.lan_action_cursor() : vm.lan_port_cursor();
     const std::size_t first = cursor >= rows_.size() ? cursor - rows_.size() + 1 : 0;
     for (std::size_t slot = 0; slot < rows_.size(); ++slot) {
@@ -106,7 +112,21 @@ void LanHostsScreen::render() {
         const auto index = first + slot;
         if (index >= count) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
-        if (view == View::Hosts) {
+        if (view == View::Methods) {
+            static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
+            static constexpr const char* names[] = {"ARP neighbor", "ICMP echo", "TCP services"};
+            static constexpr const char* tags[] = {"CACHE", "PING", "4 PORTS"};
+            if (index == 3) {
+                lv_label_set_text(row.name, "Start discovery");
+                lv_label_set_text(row.meta, "RUN >");
+            } else {
+                const auto bit = bits[index];
+                const bool available = vm.lan_available_methods() & bit;
+                const std::string name = std::string((vm.lan_methods() & bit) ? "[x] " : "[ ] ") + names[index];
+                lv_label_set_text(row.name, name.c_str());
+                lv_label_set_text(row.meta, available ? tags[index] : "UNAVAILABLE");
+            }
+        } else if (view == View::Hosts) {
             const auto& item = scan.hosts[index];
             lv_label_set_text(row.name, item.ip.c_str());
             const auto meta = item.mac.empty() ? "LIVE" : vm.screen_mac(item.mac).substr(9);
@@ -125,9 +145,11 @@ void LanHostsScreen::render() {
         lv_obj_set_style_bg_color(row.box, selected ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, selected ? colors.primary : colors.border, 0);
         lv_obj_set_style_text_color(row.name, selected ? colors.primary : colors.text, 0);
-        lv_obj_set_style_text_color(row.meta, view == View::Hosts ? colors.success : colors.info, 0);
+        lv_obj_set_style_text_color(row.meta, view == View::Hosts || (view == View::Methods && index == 3) ?
+                                   colors.success : colors.info, 0);
     }
-    set_key_guide(view == View::Hosts ? "F/X Host  Enter Actions  C Link  D Scan  I Keys" :
+    set_key_guide(view == View::Methods ? "F/X Method  Enter Toggle/Start  C Link  I Keys" :
+                  view == View::Hosts ? "F/X Host  Enter Actions  C Link  D Scan  I Keys" :
                   view == View::Actions ? "F/X Action  Enter Open  I Keys  Esc Hosts" :
                   view == View::Ports ? "F/X Scroll  I Keys  Esc Actions" : "I Keys  Esc Actions");
 }
