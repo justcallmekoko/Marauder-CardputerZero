@@ -202,6 +202,6 @@ void LanHostsScreen::render() {
                   view == View::PortSetup ? "F/X Scope  Enter Probe/Edit  Esc Actions" :
                   view == View::PortEditor ? "Digits , Type  Backspace  Enter Probe  Esc" :
                   view == View::Actions ? "F/X Action  Enter Open  I Keys  Esc Hosts" :
-                  view == View::Ports ? "F/X Open ports  Esc Actions  I Keys" : "I Keys  Esc Actions");
+                  view == View::Ports ? "F/X Open ports  Esc Stop/Back  I Keys" : "I Keys  Esc Actions");
 }
 } // namespace screen

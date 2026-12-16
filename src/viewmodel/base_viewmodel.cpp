@@ -672,6 +672,13 @@ void BaseViewModel::lan_back() {
     } else if (lan_view_ == LanView::Hosts) show_dashboard_page();
     else if (lan_view_ == LanView::Actions) lan_view_ = LanView::Hosts;
     else if (lan_view_ == LanView::PortEditor) lan_view_ = LanView::PortSetup;
+    else if (lan_view_ == LanView::Ports) {
+        if (lan_snapshot_.probing_ports) {
+            lan_session_.cancel_ports();
+            lan_snapshot_ = lan_session_.snapshot();
+        }
+        lan_view_ = LanView::Actions;
+    }
     else lan_view_ = LanView::Actions;
     lan_generation_.set(lan_generation_.value() + 1);
 }

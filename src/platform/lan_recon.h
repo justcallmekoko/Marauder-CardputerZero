@@ -74,6 +74,7 @@ public:
     Session() = default;
     void start(Interface iface, unsigned methods);
     void stop();
+    void cancel_ports();
     bool inspect(std::string ip, std::vector<unsigned> ports, std::string scope);
     Snapshot snapshot() const;
 private:

@@ -334,11 +334,15 @@ std::string os_hint_from_banner(const std::string& banner) {
 
 Session::~Session() { stop(); }
 
+void Session::cancel_ports() {
+    port_cancel_ = true;
+    if (ports_thread_.joinable()) ports_thread_.join();
+}
+
 void Session::stop() {
     cancel_ = true;
-    port_cancel_ = true;
     if (discovery_thread_.joinable()) discovery_thread_.join();
-    if (ports_thread_.joinable()) ports_thread_.join();
+    cancel_ports();
     std::lock_guard<std::mutex> lock(mutex_);
     state_.scanning = false;
     state_.probing_ports = false;
@@ -438,8 +442,7 @@ bool Session::inspect(std::string ip, std::vector<unsigned> ports, std::string s
         return false;
     std::sort(ports.begin(), ports.end());
     ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
-    port_cancel_ = true;
-    if (ports_thread_.joinable()) ports_thread_.join();
+    cancel_ports();
     port_cancel_ = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -473,7 +476,9 @@ void Session::probe_ports(std::string ip, std::vector<unsigned> ports) {
     std::atomic<std::size_t> next{0};
     std::vector<std::thread> workers;
     std::string banner;
-    const auto worker_count = std::min<std::size_t>(32, ports.size());
+    // A small fan-out avoids dropping answers from consumer routers that rate-limit
+    // bursts of simultaneous SYNs, while keeping a full-range probe responsive.
+    const auto worker_count = std::min<std::size_t>(8, ports.size());
     for (std::size_t i = 0; i < worker_count; ++i) workers.emplace_back([&, this] {
         while (!cancel_ && !port_cancel_) {
             const auto index = next.fetch_add(1);
