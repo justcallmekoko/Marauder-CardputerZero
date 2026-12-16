@@ -62,8 +62,9 @@ void LanHostsScreen::render() {
     lv_label_set_text_fmt(count_, "%u hosts", static_cast<unsigned>(scan.hosts.size()));
     lv_obj_set_style_text_color(count_, colors.success, 0);
     std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
-    if (view == View::Hosts) status += "  " + std::to_string(scan.tested) + "/" + std::to_string(scan.total) +
-        (scan.scanning ? " LIVE" : " DONE");
+    if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
+        std::to_string(scan.total) +
+        (scan.scanning ? " LIVE" : scan.tested < scan.total ? " STOP" : " DONE");
     else if (host) status += "  > " + host->ip +
         (scan.probing_ports && scan.probing_ip == host->ip ? "  PROBING" : "");
     lv_label_set_text(status_, status.c_str());
