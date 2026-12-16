@@ -209,11 +209,13 @@ Session::~Session() { stop(); }
 
 void Session::stop() {
     cancel_ = true;
+    port_cancel_ = true;
     if (discovery_thread_.joinable()) discovery_thread_.join();
     if (ports_thread_.joinable()) ports_thread_.join();
     std::lock_guard<std::mutex> lock(mutex_);
     state_.scanning = false;
     state_.probing_ports = false;
+    state_.probing_ip.clear();
     ++state_.generation;
 }
 
@@ -285,15 +287,13 @@ void Session::discover(Interface iface) {
 }
 
 bool Session::inspect(std::string ip) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (state_.probing_ports) return false;
-    }
+    port_cancel_ = true;
     if (ports_thread_.joinable()) ports_thread_.join();
-    cancel_ = false;
+    port_cancel_ = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         state_.probing_ports = true;
+        state_.probing_ip = ip;
         ++state_.generation;
     }
     ports_thread_ = std::thread(&Session::probe_ports, this, std::move(ip));
@@ -314,7 +314,7 @@ void Session::probe_ports(std::string ip) {
     std::vector<Port> open;
     std::string banner;
     if (!source.empty()) for (const auto port : ports) {
-        if (cancel_) break;
+        if (cancel_ || port_cancel_) break;
         int fd = -1;
         if (connect_to(source, ip, port, 140, &fd) == ConnectResult::Open) {
             open.push_back({port, service_name(port)});
@@ -328,9 +328,9 @@ void Session::probe_ports(std::string ip) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
         [&](const auto& host) { return host.ip == ip; });
-    if (found != state_.hosts.end()) {
+    if (found != state_.hosts.end() && !cancel_ && !port_cancel_) {
         found->open_ports = std::move(open);
-        found->ports_scanned = !cancel_;
+        found->ports_scanned = true;
         found->os_hint = os_hint_from_ports(found->open_ports);
         const auto banner_hint = os_hint_from_banner(banner);
         if (banner_hint != "Inconclusive") found->os_hint = banner_hint;
@@ -342,6 +342,7 @@ void Session::probe_ports(std::string ip) {
 #endif
     std::lock_guard<std::mutex> lock(mutex_);
     state_.probing_ports = false;
+    state_.probing_ip.clear();
     ++state_.generation;
 }
 

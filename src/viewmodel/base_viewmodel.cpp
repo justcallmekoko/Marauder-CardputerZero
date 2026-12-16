@@ -6548,7 +6548,8 @@ void BaseViewModel::request_quit() {
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
-        if (self->model_.current_page() == model::AppPage::LanHosts) {
+        if (self->model_.current_page() == model::AppPage::LanHosts &&
+            self->lan_interface_index_ < self->lan_interfaces_.size()) {
             auto snapshot = self->lan_session_.snapshot();
             if (snapshot.generation != self->lan_snapshot_.generation) {
                 self->lan_snapshot_ = std::move(snapshot);

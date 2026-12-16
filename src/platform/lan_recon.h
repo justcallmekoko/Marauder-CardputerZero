@@ -39,6 +39,7 @@ struct Snapshot {
     unsigned total{};
     bool scanning{};
     bool probing_ports{};
+    std::string probing_ip;
     std::uint64_t generation{};
 };
 
@@ -66,6 +67,7 @@ private:
     Interface iface_;
     Snapshot state_;
     std::atomic<bool> cancel_{false};
+    std::atomic<bool> port_cancel_{false};
     std::thread discovery_thread_;
     std::thread ports_thread_;
 };

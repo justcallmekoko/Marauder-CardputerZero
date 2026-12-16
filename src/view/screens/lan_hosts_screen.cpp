@@ -64,7 +64,8 @@ void LanHostsScreen::render() {
     std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
     if (view == View::Hosts) status += "  " + std::to_string(scan.tested) + "/" + std::to_string(scan.total) +
         (scan.scanning ? " LIVE" : " DONE");
-    else if (host) status += "  > " + host->ip + (scan.probing_ports ? "  PROBING" : "");
+    else if (host) status += "  > " + host->ip +
+        (scan.probing_ports && scan.probing_ip == host->ip ? "  PROBING" : "");
     lv_label_set_text(status_, status.c_str());
     lv_obj_set_style_text_color(status_, scan.scanning || scan.probing_ports ? colors.success : colors.info, 0);
 
@@ -77,13 +78,13 @@ void LanHostsScreen::render() {
             "\nVendor  " + vendor.substr(0, 30) +
             "\nSeen  " + host->discovery + "\nPorts  " +
             (host->ports_scanned ? std::to_string(host->open_ports.size()) + " open / 20 checked" :
-             scan.probing_ports ? "Scanning..." : "Not scanned") +
+             scan.probing_ports && scan.probing_ip == host->ip ? "Scanning..." : "Not scanned") +
             "\nOS  " + host->os_hint;
     } else if (view == View::Fingerprint && host) {
         detail = "OS hint  " + host->os_hint + "\n\n" + host->os_evidence +
             "\n\nService patterns are clues, not proof.\nNo active OS probe was sent.";
     } else if (view == View::Ports && host && host->open_ports.empty()) {
-        detail = scan.probing_ports ? "Checking 20 common TCP ports..." :
+        detail = scan.probing_ports && scan.probing_ip == host->ip ? "Checking 20 common TCP ports..." :
             host->ports_scanned ? "No open ports among 20 checked.\nOther ports may still be open." :
                                   "Port scan could not start.\nTry Rescan ports.";
     }
