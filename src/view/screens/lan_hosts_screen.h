@@ -2,6 +2,7 @@
 #pragma once
 
 #include "base_screen.h"
+#include "selection_checkbox.h"
 #include <array>
 
 namespace screen {
@@ -11,7 +12,7 @@ public:
 private:
     void build_content(lv_obj_t* content) override;
     void render();
-    struct Row { lv_obj_t *box{}, *name{}, *meta{}; };
+    struct Row { lv_obj_t *box{}, *name{}, *meta{}; view::widgets::SelectionCheckbox checkbox{}; };
     std::array<Row, 4> rows_{};
     lv_obj_t *title_{}, *count_{}, *status_{}, *details_{};
 };

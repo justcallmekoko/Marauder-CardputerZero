@@ -77,6 +77,7 @@ void PortalFilesScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_border_width(row.box, 1, 0);
         lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
         row.name = lv_label_create(row.box);
+        row.checkbox = view::widgets::create_selection_checkbox(row.box, 7, 4);
         lv_obj_set_pos(row.name, 7, 1);
         lv_obj_set_width(row.name, 294);
         lv_label_set_long_mode(row.name, LV_LABEL_LONG_DOT);
@@ -168,6 +169,13 @@ void PortalFilesScreen::render() {
         const bool focus = index == cursor;
         lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, focus ? colors.warning : colors.border, 0);
+        view::widgets::set_selection_checkbox(row.checkbox, !local && !devices,
+            !local && !devices && index < vm.portal_selected().size() && vm.portal_selected()[index],
+            true, colors, colors.warning);
+        lv_obj_set_x(row.name, !local && !devices ? 27 : 7);
+        lv_obj_set_width(row.name, !local && !devices ? 274 : 294);
+        lv_obj_set_x(row.meta, !local && !devices ? 27 : 7);
+        lv_obj_set_width(row.meta, !local && !devices ? 274 : 294);
         std::string name, meta;
         if (local) {
             name = vm.screen_capture_name(local_files[index].name);
@@ -177,8 +185,7 @@ void PortalFilesScreen::render() {
             meta = mounts[index].interface + "  " + (mounts[index].mount_path.empty() ? "NOT MOUNTED" :
                 mounts[index].read_only ? "READ ONLY" : "READ/WRITE");
         } else {
-            name = std::string(index < vm.portal_selected().size() && vm.portal_selected()[index] ? "[x] " : "[ ] ") +
-                   vm.screen_capture_name(external[index].name);
+            name = vm.screen_capture_name(external[index].name);
             meta = time_label(external[index].modified) + "  " + size_label(external[index].bytes);
         }
         lv_label_set_text(row.name, name.c_str());

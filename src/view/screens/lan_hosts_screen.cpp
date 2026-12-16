@@ -39,6 +39,7 @@ void LanHostsScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_border_width(row.box, 1, 0);
         lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
         row.name = label(row.box, 6, 3, 185, 12);
+        row.checkbox = view::widgets::create_selection_checkbox(row.box, 6, 4);
         row.meta = label(row.box, 192, 5, 110, 10);
         lv_obj_set_style_text_align(row.meta, LV_TEXT_ALIGN_RIGHT, 0);
     }
@@ -112,6 +113,9 @@ void LanHostsScreen::render() {
         const auto index = first + slot;
         if (index >= count) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+        const bool checkable = view == View::Methods && index < 3;
+        lv_obj_set_x(row.name, checkable ? 27 : 6);
+        lv_obj_set_width(row.name, checkable ? 164 : 185);
         if (view == View::Methods) {
             static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
             static constexpr const char* names[] = {"ARP neighbor", "ICMP echo", "TCP services"};
@@ -122,8 +126,7 @@ void LanHostsScreen::render() {
             } else {
                 const auto bit = bits[index];
                 const bool available = vm.lan_available_methods() & bit;
-                const std::string name = std::string((vm.lan_methods() & bit) ? "[x] " : "[ ] ") + names[index];
-                lv_label_set_text(row.name, name.c_str());
+                lv_label_set_text(row.name, names[index]);
                 lv_label_set_text(row.meta, available ? tags[index] : "UNAVAILABLE");
             }
         } else if (view == View::Hosts) {
@@ -142,9 +145,14 @@ void LanHostsScreen::render() {
             lv_label_set_text(row.meta, port.service.c_str());
         }
         const bool selected = index == cursor;
+        static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
+        const bool available = checkable && (vm.lan_available_methods() & bits[index]);
+        view::widgets::set_selection_checkbox(row.checkbox, checkable,
+            checkable && (vm.lan_methods() & bits[index]), available, colors, colors.primary);
         lv_obj_set_style_bg_color(row.box, selected ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, selected ? colors.primary : colors.border, 0);
-        lv_obj_set_style_text_color(row.name, selected ? colors.primary : colors.text, 0);
+        lv_obj_set_style_text_color(row.name, checkable && !available ? colors.text_disabled :
+                                    selected ? colors.primary : colors.text, 0);
         lv_obj_set_style_text_color(row.meta, view == View::Hosts || (view == View::Methods && index == 3) ?
                                    colors.success : colors.info, 0);
     }

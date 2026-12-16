@@ -2,6 +2,7 @@
 #pragma once
 #include "base_screen.h"
 #include "fox_hunt_panel.h"
+#include "selection_checkbox.h"
 #include <array>
 #include <memory>
 
@@ -13,7 +14,7 @@ private:
     void build_content(lv_obj_t* content) override;
     void render();
     void render_handshake_dashboard();
-    struct Row { lv_obj_t *box{}, *name{}, *metric{}, *detail{}; };
+    struct Row { lv_obj_t *box{}, *name{}, *metric{}, *detail{}; view::widgets::SelectionCheckbox checkbox{}; };
     struct HandshakeDashboard {
         lv_obj_t *root{}, *identity{}, *state_box{}, *state{};
         lv_obj_t *ap_meta{}, *ap_node{}, *route{}, *station_node{};

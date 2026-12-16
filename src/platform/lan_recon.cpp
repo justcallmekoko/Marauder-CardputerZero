@@ -42,6 +42,17 @@ std::string address_text(std::uint32_t address) {
 }
 
 #if defined(__linux__)
+bool bind_to_interface(int fd, const std::string& name) {
+    if (name.empty() || name.size() >= IFNAMSIZ ||
+        setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, name.c_str(),
+                   static_cast<socklen_t>(name.size() + 1)) != 0) return false;
+    // Both onboard interfaces can share a /24, while Linux keeps only eth0's
+    // connected route. These probes are limited to the selected local subnet,
+    // so bypass its gateway and resolve the target on this link instead.
+    const int direct = 1;
+    return setsockopt(fd, SOL_SOCKET, SO_DONTROUTE, &direct, sizeof(direct)) == 0;
+}
+
 std::string arp_mac(const std::string& ip, const std::string& iface) {
     std::ifstream file("/proc/net/arp");
     std::string line;
@@ -59,6 +70,7 @@ std::string arp_mac(const std::string& ip, const std::string& iface) {
 bool arp_probe(const Interface& iface, const std::string& ip, const std::atomic<bool>& cancel) {
     const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return false;
+    if (!bind_to_interface(fd, iface.name)) { close(fd); return false; }
     sockaddr_in local{}, remote{};
     local.sin_family = remote.sin_family = AF_INET;
     remote.sin_port = htons(9);
@@ -81,6 +93,7 @@ bool arp_probe(const Interface& iface, const std::string& ip, const std::atomic<
 bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t sequence) {
     const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_ICMP);
     if (fd < 0) return false;
+    if (!bind_to_interface(fd, iface.name)) { close(fd); return false; }
     sockaddr_in local{}, remote{};
     local.sin_family = remote.sin_family = AF_INET;
     if (inet_pton(AF_INET, iface.address.c_str(), &local.sin_addr) != 1 ||
@@ -114,14 +127,15 @@ bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t seq
 
 // A TCP refusal is positive evidence of a live host; a timeout is not.
 enum class ConnectResult { Timeout, Refused, Open };
-ConnectResult connect_to(const std::string& source, const std::string& ip, unsigned port,
+ConnectResult connect_to(const Interface& iface, const std::string& ip, unsigned port,
                          int timeout_ms, int* open_fd = nullptr) {
     const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return ConnectResult::Timeout;
     const auto close_if_needed = [&] { if (!open_fd) close(fd); };
+    if (!bind_to_interface(fd, iface.name)) { close(fd); return ConnectResult::Timeout; }
     sockaddr_in local{};
     local.sin_family = AF_INET;
-    if (inet_pton(AF_INET, source.c_str(), &local.sin_addr) != 1 ||
+    if (inet_pton(AF_INET, iface.address.c_str(), &local.sin_addr) != 1 ||
         bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
         close(fd); return ConnectResult::Timeout;
     }
@@ -300,13 +314,20 @@ void Session::start(Interface iface, unsigned methods) {
     stop();
     cancel_ = false;
     methods &= available_discovery_methods();
+    bool bound = true;
+#if defined(__linux__) && !USE_DESKTOP
+    bound = false;
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0) { bound = bind_to_interface(fd, iface.name); close(fd); }
+#endif
     {
         std::lock_guard<std::mutex> lock(mutex_);
         iface_ = iface;
         state_ = {};
         state_.total = static_cast<unsigned>(scan_addresses(iface).size());
-        state_.scanning = state_.total != 0 && methods != 0;
+        state_.scanning = state_.total != 0 && methods != 0 && bound;
         state_.status = !methods ? "Select at least one available method" :
+                        !bound ? "Cannot use selected interface for probes" :
                         state_.scanning ? "Probing " + iface.name + " / " + iface.address :
                                           "No usable IPv4 subnet";
         ++state_.generation;
@@ -351,7 +372,7 @@ void Session::discover(Interface iface, unsigned methods) {
             if (!cancel_ && (methods & Tcp)) {
                 for (const auto port : {80u, 443u, 22u, 445u}) {
                     if (cancel_) break;
-                    if (connect_to(iface.address, ip, port, 110) != ConnectResult::Timeout) {
+                    if (connect_to(iface, ip, port, 110) != ConnectResult::Timeout) {
                         publish(Tcp); break;
                     }
                 }
@@ -396,16 +417,15 @@ void Session::probe_ports(std::string ip) {
         std::lock_guard<std::mutex> lock(mutex_);
         iface = iface_;
     }
-    const auto source = iface.address;
     static constexpr std::array<unsigned, 20> ports = {
         21, 22, 23, 25, 53, 80, 110, 139, 443, 445, 554, 631, 1883,
         3306, 3389, 5432, 5900, 8080, 8443, 9100};
     std::vector<Port> open;
     std::string banner;
-    if (!source.empty()) for (const auto port : ports) {
+    if (!iface.address.empty()) for (const auto port : ports) {
         if (cancel_ || port_cancel_) break;
         int fd = -1;
-        if (connect_to(source, ip, port, 140, &fd) == ConnectResult::Open) {
+        if (connect_to(iface, ip, port, 140, &fd) == ConnectResult::Open) {
             open.push_back({port, service_name(port)});
             if (port == 22 || port == 80 || port == 8080) {
                 const auto candidate = read_banner(fd, port);

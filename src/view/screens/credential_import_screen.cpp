@@ -34,6 +34,7 @@ void CredentialImportScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_border_width(row.box, 1, 0);
         lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
         row.name = lv_label_create(row.box);
+        row.checkbox = view::widgets::create_selection_checkbox(row.box, 7, 5);
         lv_obj_set_pos(row.name, 7, 5);
         lv_obj_set_width(row.name, 218);
         lv_label_set_long_mode(row.name, LV_LABEL_LONG_DOT);
@@ -74,6 +75,11 @@ void CredentialImportScreen::render() {
         const bool focus = index == cursor;
         lv_obj_set_style_bg_color(row.box, focus ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, focus ? colors.warning : colors.border, 0);
+        view::widgets::set_selection_checkbox(row.checkbox, !instructions && !devices,
+            !instructions && !devices && marked[index],
+            !instructions && !devices && fields[index].found, colors, colors.warning);
+        lv_obj_set_x(row.name, !instructions && !devices ? 27 : 7);
+        lv_obj_set_width(row.name, !instructions && !devices ? 198 : 218);
         std::string name, status;
         if (instructions) {
             static constexpr const char* names[] = {"wigle_api_name", "wigle_token_key", "wdg_wars_api_key"};
@@ -84,7 +90,7 @@ void CredentialImportScreen::render() {
             name = drives[index].label.empty() ? "USB storage" : drives[index].label;
             status = drives[index].mount_path.empty() ? "UNMOUNTED" : "MOUNTED";
         } else {
-            name = std::string(marked[index] ? "[x] " : "[ ] ") + fields[index].name;
+            name = fields[index].name;
             status = fields[index].found ? "FOUND" : "MISSING";
         }
         lv_label_set_text(row.name, name.c_str());

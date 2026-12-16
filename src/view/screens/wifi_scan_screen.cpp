@@ -66,6 +66,7 @@ void WifiScanScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_bg_opa(row.box, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(row.box, 1, 0);
         row.name = label(row.box, 7, 3, 186, 12);
+        row.checkbox = view::widgets::create_selection_checkbox(row.box, 7, 4);
         lv_label_set_long_mode(row.name, LV_LABEL_LONG_DOT);
         row.metric = label(row.box, 194, 4, 108, 10);
         lv_obj_set_style_text_align(row.metric, LV_TEXT_ALIGN_RIGHT, 0);
@@ -378,6 +379,18 @@ void WifiScanScreen::render() {
         lv_obj_set_style_bg_color(row.box, !feed && index == selected ? colors.button : colors.surface, 0);
         const auto kind = filter_list && index ? static_cast<platform::wireless::FrameKind>(index - 1) :
             feed ? frames[index].kind : platform::wireless::FrameKind::Other;
+        const bool checkable = (handshake_targets && index < handshake_stations.size()) ||
+            (deauth_targets && index < deauth_stations.size()) ||
+            (csa_targets && index >= 2) || filter_list;
+        const bool checked = handshake_targets && index < vm.handshake_selected().size() ? vm.handshake_selected()[index] :
+            deauth_targets && index < vm.deauth_selected().size() ? vm.deauth_selected()[index] :
+            csa_targets && index >= 2 && index - 2 < vm.csa_selected().size() ? vm.csa_selected()[index - 2] :
+            filter_list ? (index == 0 ? vm.raw_filter_mask() == 0 :
+                (vm.raw_filter_mask() & platform::wireless::frame_kind_bit(kind)) != 0) : false;
+        view::widgets::set_selection_checkbox(row.checkbox, checkable, checked, true, colors,
+            filter_list && index ? frame_color(kind) : colors.primary);
+        lv_obj_set_x(row.name, checkable ? 28 : 7);
+        lv_obj_set_width(row.name, checkable ? 165 : 186);
         lv_obj_set_style_border_color(row.box, handshake_targets && index == handshake_stations.size() + 1 ? colors.warning :
                                              (feed || (filter_list && index)) ? frame_color(kind) :
                                              index == selected ? accent : colors.border, 0);
@@ -473,8 +486,7 @@ void WifiScanScreen::render() {
         lv_obj_set_style_text_color(row.name, pine_list ? frame_color(platform::wireless::FrameKind::Pineapple) :
             filter_list && index ? frame_color(kind) : colors.text, 0);
         const auto metric = handshake_targets ? (index < handshake_stations.size() ?
-            (vm.handshake_selected()[index] ? "ON  " : "OFF ") +
-                std::to_string(handshake_stations[index].frames) + " fr" :
+            std::to_string(handshake_stations[index].frames) + " fr" :
             index == handshake_stations.size() ? std::to_string(vm.handshake_selected_count()) + " SEL" : "ALL") :
             probe_list ? (probe_request.wildcard ? "WILDCARD" :
             std::to_string(probe_request.requests) + " REQ") : pine_list ? ("CH " + std::to_string(platform::wireless::channel_number(pineapples[index].frequency_mhz)) + "  " +
@@ -483,14 +495,12 @@ void WifiScanScreen::render() {
                         index == 1 ? "LIVE" : "VIEW") :
             csa_targets ? (index == 0 ? std::to_string(vm.csa_selected_count()) + " SEL" :
                         index == 1 ? std::to_string(items.size()) + " AP" :
-                        (index - 2 < vm.csa_selected().size() && vm.csa_selected()[index - 2] ? "ON" :
-                         "CH " + std::to_string(items[index - 2].channel))) :
+                        "CH " + std::to_string(items[index - 2].channel)) :
             deauth_targets ? (index < deauth_stations.size() ?
-                        (index < vm.deauth_selected().size() && vm.deauth_selected()[index] ? "ON" : "OFF") :
+                        "CLIENT" :
                         index == deauth_stations.size() ? std::to_string(vm.deauth_selected_count()) + " SEL" :
                         index == deauth_stations.size() + 1 ? std::to_string(deauth_stations.size()) + " STA" : "ALL") :
-            filter_list ? (index ? (vm.raw_filter_mask() & platform::wireless::frame_kind_bit(kind) ? "ON" : "OFF") :
-                                              (vm.raw_filter_mask() ? "OFF" : "ON")) :
+            filter_list ? "" :
             station_list ? std::to_string(station.frames) + " fr  " +
                 (station.has_rssi ? std::to_string(station.rssi) + "dBm" : "RSSI ?") :
             station_ops ? (index == 2 ? "SIGNAL" : index == 1 ? "LIVE" : "VIEW") :
