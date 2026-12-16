@@ -325,17 +325,19 @@ void Session::probe_ports(std::string ip) {
             close(fd);
         }
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
-        [&](const auto& host) { return host.ip == ip; });
-    if (found != state_.hosts.end() && !cancel_ && !port_cancel_) {
-        found->open_ports = std::move(open);
-        found->ports_scanned = true;
-        found->os_hint = os_hint_from_ports(found->open_ports);
-        const auto banner_hint = os_hint_from_banner(banner);
-        if (banner_hint != "Inconclusive") found->os_hint = banner_hint;
-        found->os_evidence = banner.empty() ? "TCP service pattern only; OS not verified" :
-                                               banner + " (server claim; OS not verified)";
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+            [&](const auto& host) { return host.ip == ip; });
+        if (found != state_.hosts.end() && !cancel_ && !port_cancel_) {
+            found->open_ports = std::move(open);
+            found->ports_scanned = true;
+            found->os_hint = os_hint_from_ports(found->open_ports);
+            const auto banner_hint = os_hint_from_banner(banner);
+            if (banner_hint != "Inconclusive") found->os_hint = banner_hint;
+            found->os_evidence = banner.empty() ? "TCP service pattern only; OS not verified" :
+                                                   banner + " (server claim; OS not verified)";
+        }
     }
 #else
     (void)ip;
