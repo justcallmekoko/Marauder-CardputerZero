@@ -27,5 +27,14 @@ int main() {
     if (platform::lan::discovery_method_names(platform::lan::Arp | platform::lan::Tcp) !=
         "ARP, TCP") return 10;
     if (!platform::lan::discovery_method_names(0).empty()) return 11;
+    if (platform::lan::important_ports().size() != 20 ||
+        platform::lan::important_ports().front() != 21 ||
+        platform::lan::important_ports().back() != 9100) return 12;
+    std::string error;
+    if (platform::lan::parse_custom_ports("443, 22,443, 65535", error) !=
+        std::vector<unsigned>({22, 443, 65535}) || !error.empty()) return 13;
+    for (const auto& invalid : {"", "0", "65536", "22,", ",22", "22,,80", "22-80", "2x"}) {
+        if (!platform::lan::parse_custom_ports(invalid, error).empty() || error.empty()) return 14;
+    }
     return 0;
 }

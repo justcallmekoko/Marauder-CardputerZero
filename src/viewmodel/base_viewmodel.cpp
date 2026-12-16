@@ -578,6 +578,8 @@ void BaseViewModel::lan_move(int direction) {
     std::size_t* cursor = nullptr;
     if (lan_view_ == LanView::Methods) {
         count = 4; cursor = &lan_method_cursor_;
+    } else if (lan_view_ == LanView::PortSetup) {
+        count = 4; cursor = &lan_port_setup_cursor_;
     } else if (lan_view_ == LanView::Hosts) {
         count = lan_snapshot_.hosts.size(); cursor = &lan_cursor_;
     } else if (lan_view_ == LanView::Actions) {
@@ -607,16 +609,57 @@ void BaseViewModel::lan_select() {
         lan_action_cursor_ = 0;
         lan_view_ = LanView::Actions;
     } else if (lan_view_ == LanView::Actions) {
-        if (lan_action_cursor_ == 3) {
-            (void)lan_session_.inspect(lan_selected_ip_);
+        lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
+                    lan_action_cursor_ == 1 ? LanView::PortSetup :
+                    lan_action_cursor_ == 2 ? LanView::Ports : LanView::Fingerprint;
+        if (lan_view_ == LanView::PortSetup) { lan_port_setup_cursor_ = 0; lan_port_error_.clear(); }
+        lan_port_cursor_ = 0;
+    } else if (lan_view_ == LanView::PortSetup) {
+        if (lan_port_setup_cursor_ == 3) {
+            lan_view_ = LanView::PortEditor;
+            lan_port_error_.clear();
         } else {
-            if (lan_action_cursor_ != 0 && lan_cursor_ < lan_snapshot_.hosts.size() &&
-                !lan_snapshot_.hosts[lan_cursor_].ports_scanned)
-                (void)lan_session_.inspect(lan_selected_ip_);
-            lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
-                        lan_action_cursor_ == 1 ? LanView::Ports : LanView::Fingerprint;
-            lan_port_cursor_ = 0;
+            std::vector<unsigned> ports;
+            std::string scope;
+            if (lan_port_setup_cursor_ == 0) {
+                ports = platform::lan::important_ports(); scope = "Important services";
+            } else {
+                const unsigned limit = lan_port_setup_cursor_ == 1 ? 1024 : 65535;
+                ports.reserve(limit);
+                for (unsigned port = 1; port <= limit; ++port) ports.push_back(port);
+                scope = lan_port_setup_cursor_ == 1 ? "First 1024 TCP" : "All TCP ports";
+            }
+            if (lan_session_.inspect(lan_selected_ip_, std::move(ports), std::move(scope))) {
+                lan_snapshot_ = lan_session_.snapshot();
+                lan_view_ = LanView::Ports;
+                lan_port_cursor_ = 0;
+            } else lan_port_error_ = "Could not start port probe";
         }
+    }
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_port_key(uint32_t key) {
+    if (lan_view_ != LanView::PortEditor) return;
+    if (key == LV_KEY_ESC) {
+        lan_view_ = LanView::PortSetup;
+        lan_port_error_.clear();
+    } else if (key == LV_KEY_ENTER) {
+        std::string error;
+        auto ports = platform::lan::parse_custom_ports(lan_custom_ports_, error);
+        if (!error.empty()) lan_port_error_ = std::move(error);
+        else if (lan_session_.inspect(lan_selected_ip_, std::move(ports), "Custom TCP ports")) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_view_ = LanView::Ports;
+            lan_port_cursor_ = 0;
+            lan_port_error_.clear();
+        } else lan_port_error_ = "Could not start port probe";
+    } else if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL) {
+        if (!lan_custom_ports_.empty()) lan_custom_ports_.pop_back();
+        lan_port_error_.clear();
+    } else if (((key >= '0' && key <= '9') || key == ',' || key == ' ') &&
+               lan_custom_ports_.size() < 160) {
+        lan_custom_ports_.push_back(static_cast<char>(key));
+        lan_port_error_.clear();
     }
     lan_generation_.set(lan_generation_.value() + 1);
 }
@@ -628,6 +671,7 @@ void BaseViewModel::lan_back() {
         else show_dashboard_page();
     } else if (lan_view_ == LanView::Hosts) show_dashboard_page();
     else if (lan_view_ == LanView::Actions) lan_view_ = LanView::Hosts;
+    else if (lan_view_ == LanView::PortEditor) lan_view_ = LanView::PortSetup;
     else lan_view_ = LanView::Actions;
     lan_generation_.set(lan_generation_.value() + 1);
 }

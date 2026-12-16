@@ -39,6 +39,8 @@ struct Host {
     std::string os_hint{"Inconclusive"};
     std::string os_evidence{"No fingerprint evidence yet"};
     bool ports_scanned{};
+    unsigned ports_checked{};
+    unsigned ports_total{};
 };
 
 struct Snapshot {
@@ -49,12 +51,17 @@ struct Snapshot {
     bool scanning{};
     bool probing_ports{};
     std::string probing_ip;
+    std::string port_scope;
+    unsigned port_checked{};
+    unsigned port_total{};
     std::uint64_t generation{};
 };
 
 std::vector<Interface> interfaces();
 std::vector<std::string> scan_addresses(const Interface& iface);
 const char* service_name(unsigned port);
+std::vector<unsigned> important_ports();
+std::vector<unsigned> parse_custom_ports(const std::string& text, std::string& error);
 std::string os_hint_from_ports(const std::vector<Port>& ports);
 std::string os_hint_from_banner(const std::string& banner);
 
@@ -67,11 +74,11 @@ public:
     Session() = default;
     void start(Interface iface, unsigned methods);
     void stop();
-    bool inspect(std::string ip);
+    bool inspect(std::string ip, std::vector<unsigned> ports, std::string scope);
     Snapshot snapshot() const;
 private:
     void discover(Interface iface, unsigned methods);
-    void probe_ports(std::string ip);
+    void probe_ports(std::string ip, std::vector<unsigned> ports);
     mutable std::mutex mutex_;
     Interface iface_;
     Snapshot state_;

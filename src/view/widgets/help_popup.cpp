@@ -385,8 +385,10 @@ void HelpPopup::update_rows(model::AppPage page) {
                    {"ENTER", "Check a method, start scan, or open host"},
                    {"C", "Cycle connected IPv4 interface"},
                    {"D", "Configure a new local subnet sweep"},
+                   {"PORTS", "Important, first 1024, all 65535, or custom TCP"},
+                   {"CUSTOM", "Type comma-separated ports; Enter starts probe"},
                    {"ESC", "Back one level"},
-                   {"SCOPE", "At most 254 local addresses; 20 common TCP ports per host"},
+                   {"SCOPE", "At most 254 local addresses per discovery sweep"},
                    {"OS", "Fingerprint hints are not verified operating systems"}};
     } else if (page == model::AppPage::BluetoothAttack) {
         badge = "BT SWIFT PAIR";

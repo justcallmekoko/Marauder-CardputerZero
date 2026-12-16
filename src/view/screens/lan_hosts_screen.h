@@ -14,6 +14,6 @@ private:
     void render();
     struct Row { lv_obj_t *box{}, *name{}, *meta{}; view::widgets::SelectionCheckbox checkbox{}; };
     std::array<Row, 4> rows_{};
-    lv_obj_t *title_{}, *count_{}, *status_{}, *details_{};
+    lv_obj_t *title_{}, *count_{}, *status_{}, *details_{}, *progress_{};
 };
 } // namespace screen

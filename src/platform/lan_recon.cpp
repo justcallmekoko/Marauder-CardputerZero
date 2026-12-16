@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -277,6 +278,41 @@ const char* service_name(unsigned port) {
     }
 }
 
+std::vector<unsigned> important_ports() {
+    return {21, 22, 23, 25, 53, 80, 110, 139, 443, 445, 554, 631, 1883,
+            3306, 3389, 5432, 5900, 8080, 8443, 9100};
+}
+
+std::vector<unsigned> parse_custom_ports(const std::string& text, std::string& error) {
+    error.clear();
+    std::vector<unsigned> ports;
+    if (text.empty()) { error = "Enter one or more TCP ports"; return {}; }
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const auto end = text.find(',', start);
+        const auto last = end == std::string::npos ? text.size() : end;
+        auto first = start;
+        while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) ++first;
+        auto stop = last;
+        while (stop > first && std::isspace(static_cast<unsigned char>(text[stop - 1]))) --stop;
+        if (first == stop) { error = "Remove empty comma entries"; return {}; }
+        unsigned port = 0;
+        for (auto i = first; i < stop; ++i) {
+            const auto digit = static_cast<unsigned char>(text[i]);
+            if (!std::isdigit(digit)) { error = "Use numbers separated by commas"; return {}; }
+            port = port * 10 + static_cast<unsigned>(digit - '0');
+            if (port > 65535) { error = "Ports must be 1 to 65535"; return {}; }
+        }
+        if (port == 0) { error = "Ports must be 1 to 65535"; return {}; }
+        ports.push_back(port);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    std::sort(ports.begin(), ports.end());
+    ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
+    return ports;
+}
+
 std::string os_hint_from_ports(const std::vector<Port>& ports) {
     const auto has = [&](unsigned port) {
         return std::any_of(ports.begin(), ports.end(),
@@ -396,60 +432,96 @@ void Session::discover(Interface iface, unsigned methods) {
 #endif
 }
 
-bool Session::inspect(std::string ip) {
+bool Session::inspect(std::string ip, std::vector<unsigned> ports, std::string scope) {
+    if (ports.empty() || ports.size() > 65535 ||
+        std::any_of(ports.begin(), ports.end(), [](unsigned port) { return port == 0 || port > 65535; }))
+        return false;
+    std::sort(ports.begin(), ports.end());
+    ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
     port_cancel_ = true;
     if (ports_thread_.joinable()) ports_thread_.join();
     port_cancel_ = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+            [&](const auto& host) { return host.ip == ip; });
+        if (found == state_.hosts.end()) return false;
+        found->open_ports.clear();
+        found->ports_scanned = false;
+        found->ports_checked = 0;
+        found->ports_total = static_cast<unsigned>(ports.size());
+        found->os_hint = "Inconclusive";
+        found->os_evidence = "Port scan in progress";
         state_.probing_ports = true;
         state_.probing_ip = ip;
+        state_.port_scope = std::move(scope);
+        state_.port_checked = 0;
+        state_.port_total = static_cast<unsigned>(ports.size());
         ++state_.generation;
     }
-    ports_thread_ = std::thread(&Session::probe_ports, this, std::move(ip));
+    ports_thread_ = std::thread(&Session::probe_ports, this, std::move(ip), std::move(ports));
     return true;
 }
 
-void Session::probe_ports(std::string ip) {
+void Session::probe_ports(std::string ip, std::vector<unsigned> ports) {
 #if defined(__linux__) && !USE_DESKTOP
     Interface iface;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         iface = iface_;
     }
-    static constexpr std::array<unsigned, 20> ports = {
-        21, 22, 23, 25, 53, 80, 110, 139, 443, 445, 554, 631, 1883,
-        3306, 3389, 5432, 5900, 8080, 8443, 9100};
-    std::vector<Port> open;
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> workers;
     std::string banner;
-    if (!iface.address.empty()) for (const auto port : ports) {
-        if (cancel_ || port_cancel_) break;
-        int fd = -1;
-        if (connect_to(iface, ip, port, 140, &fd) == ConnectResult::Open) {
-            open.push_back({port, service_name(port)});
-            if (port == 22 || port == 80 || port == 8080) {
-                const auto candidate = read_banner(fd, port);
-                if (!candidate.empty()) banner = candidate;
+    const auto worker_count = std::min<std::size_t>(32, ports.size());
+    for (std::size_t i = 0; i < worker_count; ++i) workers.emplace_back([&, this] {
+        while (!cancel_ && !port_cancel_) {
+            const auto index = next.fetch_add(1);
+            if (index >= ports.size()) break;
+            const auto port = ports[index];
+            int fd = -1;
+            const bool open = !iface.address.empty() &&
+                connect_to(iface, ip, port, 120, &fd) == ConnectResult::Open;
+            std::string candidate;
+            if (open) {
+                if (port == 22 || port == 80 || port == 8080) candidate = read_banner(fd, port);
+                close(fd);
             }
-            close(fd);
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (cancel_ || port_cancel_) break;
+            const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                [&](const auto& host) { return host.ip == ip; });
+            if (found == state_.hosts.end()) break;
+            ++state_.port_checked;
+            ++found->ports_checked;
+            if (open) {
+                found->open_ports.push_back({port, service_name(port)});
+                std::sort(found->open_ports.begin(), found->open_ports.end(),
+                    [](const Port& a, const Port& b) { return a.number < b.number; });
+                if (!candidate.empty()) banner = std::move(candidate);
+            }
+            if (open || state_.port_checked % 16 == 0 || state_.port_checked == state_.port_total)
+                ++state_.generation;
         }
-    }
+    });
+    for (auto& worker : workers) worker.join();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
             [&](const auto& host) { return host.ip == ip; });
-        if (found != state_.hosts.end() && !cancel_ && !port_cancel_) {
-            found->open_ports = std::move(open);
-            found->ports_scanned = true;
+        if (found != state_.hosts.end()) {
+            found->ports_scanned = !cancel_ && !port_cancel_ && found->ports_checked == found->ports_total;
             found->os_hint = os_hint_from_ports(found->open_ports);
             const auto banner_hint = os_hint_from_banner(banner);
             if (banner_hint != "Inconclusive") found->os_hint = banner_hint;
-            found->os_evidence = banner.empty() ? "TCP service pattern only; OS not verified" :
-                                                   banner + " (server claim; OS not verified)";
+            found->os_evidence = banner.empty() ?
+                (found->ports_scanned ? "TCP service pattern only; OS not verified" :
+                                        "Partial TCP service pattern; scan stopped") :
+                banner + " (server claim; OS not verified)";
         }
     }
 #else
-    (void)ip;
+    (void)ip; (void)ports;
 #endif
     std::lock_guard<std::mutex> lock(mutex_);
     state_.probing_ports = false;

@@ -192,6 +192,11 @@ private:
             if (!long_pressed) view_model_.bluetooth_search_key(key);
             return true;
         }
+        if (view_model_.current_page() == model::AppPage::LanHosts &&
+            view_model_.lan_view() == viewmodel::BaseViewModel::LanView::PortEditor) {
+            if (!long_pressed) view_model_.lan_port_key(key);
+            return true;
+        }
         const bool collection_help = view_model_.current_page() == model::AppPage::WifiScan ||
                                      view_model_.current_page() == model::AppPage::LanHosts ||
                                      view_model_.current_page() == model::AppPage::BluetoothCapture ||
@@ -486,7 +491,10 @@ private:
             if (action == NavigationAction::Previous) view_model_.lan_move(-1);
             else if (action == NavigationAction::Next) view_model_.lan_move(1);
             else if (key == LV_KEY_ENTER) view_model_.lan_select();
-            else if (key == 'd' || key == 'D') view_model_.restart_lan_scan();
+            else if ((key == 'd' || key == 'D') &&
+                     (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Methods))
+                view_model_.restart_lan_scan();
             else if ((key == 'c' || key == 'C' ||
                       (action == NavigationAction::Primary && key != LV_KEY_ENTER)) &&
                      (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||

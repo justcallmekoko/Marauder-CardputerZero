@@ -364,13 +364,14 @@ public:
     void show_diagnostics_page();
     void show_adapters_page();
     void show_wifi_scan_page();
-    enum class LanView { Methods, Hosts, Actions, Information, Ports, Fingerprint };
+    enum class LanView { Methods, Hosts, Actions, PortSetup, PortEditor, Information, Ports, Fingerprint };
     void show_lan_hosts_page();
     void restart_lan_scan();
     void start_lan_scan();
     void cycle_lan_interface();
     void lan_move(int direction);
     void lan_select();
+    void lan_port_key(uint32_t key);
     void lan_back();
     const platform::lan::Snapshot& lan_snapshot() const { return lan_snapshot_; }
     lv_subject_t* lan_subject() { return lan_generation_.native(); }
@@ -379,6 +380,9 @@ public:
     std::size_t lan_action_cursor() const { return lan_action_cursor_; }
     std::size_t lan_port_cursor() const { return lan_port_cursor_; }
     std::size_t lan_method_cursor() const { return lan_method_cursor_; }
+    std::size_t lan_port_setup_cursor() const { return lan_port_setup_cursor_; }
+    const std::string& lan_custom_ports() const { return lan_custom_ports_; }
+    const std::string& lan_port_error() const { return lan_port_error_; }
     unsigned lan_methods() const { return lan_methods_; }
     unsigned lan_available_methods() const { return lan_available_methods_; }
     const std::string& lan_setup_status() const { return lan_setup_status_; }
@@ -1169,7 +1173,8 @@ private:
     std::vector<platform::lan::Interface> lan_interfaces_;
     reactive::IntSubject lan_generation_{0};
     LanView lan_view_{LanView::Hosts};
-    std::size_t lan_interface_index_{}, lan_cursor_{}, lan_action_cursor_{}, lan_port_cursor_{}, lan_method_cursor_{};
+    std::size_t lan_interface_index_{}, lan_cursor_{}, lan_action_cursor_{}, lan_port_cursor_{}, lan_method_cursor_{}, lan_port_setup_cursor_{};
+    std::string lan_custom_ports_, lan_port_error_;
     unsigned lan_methods_{platform::lan::AllDiscoveryMethods};
     unsigned lan_available_methods_{platform::lan::AllDiscoveryMethods};
     std::string lan_setup_status_;
