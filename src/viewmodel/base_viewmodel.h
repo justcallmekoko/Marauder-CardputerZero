@@ -1166,6 +1166,7 @@ private:
     LanView lan_view_{LanView::Hosts};
     std::size_t lan_interface_index_{}, lan_cursor_{}, lan_action_cursor_{}, lan_port_cursor_{};
     std::string lan_selected_ip_;
+    std::string lan_scan_interface_;
     reactive::IntSubject inventory_generation_{0};
     int traffic_step_{};
     std::string wifi_scan_interface_;

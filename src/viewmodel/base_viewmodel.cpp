@@ -520,14 +520,20 @@ void BaseViewModel::show_lan_hosts_page() {
     if (lan_interface_index_ >= lan_interfaces_.size()) lan_interface_index_ = 0;
     model_.set_current_page(model::AppPage::LanHosts);
     publish_navigation();
-    if (lan_snapshot_.hosts.empty()) restart_lan_scan();
+    if (lan_interfaces_.empty() || lan_snapshot_.hosts.empty() ||
+        lan_scan_interface_ != lan_interfaces_[lan_interface_index_].name + "/" +
+                               lan_interfaces_[lan_interface_index_].address) restart_lan_scan();
     else lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::restart_lan_scan() {
     if (lan_interface_index_ >= lan_interfaces_.size()) {
+        lan_session_.stop();
+        lan_scan_interface_.clear();
         lan_snapshot_ = {};
         lan_snapshot_.status = "Connect WiFi or Ethernet to a local network";
     } else {
+        lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
+                              lan_interfaces_[lan_interface_index_].address;
         lan_session_.start(lan_interfaces_[lan_interface_index_]);
         lan_snapshot_ = lan_session_.snapshot();
     }

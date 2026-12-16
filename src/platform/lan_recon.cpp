@@ -192,7 +192,6 @@ std::string os_hint_from_ports(const std::vector<Port>& ports) {
             [port](const auto& item) { return item.number == port; });
     };
     if (has(3389) && has(445)) return "Windows-like services";
-    if (has(9100) || has(631)) return "Printer-like services";
     return "Inconclusive";
 }
 
@@ -278,6 +277,10 @@ void Session::discover(Interface iface) {
     ++state_.generation;
 #else
     (void)iface;
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.scanning = false;
+    state_.status = "LAN scan unavailable in simulator";
+    ++state_.generation;
 #endif
 }
 
