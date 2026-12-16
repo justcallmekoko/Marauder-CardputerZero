@@ -76,7 +76,8 @@ void LanHostsScreen::render() {
         detail = "IPv4  " + host->ip + "\nMAC  " + (host->mac.empty() ? "Not resolved" : vm.screen_mac(host->mac)) +
             "\nVendor  " + vendor.substr(0, 30) +
             "\nSeen  " + host->discovery + "\nPorts  " +
-            (host->ports_scanned ? std::to_string(host->open_ports.size()) + " open / 20 checked" : "Scanning...") +
+            (host->ports_scanned ? std::to_string(host->open_ports.size()) + " open / 20 checked" :
+             scan.probing_ports ? "Scanning..." : "Not scanned") +
             "\nOS  " + host->os_hint;
     } else if (view == View::Fingerprint && host) {
         detail = "OS hint  " + host->os_hint + "\n\n" + host->os_evidence +
@@ -84,7 +85,7 @@ void LanHostsScreen::render() {
     } else if (view == View::Ports && host && host->open_ports.empty()) {
         detail = scan.probing_ports ? "Checking 20 common TCP ports..." :
             host->ports_scanned ? "No open ports among 20 checked.\nOther ports may still be open." :
-                                  "Open host actions to scan ports.";
+                                  "Port scan could not start.\nTry Rescan ports.";
     }
     if (detail.empty()) lv_obj_add_flag(details_, LV_OBJ_FLAG_HIDDEN);
     else {

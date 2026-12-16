@@ -569,12 +569,13 @@ void BaseViewModel::lan_select() {
         lan_selected_ip_ = lan_snapshot_.hosts[lan_cursor_].ip;
         lan_action_cursor_ = 0;
         lan_view_ = LanView::Actions;
-        if (!lan_snapshot_.hosts[lan_cursor_].ports_scanned)
-            (void)lan_session_.inspect(lan_selected_ip_);
     } else if (lan_view_ == LanView::Actions) {
         if (lan_action_cursor_ == 3) {
             (void)lan_session_.inspect(lan_selected_ip_);
         } else {
+            if (lan_action_cursor_ != 0 && lan_cursor_ < lan_snapshot_.hosts.size() &&
+                !lan_snapshot_.hosts[lan_cursor_].ports_scanned)
+                (void)lan_session_.inspect(lan_selected_ip_);
             lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
                         lan_action_cursor_ == 1 ? LanView::Ports : LanView::Fingerprint;
             lan_port_cursor_ = 0;
