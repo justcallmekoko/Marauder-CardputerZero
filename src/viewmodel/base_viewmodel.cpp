@@ -264,6 +264,7 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    lan_session_.stop();
     if (attack_kind_ != AttackKind::None) {
         // Every monitor request is deadline-bound and start/stop/recovery use
         // bounded reap escalation. This budget covers the longest worker path
@@ -496,6 +497,7 @@ platform::MonitorCaptureResult BaseViewModel::acquire_monitor_capture() {
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
+    if (model_.current_page() == model::AppPage::LanHosts) lan_session_.stop();
     request_attack_stop("Navigation requested");
     stop_evil_portal_and_restore_monitor();
     deauth_entry_ = false;
@@ -509,6 +511,76 @@ void BaseViewModel::show_dashboard_page() {
     pwnagotchi_fox_.reset();
     model_.set_current_page(model::AppPage::Dashboard);
     publish_navigation();
+}
+void BaseViewModel::show_lan_hosts_page() {
+    lan_interfaces_ = platform::lan::interfaces();
+    lan_view_ = LanView::Hosts;
+    lan_cursor_ = 0;
+    lan_selected_ip_.clear();
+    if (lan_interface_index_ >= lan_interfaces_.size()) lan_interface_index_ = 0;
+    model_.set_current_page(model::AppPage::LanHosts);
+    publish_navigation();
+    if (lan_snapshot_.hosts.empty()) restart_lan_scan();
+    else lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::restart_lan_scan() {
+    if (lan_interface_index_ >= lan_interfaces_.size()) {
+        lan_snapshot_ = {};
+        lan_snapshot_.status = "Connect WiFi or Ethernet to a local network";
+    } else {
+        lan_session_.start(lan_interfaces_[lan_interface_index_]);
+        lan_snapshot_ = lan_session_.snapshot();
+    }
+    lan_view_ = LanView::Hosts;
+    lan_cursor_ = 0;
+    lan_selected_ip_.clear();
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::cycle_lan_interface() {
+    lan_interfaces_ = platform::lan::interfaces();
+    if (lan_interfaces_.empty()) { restart_lan_scan(); return; }
+    lan_interface_index_ = (lan_interface_index_ + 1) % lan_interfaces_.size();
+    restart_lan_scan();
+}
+void BaseViewModel::lan_move(int direction) {
+    std::size_t count = 0;
+    std::size_t* cursor = nullptr;
+    if (lan_view_ == LanView::Hosts) {
+        count = lan_snapshot_.hosts.size(); cursor = &lan_cursor_;
+    } else if (lan_view_ == LanView::Actions) {
+        count = 4; cursor = &lan_action_cursor_;
+    } else if (lan_view_ == LanView::Ports && lan_cursor_ < lan_snapshot_.hosts.size()) {
+        count = lan_snapshot_.hosts[lan_cursor_].open_ports.size(); cursor = &lan_port_cursor_;
+    }
+    if (!cursor || !count) return;
+    *cursor = (*cursor + count + (direction < 0 ? count - 1 : 1)) % count;
+    if (lan_view_ == LanView::Hosts) lan_selected_ip_ = lan_snapshot_.hosts[*cursor].ip;
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_select() {
+    if (lan_view_ == LanView::Hosts) {
+        if (lan_cursor_ >= lan_snapshot_.hosts.size()) return;
+        lan_selected_ip_ = lan_snapshot_.hosts[lan_cursor_].ip;
+        lan_action_cursor_ = 0;
+        lan_view_ = LanView::Actions;
+        if (!lan_snapshot_.hosts[lan_cursor_].ports_scanned)
+            (void)lan_session_.inspect(lan_selected_ip_);
+    } else if (lan_view_ == LanView::Actions) {
+        if (lan_action_cursor_ == 3) {
+            (void)lan_session_.inspect(lan_selected_ip_);
+        } else {
+            lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
+                        lan_action_cursor_ == 1 ? LanView::Ports : LanView::Fingerprint;
+            lan_port_cursor_ = 0;
+        }
+    }
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_back() {
+    if (lan_view_ == LanView::Hosts) show_dashboard_page();
+    else if (lan_view_ == LanView::Actions) lan_view_ = LanView::Hosts;
+    else lan_view_ = LanView::Actions;
+    lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::show_diagnostics_page() {
     stop_wifi_capture();
@@ -4725,6 +4797,9 @@ void BaseViewModel::marauder_menu_activate() {
         case model::MarauderMenuAction::OpenWifiScan:
             show_wifi_scan_page();
             break;
+        case model::MarauderMenuAction::OpenLanHosts:
+            show_lan_hosts_page();
+            break;
         case model::MarauderMenuAction::OpenStations:
             show_station_inventory_page();
             break;
@@ -6466,6 +6541,19 @@ void BaseViewModel::request_quit() {
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->model_.current_page() == model::AppPage::LanHosts) {
+            auto snapshot = self->lan_session_.snapshot();
+            if (snapshot.generation != self->lan_snapshot_.generation) {
+                self->lan_snapshot_ = std::move(snapshot);
+                if (!self->lan_selected_ip_.empty()) {
+                    const auto found = std::find_if(self->lan_snapshot_.hosts.begin(), self->lan_snapshot_.hosts.end(),
+                        [&](const auto& host) { return host.ip == self->lan_selected_ip_; });
+                    if (found != self->lan_snapshot_.hosts.end())
+                        self->lan_cursor_ = static_cast<std::size_t>(found - self->lan_snapshot_.hosts.begin());
+                }
+                self->lan_generation_.set(self->lan_generation_.value() + 1);
+            }
+        }
         self->apply_pending_monitor_reconcile();
         if (self->evil_portal_session_.active()) {
             const auto events = self->evil_portal_session_.poll();

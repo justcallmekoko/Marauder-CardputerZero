@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace platform::lan {
+
+struct Interface {
+    std::string name;
+    std::string address;
+    std::string netmask;
+    bool default_route{};
+};
+
+struct Port {
+    unsigned number{};
+    std::string service;
+};
+
+struct Host {
+    std::string ip;
+    std::string mac;
+    std::string discovery;
+    std::vector<Port> open_ports;
+    std::string os_hint{"Inconclusive"};
+    std::string os_evidence{"No fingerprint evidence yet"};
+    bool ports_scanned{};
+};
+
+struct Snapshot {
+    std::vector<Host> hosts;
+    std::string status;
+    unsigned tested{};
+    unsigned total{};
+    bool scanning{};
+    bool probing_ports{};
+    std::uint64_t generation{};
+};
+
+std::vector<Interface> interfaces();
+std::vector<std::string> scan_addresses(const Interface& iface);
+const char* service_name(unsigned port);
+std::string os_hint_from_ports(const std::vector<Port>& ports);
+std::string os_hint_from_banner(const std::string& banner);
+
+// Owns bounded workers. All reads are snapshots; no UI object is touched off-thread.
+class Session {
+public:
+    ~Session();
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+    Session() = default;
+    void start(Interface iface);
+    void stop();
+    bool inspect(std::string ip);
+    Snapshot snapshot() const;
+private:
+    void discover(Interface iface);
+    void probe_ports(std::string ip);
+    mutable std::mutex mutex_;
+    Interface iface_;
+    Snapshot state_;
+    std::atomic<bool> cancel_{false};
+    std::thread discovery_thread_;
+    std::thread ports_thread_;
+};
+
+} // namespace platform::lan

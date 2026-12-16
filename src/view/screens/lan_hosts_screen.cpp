@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "lan_hosts_screen.h"
+#include "asset_manager.h"
+#include "bindings.h"
+#include "theme.h"
+
+#include <algorithm>
+
+namespace screen {
+LanHostsScreen::LanHostsScreen(viewmodel::BaseViewModel& vm, app::AssetManager& assets)
+    : BaseScreen(vm, assets) { init(); }
+
+void LanHostsScreen::build_content(lv_obj_t* content) {
+    const auto colors = view::palette(view_model().is_dark_mode());
+    const auto label = [&](lv_obj_t* parent, int x, int y, int width, int size) {
+        auto* object = lv_label_create(parent);
+        lv_obj_set_pos(object, x, y);
+        lv_obj_set_width(object, width);
+        lv_label_set_long_mode(object, LV_LABEL_LONG_CLIP);
+        auto* font = assets().load_standard_font(size);
+        lv_obj_set_style_text_font(object, font ? font : LV_FONT_DEFAULT, 0);
+        lv_obj_set_style_text_color(object, colors.text, 0);
+        return object;
+    };
+    title_ = label(content, 8, 1, 215, 14);
+    count_ = label(content, 220, 3, 92, 10);
+    lv_obj_set_style_text_align(count_, LV_TEXT_ALIGN_RIGHT, 0);
+    status_ = label(content, 8, 19, 304, 10);
+    details_ = label(content, 11, 35, 298, 12);
+    lv_label_set_long_mode(details_, LV_LABEL_LONG_WRAP);
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        auto& row = rows_[i];
+        row.box = lv_obj_create(content);
+        lv_obj_remove_style_all(row.box);
+        lv_obj_set_pos(row.box, 5, 29 + static_cast<int>(i) * 24);
+        lv_obj_set_size(row.box, 310, 23);
+        lv_obj_set_style_radius(row.box, 4, 0);
+        lv_obj_set_style_bg_opa(row.box, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(row.box, 1, 0);
+        lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
+        row.name = label(row.box, 6, 3, 185, 12);
+        row.meta = label(row.box, 192, 5, 110, 10);
+        lv_obj_set_style_text_align(row.meta, LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    reactive::observe_obj(content, view_model().lan_subject(), [](lv_observer_t* observer, lv_subject_t*) {
+        static_cast<LanHostsScreen*>(lv_observer_get_user_data(observer))->render();
+    }, this);
+}
+
+void LanHostsScreen::render() {
+    auto& vm = view_model();
+    const auto colors = view::palette(vm.is_dark_mode());
+    const auto& scan = vm.lan_snapshot();
+    const auto view = vm.lan_view();
+    using View = viewmodel::BaseViewModel::LanView;
+    const auto* iface = vm.lan_interface();
+    const auto* host = vm.lan_cursor() < scan.hosts.size() ? &scan.hosts[vm.lan_cursor()] : nullptr;
+    lv_label_set_text(title_, view == View::Hosts ? "LAN / live hosts" :
+        view == View::Actions ? "LAN / host actions" :
+        view == View::Information ? "LAN / information" :
+        view == View::Ports ? "LAN / open ports" : "LAN / fingerprint");
+    lv_label_set_text_fmt(count_, "%u hosts", static_cast<unsigned>(scan.hosts.size()));
+    lv_obj_set_style_text_color(count_, colors.success, 0);
+    std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
+    if (view == View::Hosts) status += "  " + std::to_string(scan.tested) + "/" + std::to_string(scan.total) +
+        (scan.scanning ? " LIVE" : " DONE");
+    else if (host) status += "  > " + host->ip + (scan.probing_ports ? "  PROBING" : "");
+    lv_label_set_text(status_, status.c_str());
+    lv_obj_set_style_text_color(status_, scan.scanning || scan.probing_ports ? colors.success : colors.info, 0);
+
+    std::string detail;
+    if (view == View::Hosts && scan.hosts.empty()) detail = scan.status.empty() ? "Searching local subnet..." : scan.status;
+    else if (view == View::Information && host) {
+        const auto vendor = host->mac.empty() ? std::string("Unknown") :
+            platform::wireless::vendor_for_mac(host->mac);
+        detail = "IPv4  " + host->ip + "\nMAC  " + (host->mac.empty() ? "Not resolved" : vm.screen_mac(host->mac)) +
+            "\nVendor  " + vendor.substr(0, 30) +
+            "\nSeen  " + host->discovery + "\nPorts  " +
+            (host->ports_scanned ? std::to_string(host->open_ports.size()) + " open / 20 checked" : "Scanning...") +
+            "\nOS  " + host->os_hint;
+    } else if (view == View::Fingerprint && host) {
+        detail = "OS hint  " + host->os_hint + "\n\n" + host->os_evidence +
+            "\n\nService patterns are clues, not proof.\nNo active OS probe was sent.";
+    } else if (view == View::Ports && host && host->open_ports.empty()) {
+        detail = scan.probing_ports ? "Checking 20 common TCP ports..." :
+            host->ports_scanned ? "No open ports among 20 checked.\nOther ports may still be open." :
+                                  "Open host actions to scan ports.";
+    }
+    if (detail.empty()) lv_obj_add_flag(details_, LV_OBJ_FLAG_HIDDEN);
+    else {
+        lv_label_set_text(details_, detail.c_str());
+        lv_obj_remove_flag(details_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    const std::size_t count = view == View::Hosts ? scan.hosts.size() :
+                              view == View::Actions ? 4 :
+                              view == View::Ports && host ? host->open_ports.size() : 0;
+    const std::size_t cursor = view == View::Hosts ? vm.lan_cursor() :
+                               view == View::Actions ? vm.lan_action_cursor() : vm.lan_port_cursor();
+    const std::size_t first = cursor >= rows_.size() ? cursor - rows_.size() + 1 : 0;
+    for (std::size_t slot = 0; slot < rows_.size(); ++slot) {
+        auto& row = rows_[slot];
+        const auto index = first + slot;
+        if (index >= count) { lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN); continue; }
+        lv_obj_remove_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+        if (view == View::Hosts) {
+            const auto& item = scan.hosts[index];
+            lv_label_set_text(row.name, item.ip.c_str());
+            const auto meta = item.mac.empty() ? "LIVE" : vm.screen_mac(item.mac).substr(9);
+            lv_label_set_text(row.meta, meta.c_str());
+        } else if (view == View::Actions) {
+            static constexpr const char* names[] = {"Information", "Open ports", "OS fingerprint", "Rescan ports"};
+            static constexpr const char* tags[] = {"HOST", "TCP", "EVIDENCE", "REFRESH"};
+            lv_label_set_text(row.name, names[index]);
+            lv_label_set_text(row.meta, tags[index]);
+        } else {
+            const auto& port = host->open_ports[index];
+            lv_label_set_text_fmt(row.name, "TCP %u", port.number);
+            lv_label_set_text(row.meta, port.service.c_str());
+        }
+        const bool selected = index == cursor;
+        lv_obj_set_style_bg_color(row.box, selected ? colors.button : colors.surface, 0);
+        lv_obj_set_style_border_color(row.box, selected ? colors.primary : colors.border, 0);
+        lv_obj_set_style_text_color(row.name, selected ? colors.primary : colors.text, 0);
+        lv_obj_set_style_text_color(row.meta, view == View::Hosts ? colors.success : colors.info, 0);
+    }
+    set_key_guide(view == View::Hosts ? "F/X Host  Enter Actions  C Link  D Scan  I Keys" :
+                  view == View::Actions ? "F/X Action  Enter Open  I Keys  Esc Hosts" :
+                  view == View::Ports ? "F/X Scroll  I Keys  Esc Actions" : "I Keys  Esc Actions");
+}
+} // namespace screen

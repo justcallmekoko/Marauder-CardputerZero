@@ -54,15 +54,15 @@ int main() {
 
     MarauderMenuModel menu;
     menu.activate();                  // WiFi
-    menu.activate();                  // WiFi > Discover (five-item two-column grid)
-    if (menu.columns() != 2 || menu.item_count() != 5) return 10;
+    menu.activate();                  // WiFi > Discover (six-item two-column grid)
+    if (menu.columns() != 2 || menu.item_count() != 6) return 10;
 
     // Horizontal navigation crosses the 4/5 page edge in both directions.
     if (!select(menu, 3)) return 11;
     menu.move(1, 0);
-    if (menu.selected_index() != 4 || layout::first_visible(menu.selected_index(), 5, 2) != 4) return 12;
+    if (menu.selected_index() != 4 || layout::first_visible(menu.selected_index(), 6, 2) != 4) return 12;
     menu.move(-1, 0);
-    if (menu.selected_index() != 3 || layout::first_visible(menu.selected_index(), 5, 2) != 0) return 13;
+    if (menu.selected_index() != 3 || layout::first_visible(menu.selected_index(), 6, 2) != 0) return 13;
 
     // Vertical navigation reaches the incomplete page, wraps, and activation maps to the cursor.
     if (!select(menu, 2)) return 14;
@@ -76,7 +76,7 @@ int main() {
     // Back restores the parent selection; returning re-enters at the submenu's first item.
     if (!menu.back() || menu.selected_index() != 0 || menu.item_count() != 4) return 18;
     menu.activate();
-    if (menu.selected_index() != 0 || menu.item_count() != 5) return 19;
+    if (menu.selected_index() != 0 || menu.item_count() != 6) return 19;
 
     // WiFi Attacks is the other two-column menu over capacity, including an unavailable tile.
     menu.back();

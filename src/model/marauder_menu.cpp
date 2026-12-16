@@ -34,6 +34,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Probe Requests", Color::Magenta, Action::OpenProbeRequests, Id::Main, false, true, RadioRequirement::Monitor},
         {"Pineapple Detector", Color::Yellow, Action::OpenPineapple, Id::Main, false, true, RadioRequirement::Monitor},
         {"Pwnagotchi", Color::Magenta, Action::OpenPwnagotchi, Id::Main, false, true, RadioRequirement::Monitor},
+        {"LAN Hosts", Color::Green, Action::OpenLanHosts, Id::Main, false, true},
     };
     static const std::vector<Item> wifi_monitor = {
         {"Raw Frames", Color::Orange, Action::OpenRawCapture, Id::Main, false, true, RadioRequirement::Monitor},

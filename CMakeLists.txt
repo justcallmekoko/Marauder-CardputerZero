@@ -626,6 +626,11 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    add_executable(lan_recon_test tests/lan_recon_test.cpp src/platform/lan_recon.cpp)
+    target_include_directories(lan_recon_test PRIVATE src/platform)
+    target_link_libraries(lan_recon_test PRIVATE Threads::Threads)
+    target_compile_definitions(lan_recon_test PRIVATE USE_DESKTOP=1)
+    add_test(NAME lan_recon_test COMMAND lan_recon_test)
     add_executable(cluster_pn_test tests/cluster_pn_test.cpp src/platform/cluster_pn.cpp)
     target_include_directories(cluster_pn_test PRIVATE src/platform)
     add_test(NAME cluster_pn_test COMMAND cluster_pn_test)

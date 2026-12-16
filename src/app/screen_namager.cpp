@@ -12,6 +12,7 @@
 #include "diagnostics_screen.h"
 #include "activity_screen.h"
 #include "wifi_scan_screen.h"
+#include "lan_hosts_screen.h"
 #include "traffic_screen.h"
 #include "wifi_channel_screen.h"
 #include "pwnagotchi_screen.h"
@@ -163,6 +164,11 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::Pwnagotchi:
             load_screen(std::make_unique<screen::PwnagotchiScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::LanHosts:
+            load_screen(std::make_unique<screen::LanHostsScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

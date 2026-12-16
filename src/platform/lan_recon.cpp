@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "lan_recon.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <utility>
+
+#if defined(__linux__)
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace platform::lan {
+namespace {
+
+bool ipv4(const std::string& text, std::uint32_t& out) {
+    unsigned a{}, b{}, c{}, d{};
+    char extra{};
+    if (std::sscanf(text.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 ||
+        a > 255 || b > 255 || c > 255 || d > 255) return false;
+    out = (a << 24) | (b << 16) | (c << 8) | d;
+    return true;
+}
+
+std::string address_text(std::uint32_t address) {
+    return std::to_string(address >> 24) + "." +
+        std::to_string((address >> 16) & 255) + "." +
+        std::to_string((address >> 8) & 255) + "." +
+        std::to_string(address & 255);
+}
+
+#if defined(__linux__)
+std::string arp_mac(const std::string& ip, const std::string& iface) {
+    std::ifstream file("/proc/net/arp");
+    std::string line;
+    std::getline(file, line);
+    while (std::getline(file, line)) {
+        std::istringstream row(line);
+        std::string address, hwtype, flags, mac, mask, device;
+        if (row >> address >> hwtype >> flags >> mac >> mask >> device &&
+            address == ip && device == iface && flags == "0x2" &&
+            mac != "00:00:00:00:00:00") return mac;
+    }
+    return {};
+}
+
+// A TCP refusal is positive evidence of a live host; a timeout is not.
+enum class ConnectResult { Timeout, Refused, Open };
+ConnectResult connect_to(const std::string& source, const std::string& ip, unsigned port,
+                         int timeout_ms, int* open_fd = nullptr) {
+    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return ConnectResult::Timeout;
+    const auto close_if_needed = [&] { if (!open_fd) close(fd); };
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    if (inet_pton(AF_INET, source.c_str(), &local.sin_addr) != 1 ||
+        bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
+        close(fd); return ConnectResult::Timeout;
+    }
+    sockaddr_in remote{};
+    remote.sin_family = AF_INET;
+    remote.sin_port = htons(static_cast<std::uint16_t>(port));
+    if (inet_pton(AF_INET, ip.c_str(), &remote.sin_addr) != 1) {
+        close(fd); return ConnectResult::Timeout;
+    }
+    const int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+        close(fd); return ConnectResult::Timeout;
+    }
+    int error = 0;
+    if (connect(fd, reinterpret_cast<sockaddr*>(&remote), sizeof(remote)) != 0) {
+        error = errno;
+        if (error == EINPROGRESS) {
+            pollfd pfd{fd, static_cast<short>(POLLOUT | POLLERR), 0};
+            if (poll(&pfd, 1, timeout_ms) > 0) {
+                socklen_t length = sizeof(error);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0) error = errno;
+            } else error = ETIMEDOUT;
+        }
+    }
+    if (!error) {
+        if (open_fd) *open_fd = fd;
+        close_if_needed();
+        return ConnectResult::Open;
+    }
+    close(fd);
+    return error == ECONNREFUSED ? ConnectResult::Refused : ConnectResult::Timeout;
+}
+
+std::string read_banner(int fd, unsigned port) {
+    if (port == 80 || port == 8080 || port == 443) {
+        // TLS is deliberately not attempted. Plain HTTP may reveal a Server header.
+        if (port == 443) return {};
+        static constexpr char request[] = "HEAD / HTTP/1.0\r\n\r\n";
+        (void)send(fd, request, sizeof(request) - 1, MSG_NOSIGNAL);
+    }
+    pollfd pfd{fd, POLLIN, 0};
+    if (poll(&pfd, 1, 180) <= 0) return {};
+    std::array<char, 256> buffer{};
+    const auto count = recv(fd, buffer.data(), buffer.size() - 1, 0);
+    if (count <= 0) return {};
+    std::string text(buffer.data(), static_cast<std::size_t>(count));
+    for (auto& ch : text) if (ch == '\r') ch = '\n';
+    if (port == 22) {
+        const auto end = text.find('\n');
+        return text.substr(0, std::min<std::size_t>(end, 90));
+    }
+    const auto header = text.find("Server:");
+    if (header == std::string::npos) return {};
+    const auto end = text.find('\n', header);
+    return text.substr(header, std::min<std::size_t>(end - header, 90));
+}
+#endif
+} // namespace
+
+std::vector<Interface> interfaces() {
+    std::vector<Interface> result;
+#if defined(__linux__) && !USE_DESKTOP
+    std::set<std::string> routes;
+    std::ifstream route("/proc/net/route");
+    std::string line;
+    std::getline(route, line);
+    while (std::getline(route, line)) {
+        std::istringstream row(line);
+        std::string name, destination;
+        if (row >> name >> destination && destination == "00000000") routes.insert(name);
+    }
+    ifaddrs* root = nullptr;
+    if (getifaddrs(&root) != 0) return result;
+    for (auto* current = root; current; current = current->ifa_next) {
+        if (!current->ifa_addr || !current->ifa_netmask ||
+            current->ifa_addr->sa_family != AF_INET ||
+            !(current->ifa_flags & IFF_UP) || !(current->ifa_flags & IFF_RUNNING) ||
+            (current->ifa_flags & IFF_LOOPBACK) ||
+            (current->ifa_flags & IFF_POINTOPOINT)) continue;
+        const auto* address = reinterpret_cast<const sockaddr_in*>(current->ifa_addr);
+        const auto* mask = reinterpret_cast<const sockaddr_in*>(current->ifa_netmask);
+        char ip[INET_ADDRSTRLEN]{}, netmask[INET_ADDRSTRLEN]{};
+        if (!inet_ntop(AF_INET, &address->sin_addr, ip, sizeof(ip)) ||
+            !inet_ntop(AF_INET, &mask->sin_addr, netmask, sizeof(netmask))) continue;
+        result.push_back({current->ifa_name, ip, netmask,
+                          routes.count(current->ifa_name) != 0});
+    }
+    freeifaddrs(root);
+    std::stable_sort(result.begin(), result.end(), [](const auto& left, const auto& right) {
+        return left.default_route && !right.default_route;
+    });
+#endif
+    return result;
+}
+
+std::vector<std::string> scan_addresses(const Interface& iface) {
+    std::uint32_t local{}, mask{};
+    if (!ipv4(iface.address, local) || !ipv4(iface.netmask, mask) || !mask) return {};
+    // Keep a broad enterprise subnet scan predictable on this small display/device.
+    if (mask < 0xffffff00U) mask = 0xffffff00U;
+    const auto network = local & mask;
+    const auto broadcast = network | ~mask;
+    std::vector<std::string> result;
+    for (auto address = network + 1; address < broadcast; ++address)
+        if (address != local) result.push_back(address_text(address));
+    return result;
+}
+
+const char* service_name(unsigned port) {
+    switch (port) {
+        case 21: return "FTP"; case 22: return "SSH"; case 23: return "Telnet";
+        case 25: return "SMTP"; case 53: return "DNS"; case 80: return "HTTP";
+        case 110: return "POP3"; case 139: return "NetBIOS"; case 443: return "HTTPS";
+        case 445: return "SMB"; case 554: return "RTSP"; case 631: return "IPP";
+        case 1883: return "MQTT"; case 3306: return "MySQL"; case 3389: return "RDP";
+        case 5432: return "Postgres"; case 5900: return "VNC"; case 8080: return "HTTP-alt";
+        case 8443: return "HTTPS-alt"; case 9100: return "JetDirect";
+        default: return "TCP";
+    }
+}
+
+std::string os_hint_from_ports(const std::vector<Port>& ports) {
+    const auto has = [&](unsigned port) {
+        return std::any_of(ports.begin(), ports.end(),
+            [port](const auto& item) { return item.number == port; });
+    };
+    if (has(3389) && has(445)) return "Windows-like services";
+    if (has(9100) || has(631)) return "Printer-like services";
+    return "Inconclusive";
+}
+
+std::string os_hint_from_banner(const std::string& banner) {
+    if (banner.find("OpenSSH_for_Windows") != std::string::npos ||
+        banner.find("Microsoft-IIS") != std::string::npos) return "Windows-like banner";
+    if (banner.find("Ubuntu") != std::string::npos) return "Ubuntu-like banner";
+    if (banner.find("Debian") != std::string::npos) return "Debian-like banner";
+    if (banner.find("FreeBSD") != std::string::npos) return "FreeBSD-like banner";
+    if (banner.find("Dropbear") != std::string::npos) return "Embedded Unix-like banner";
+    return "Inconclusive";
+}
+
+Session::~Session() { stop(); }
+
+void Session::stop() {
+    cancel_ = true;
+    if (discovery_thread_.joinable()) discovery_thread_.join();
+    if (ports_thread_.joinable()) ports_thread_.join();
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.scanning = false;
+    state_.probing_ports = false;
+    ++state_.generation;
+}
+
+void Session::start(Interface iface) {
+    stop();
+    cancel_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        iface_ = iface;
+        state_ = {};
+        state_.total = static_cast<unsigned>(scan_addresses(iface).size());
+        state_.scanning = state_.total != 0;
+        state_.status = state_.scanning ? "Probing " + iface.name + " / " + iface.address :
+                                          "No usable IPv4 subnet";
+        ++state_.generation;
+    }
+    if (state_.scanning) discovery_thread_ = std::thread(&Session::discover, this, std::move(iface));
+}
+
+Snapshot Session::snapshot() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_;
+}
+
+void Session::discover(Interface iface) {
+#if defined(__linux__) && !USE_DESKTOP
+    const auto addresses = scan_addresses(iface);
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> workers;
+    for (unsigned worker = 0; worker < 8; ++worker) workers.emplace_back([&, this] {
+        while (!cancel_) {
+            const auto index = next.fetch_add(1);
+            if (index >= addresses.size()) break;
+            const auto& ip = addresses[index];
+            bool answered = false;
+            for (const auto port : {80u, 443u, 22u, 445u}) {
+                if (cancel_) break;
+                if (connect_to(iface.address, ip, port, 110) != ConnectResult::Timeout) {
+                    answered = true; break;
+                }
+            }
+            const auto mac = arp_mac(ip, iface.name);
+            if (!mac.empty()) answered = true;
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++state_.tested;
+            if (answered) {
+                state_.hosts.push_back({ip, mac, mac.empty() ? "TCP response" :
+                                        "Local link / TCP probe"});
+                std::sort(state_.hosts.begin(), state_.hosts.end(), [](const auto& a, const auto& b) {
+                    std::uint32_t first{}, second{};
+                    ipv4(a.ip, first); ipv4(b.ip, second); return first < second;
+                });
+            }
+            ++state_.generation;
+        }
+    });
+    for (auto& worker : workers) worker.join();
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.scanning = false;
+    state_.status = cancel_ ? "Scan stopped" : "Scan complete";
+    ++state_.generation;
+#else
+    (void)iface;
+#endif
+}
+
+bool Session::inspect(std::string ip) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_.probing_ports) return false;
+    }
+    if (ports_thread_.joinable()) ports_thread_.join();
+    cancel_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        state_.probing_ports = true;
+        ++state_.generation;
+    }
+    ports_thread_ = std::thread(&Session::probe_ports, this, std::move(ip));
+    return true;
+}
+
+void Session::probe_ports(std::string ip) {
+#if defined(__linux__) && !USE_DESKTOP
+    Interface iface;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        iface = iface_;
+    }
+    const auto source = iface.address;
+    static constexpr std::array<unsigned, 20> ports = {
+        21, 22, 23, 25, 53, 80, 110, 139, 443, 445, 554, 631, 1883,
+        3306, 3389, 5432, 5900, 8080, 8443, 9100};
+    std::vector<Port> open;
+    std::string banner;
+    if (!source.empty()) for (const auto port : ports) {
+        if (cancel_) break;
+        int fd = -1;
+        if (connect_to(source, ip, port, 140, &fd) == ConnectResult::Open) {
+            open.push_back({port, service_name(port)});
+            if (port == 22 || port == 80 || port == 8080) {
+                const auto candidate = read_banner(fd, port);
+                if (!candidate.empty()) banner = candidate;
+            }
+            close(fd);
+        }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+        [&](const auto& host) { return host.ip == ip; });
+    if (found != state_.hosts.end()) {
+        found->open_ports = std::move(open);
+        found->ports_scanned = !cancel_;
+        found->os_hint = os_hint_from_ports(found->open_ports);
+        const auto banner_hint = os_hint_from_banner(banner);
+        if (banner_hint != "Inconclusive") found->os_hint = banner_hint;
+        found->os_evidence = banner.empty() ? "TCP service pattern only; OS not verified" :
+                                               banner + " (server claim; OS not verified)";
+    }
+#else
+    (void)ip;
+#endif
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.probing_ports = false;
+    ++state_.generation;
+}
+
+} // namespace platform::lan

@@ -59,7 +59,7 @@ int main() {
         std::string(menu.item(1).label) != "Monitor" || std::string(menu.item(2).label) != "Attacks" ||
         std::string(menu.item(3).label) != "Setup") return 20;
     menu.activate();
-    if (menu.depth() != 3 || menu.item_count() != 5 || std::string(menu.title()) != "WiFi > Discover") return 21;
+    if (menu.depth() != 3 || menu.item_count() != 6 || std::string(menu.title()) != "WiFi > Discover") return 21;
     if (menu.activate() != MarauderMenuAction::OpenWifiScan) return 22;
     menu.next();
     if (menu.item(1).radio != model::RadioRequirement::Monitor) return 23;
@@ -71,6 +71,9 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenPineapple) return 25;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenPwnagotchi) return 25;
+    menu.next();
+    if (menu.item(5).radio != model::RadioRequirement::None ||
+        menu.activate() != MarauderMenuAction::OpenLanHosts) return 25;
     menu.back();
     select_index(menu, 1);
     menu.activate();
