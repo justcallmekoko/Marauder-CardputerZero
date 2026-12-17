@@ -205,7 +205,7 @@ void LanHostsScreen::render() {
     } else if (view == View::ServiceDetail) {
         const auto first_line = std::min(vm.lan_service_detail_scroll(), scan.service_lines.size());
         for (auto index = first_line;
-             index < scan.service_lines.size() && index < first_line + 5; ++index) {
+             index < scan.service_lines.size() && index < first_line + 4; ++index) {
             if (!detail.empty()) detail += "\n";
             detail += scan.service_lines[index];
         }
