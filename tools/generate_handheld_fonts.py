@@ -32,7 +32,9 @@ def main():
             cwd=ROOT, check=True,
         )
         path = ROOT / target
-        path.write_text(NOTICE + path.read_text(encoding="utf-8"), encoding="utf-8")
+        generated = path.read_text(encoding="utf-8").rstrip() + "\n"
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(NOTICE + generated)
 
 
 if __name__ == "__main__":

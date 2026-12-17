@@ -621,4 +621,3 @@ lv_font_t marauder_handheld_20 = {
 
 
 #endif /*#if MARAUDER_HANDHELD_20*/
-
