@@ -45,7 +45,12 @@ bool write_pin(const std::string& path, int value) {
     const char text = value ? '1' : '0';
     const bool written = write(fd, &text, 1) == 1;
     const bool closed = close(fd) == 0;
-    return written && closed && read_pin(path) == value;
+    if (!written || !closed) return false;
+    for (unsigned attempt = 0; attempt < 5; ++attempt) {
+        if (read_pin(path) == value) return true;
+        if (attempt < 4) usleep(20'000);
+    }
+    return false;
 #else
     (void)path;
     (void)value;
@@ -92,8 +97,9 @@ bool ExpansionUsbSession::apply(bool usb_enabled) {
         write_pin(switch_path_, 0);
     if (!applied || read_pin(switch_path_) != (usb_enabled ? 1 : 0) ||
         (usb_enabled && read_pin(power_path_) != 1)) {
-        (void)set_pair(before_switch, before_power);
-        error_ = "Could not switch expansion USB pins";
+        error_ = set_pair(before_switch, before_power) ?
+            "Could not switch expansion USB pins" :
+            "Expansion USB state changed; exit to restore";
         return false;
     }
     changed_ = true;
