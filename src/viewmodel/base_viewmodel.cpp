@@ -513,6 +513,7 @@ void BaseViewModel::show_dashboard_page() {
     publish_navigation();
 }
 void BaseViewModel::show_lan_hosts_page(bool services) {
+    lan_entry_services_ = services;
     lan_interfaces_ = platform::lan::interfaces();
     lan_available_methods_ = platform::lan::available_discovery_methods();
     lan_methods_ &= lan_available_methods_;
@@ -522,9 +523,11 @@ void BaseViewModel::show_lan_hosts_page(bool services) {
     if (lan_interface_index_ >= lan_interfaces_.size()) lan_interface_index_ = 0;
     model_.set_current_page(model::AppPage::LanHosts);
     publish_navigation();
-    const bool cached = !lan_interfaces_.empty() &&
-                (!lan_snapshot_.hosts.empty() || lan_snapshot_.scanning) &&
-                lan_snapshot_.service_scan == services &&
+    const bool has_hosts = !lan_snapshot_.hosts.empty();
+    const bool reusable = services ?
+        lan_snapshot_.service_scan && (has_hosts || lan_snapshot_.scanning) :
+        has_hosts || (!lan_snapshot_.service_scan && lan_snapshot_.scanning);
+    const bool cached = !lan_interfaces_.empty() && reusable &&
                 lan_scan_interface_ == lan_interfaces_[lan_interface_index_].name + "/" +
                                        lan_interfaces_[lan_interface_index_].address;
     lan_view_ = cached ? (services ? LanView::ServiceResults : LanView::Hosts) :
@@ -699,7 +702,7 @@ void BaseViewModel::lan_port_key(uint32_t key) {
 }
 void BaseViewModel::lan_back() {
     if (lan_view_ == LanView::Methods) {
-        if (!lan_snapshot_.service_scan && !lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
+        if (!lan_entry_services_ && !lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
             (lan_interface() ? lan_interface()->name + "/" + lan_interface()->address : ""))
             lan_view_ = LanView::Hosts;
         else show_dashboard_page();
@@ -708,7 +711,7 @@ void BaseViewModel::lan_back() {
     else if (lan_view_ == LanView::ServiceEditor) lan_view_ = LanView::ServiceSetup;
     else if (lan_view_ == LanView::ServiceResults) show_dashboard_page();
     else if (lan_view_ == LanView::Actions)
-        lan_view_ = lan_snapshot_.service_scan ? LanView::ServiceResults : LanView::Hosts;
+        lan_view_ = lan_entry_services_ ? LanView::ServiceResults : LanView::Hosts;
     else if (lan_view_ == LanView::PortEditor) lan_view_ = LanView::PortSetup;
     else if (lan_view_ == LanView::Ports) {
         if (lan_snapshot_.probing_ports) {

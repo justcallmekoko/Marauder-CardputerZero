@@ -1175,6 +1175,7 @@ private:
     std::vector<platform::lan::Interface> lan_interfaces_;
     reactive::IntSubject lan_generation_{0};
     LanView lan_view_{LanView::Hosts};
+    bool lan_entry_services_{};
     std::size_t lan_interface_index_{}, lan_cursor_{}, lan_action_cursor_{}, lan_port_cursor_{}, lan_method_cursor_{}, lan_port_setup_cursor_{}, lan_service_cursor_{};
     std::string lan_custom_ports_, lan_port_error_;
     unsigned lan_methods_{platform::lan::AllDiscoveryMethods};
