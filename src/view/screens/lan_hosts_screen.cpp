@@ -138,7 +138,8 @@ void LanHostsScreen::render() {
         if (input.size() > 52) input = "..." + input.substr(input.size() - 49);
         detail = "Enter TCP ports separated by commas\n\n" +
             (input.empty() ? std::string("e.g. 22,80,443") : input + "_") +
-            "\n\nEnter probes  Esc goes back";
+            (view == View::ServiceEditor ? "\n\nEnter searches subnet  Esc back" :
+                                           "\n\nEnter probes host  Esc back");
     } else if (view == View::Ports && host && host->open_ports.empty()) {
         detail = !host->ports_total ? "No port probe yet.\nChoose Probe ports in host actions." :
             scan.probing_ports && scan.probing_ip == host->ip ?
