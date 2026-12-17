@@ -47,6 +47,7 @@
 #include "cluster_pn.h"
 #include "cluster_receipts.h"
 #include "lan_recon.h"
+#include "evidence_files.h"
 #include "expansion_usb.h"
 
 #include <algorithm>
@@ -378,6 +379,9 @@ public:
     void lan_select();
     void lan_port_key(uint32_t key);
     void lan_begin_filter();
+    std::string save_lan_session();
+    bool lan_offline() const { return lan_offline_; }
+    bool lan_archive_partial() const { return lan_archive_partial_; }
     void lan_back();
     std::vector<std::size_t> lan_visible_hosts() const;
     std::vector<std::string> lan_identity_lines() const;
@@ -402,9 +406,26 @@ public:
     unsigned lan_methods() const { return lan_methods_; }
     unsigned lan_available_methods() const { return lan_available_methods_; }
     const std::string& lan_setup_status() const { return lan_setup_status_; }
+    const std::string& lan_archive_label() const { return lan_archive_label_; }
     const platform::lan::Interface* lan_interface() const {
+        if (lan_offline_) return &lan_offline_interface_;
         return lan_interface_index_ < lan_interfaces_.size() ? &lan_interfaces_[lan_interface_index_] : nullptr;
     }
+    enum class EvidenceView { Files, Drives, Details };
+    void show_evidence_files_page(platform::evidence::Kind kind);
+    void evidence_move(int direction);
+    void evidence_select();
+    void evidence_export();
+    void evidence_back();
+    void evidence_refresh();
+    platform::evidence::Kind evidence_kind() const { return evidence_kind_; }
+    EvidenceView evidence_view() const { return evidence_view_; }
+    const auto& evidence_files() const { return evidence_files_; }
+    const auto& evidence_drives() const { return evidence_drives_; }
+    std::size_t evidence_cursor() const { return evidence_cursor_; }
+    const std::string& evidence_message() const { return evidence_message_; }
+    bool evidence_busy() const { return evidence_job_.valid(); }
+    lv_subject_t* evidence_subject() { return evidence_generation_.native(); }
     void show_raw_capture_page();
     void show_channel_page(bool summary);
     void toggle_channel_view();
@@ -470,6 +491,9 @@ public:
     void toggle_bluetooth_adapter_details();
     const std::string& selected_bluetooth_id() const { return model_.selected_bluetooth_id(); }
     void bluetooth_start_stop();
+    bool bluetooth_evidence_active() const { return bluetooth_evidence_.active(); }
+    std::uint64_t bluetooth_evidence_count() const { return bluetooth_evidence_.count(); }
+    std::string toggle_bluetooth_evidence();
     void bluetooth_restart_scan();
     void bluetooth_toggle_builder();
     void bluetooth_show_filters();
@@ -905,6 +929,7 @@ private:
     platform::GpsSession gps_session_;
     platform::BluetoothSession bluetooth_session_;
     platform::BluetoothHciSession bluetooth_hci_session_;
+    platform::evidence::BleWriter bluetooth_evidence_;
     platform::BluetoothAdvertiseSession bluetooth_advertise_session_;
     platform::BluetoothRawHciSession bluetooth_raw_hci_session_;
     platform::BluetoothFindMySoundSession bluetooth_sound_session_;
@@ -1188,6 +1213,12 @@ private:
     std::vector<platform::wireless::WifiNetwork> wifi_networks_;
     platform::lan::Session lan_session_;
     platform::lan::Snapshot lan_snapshot_;
+    platform::lan::Interface lan_offline_interface_;
+    bool lan_offline_{};
+    bool lan_archive_partial_{};
+    std::string lan_archive_label_;
+    std::int64_t lan_created_{};
+    unsigned lan_scan_methods_{};
     std::vector<platform::lan::Interface> lan_interfaces_;
     reactive::IntSubject lan_generation_{0};
     LanView lan_view_{LanView::Hosts};
@@ -1206,6 +1237,14 @@ private:
     std::string lan_setup_status_;
     std::string lan_selected_ip_;
     std::string lan_scan_interface_;
+    platform::evidence::Kind evidence_kind_{platform::evidence::Kind::Lan};
+    EvidenceView evidence_view_{EvidenceView::Files};
+    reactive::IntSubject evidence_generation_{0};
+    std::vector<platform::evidence::File> evidence_files_;
+    std::vector<platform::portal::UsbMount> evidence_drives_;
+    std::size_t evidence_cursor_{}, evidence_file_cursor_{};
+    std::string evidence_message_;
+    std::future<std::string> evidence_job_;
     reactive::IntSubject inventory_generation_{0};
     int traffic_step_{};
     std::string wifi_scan_interface_;

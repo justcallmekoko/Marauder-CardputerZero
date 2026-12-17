@@ -226,6 +226,23 @@ private:
                 view::widgets::ToastTone::Success : view::widgets::ToastTone::Warning, 3200);
             return true;
         }
+        if (!long_pressed && (key == 'v' || key == 'V') &&
+            view_model_.current_page() == model::AppPage::LanHosts && !view_model_.lan_offline() &&
+            (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+             view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults)) {
+            const auto result = view_model_.save_lan_session();
+            toast_->show(result, result == "LAN session saved" ?
+                view::widgets::ToastTone::Success : view::widgets::ToastTone::Warning, 3200);
+            return true;
+        }
+        if (!long_pressed && (key == 'r' || key == 'R') &&
+            view_model_.current_page() == model::AppPage::BluetoothCapture &&
+            view_model_.bluetooth_view() == 0) {
+            const auto result = view_model_.toggle_bluetooth_evidence();
+            toast_->show(result, view_model_.bluetooth_evidence_active() ?
+                view::widgets::ToastTone::Success : view::widgets::ToastTone::Default, 3200);
+            return true;
+        }
         if (!long_pressed && (key == 's' || key == 'S')) {
             if (view_model_.current_page() == model::AppPage::LanHosts &&
                 (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
@@ -510,6 +527,15 @@ private:
                       view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults))
                 view_model_.cycle_lan_interface();
             else if (action == NavigationAction::Back) view_model_.lan_back();
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::EvidenceFiles) {
+            if (action == NavigationAction::Previous) view_model_.evidence_move(-1);
+            else if (action == NavigationAction::Next) view_model_.evidence_move(1);
+            else if (key == LV_KEY_ENTER) view_model_.evidence_select();
+            else if (key == 'e' || key == 'E') view_model_.evidence_export();
+            else if (key == 'r' || key == 'R') view_model_.evidence_refresh();
+            else if (action == NavigationAction::Back) view_model_.evidence_back();
             return true;
         }
         if (view_model_.current_page() == model::AppPage::Updates) {

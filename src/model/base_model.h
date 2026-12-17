@@ -35,6 +35,7 @@ enum class AppPage {
     BluetoothCapture,
     CredentialImport,
     ReconSessions,
+    EvidenceFiles,
     Activity,
     Updates,
     WifiChannels,

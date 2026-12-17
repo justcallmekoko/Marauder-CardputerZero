@@ -503,6 +503,7 @@ bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
     if (model_.current_page() == model::AppPage::LanHosts) lan_session_.stop();
+    bluetooth_evidence_.stop();
     request_attack_stop("Navigation requested");
     stop_evil_portal_and_restore_monitor();
     deauth_entry_ = false;
@@ -518,6 +519,10 @@ void BaseViewModel::show_dashboard_page() {
     publish_navigation();
 }
 void BaseViewModel::show_lan_hosts_page(bool services) {
+    lan_offline_ = false;
+    lan_archive_partial_ = false;
+    lan_archive_label_.clear();
+    lan_snapshot_ = lan_session_.snapshot();
     lan_entry_services_ = services;
     lan_interfaces_ = platform::lan::interfaces();
     lan_available_methods_ = platform::lan::available_discovery_methods();
@@ -544,6 +549,7 @@ void BaseViewModel::show_lan_hosts_page(bool services) {
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::restart_lan_scan() {
+    if (lan_offline_) return;
     lan_session_.stop();
     lan_snapshot_ = lan_session_.snapshot();
     lan_filter_kind_ = LanFilter::All;
@@ -555,6 +561,7 @@ void BaseViewModel::restart_lan_scan() {
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::start_lan_scan() {
+    if (lan_offline_) return;
     if (lan_interface_index_ >= lan_interfaces_.size()) {
         lan_setup_status_ = "Connect a local IPv4 interface";
         lan_generation_.set(lan_generation_.value() + 1);
@@ -569,6 +576,8 @@ void BaseViewModel::start_lan_scan() {
     lan_filter_kind_ = LanFilter::All;
     lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
                           lan_interfaces_[lan_interface_index_].address;
+    lan_created_ = static_cast<std::int64_t>(std::time(nullptr));
+    lan_scan_methods_ = lan_methods_;
     lan_session_.start(lan_interfaces_[lan_interface_index_], lan_methods_);
     lan_snapshot_ = lan_session_.snapshot();
     lan_view_ = LanView::Hosts;
@@ -577,6 +586,7 @@ void BaseViewModel::start_lan_scan() {
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::cycle_lan_interface() {
+    if (lan_offline_) return;
     const bool service_setup = lan_view_ == LanView::ServiceSetup || lan_view_ == LanView::ServiceResults;
     lan_session_.stop();
     lan_snapshot_ = lan_session_.snapshot();
@@ -665,6 +675,18 @@ void BaseViewModel::lan_begin_filter() {
     lan_filter_cursor_ = 0;
     lan_generation_.set(lan_generation_.value() + 1);
 }
+std::string BaseViewModel::save_lan_session() {
+    if (lan_offline_) return "Offline evidence is already saved";
+    platform::evidence::LanSession session;
+    if (lan_interface_index_ >= lan_interfaces_.size()) return "No LAN interface selected";
+    session.created = lan_created_ ? lan_created_ : static_cast<std::int64_t>(std::time(nullptr));
+    session.interface = lan_interfaces_[lan_interface_index_];
+    session.methods = lan_scan_methods_;
+    session.snapshot = lan_session_.snapshot();
+    std::string name, error;
+    if (!platform::evidence::save_lan(session, name, error)) return error;
+    return "LAN session saved";
+}
 void BaseViewModel::lan_move(int direction) {
     std::size_t count = 0;
     std::size_t* cursor = nullptr;
@@ -694,7 +716,7 @@ void BaseViewModel::lan_move(int direction) {
     } else if (lan_view_ == LanView::Identity) {
         count = lan_identity_lines().size(); cursor = &lan_identity_scroll_;
     } else if (lan_view_ == LanView::Actions) {
-        count = 5; cursor = &lan_action_cursor_;
+        count = lan_offline_ ? 4 : 5; cursor = &lan_action_cursor_;
     } else if (lan_view_ == LanView::Ports && lan_cursor_ < lan_snapshot_.hosts.size()) {
         count = lan_snapshot_.hosts[lan_cursor_].open_ports.size(); cursor = &lan_port_cursor_;
     }
@@ -722,6 +744,8 @@ void BaseViewModel::lan_select() {
         } else if (lan_interface_index_ < lan_interfaces_.size() &&
                    lan_session_.start_services(lan_interfaces_[lan_interface_index_],
                        platform::lan::important_ports(), "Important services")) {
+            lan_created_ = static_cast<std::int64_t>(std::time(nullptr));
+            lan_scan_methods_ = 0;
             lan_filter_kind_ = LanFilter::All;
             lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
                                   lan_interfaces_[lan_interface_index_].address;
@@ -760,6 +784,7 @@ void BaseViewModel::lan_select() {
         lan_selected_ip_ = visible.empty() ? "" : lan_snapshot_.hosts[lan_cursor_].ip;
         lan_view_ = lan_filter_return_view_;
     } else if (lan_view_ == LanView::Ports) {
+        if (lan_offline_) return;
         if (lan_cursor_ >= lan_snapshot_.hosts.size() ||
             lan_port_cursor_ >= lan_snapshot_.hosts[lan_cursor_].open_ports.size()) return;
         const auto port = lan_snapshot_.hosts[lan_cursor_].open_ports[lan_port_cursor_].number;
@@ -769,30 +794,34 @@ void BaseViewModel::lan_select() {
             lan_view_ = LanView::ServiceDetail;
         }
     } else if (lan_view_ == LanView::ServiceDetail) {
+        if (lan_offline_) return;
         if (lan_session_.inspect_service(lan_selected_ip_, lan_snapshot_.inspecting_port)) {
             lan_snapshot_ = lan_session_.snapshot();
             lan_service_detail_scroll_ = 0;
         }
     } else if (lan_view_ == LanView::Identity) {
+        if (lan_offline_) return;
         if (lan_session_.inspect_identity(lan_selected_ip_)) {
             lan_snapshot_ = lan_session_.snapshot();
             lan_identity_scroll_ = 0;
         }
     } else if (lan_view_ == LanView::Actions) {
-        lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
-                    lan_action_cursor_ == 1 ? LanView::PortSetup :
-                    lan_action_cursor_ == 2 ? LanView::Ports :
-                    lan_action_cursor_ == 3 ? LanView::Fingerprint : LanView::Identity;
+        const auto index = lan_offline_ && lan_action_cursor_ ? lan_action_cursor_ + 1 : lan_action_cursor_;
+        lan_view_ = index == 0 ? LanView::Information :
+                    index == 1 ? LanView::PortSetup :
+                    index == 2 ? LanView::Ports :
+                    index == 3 ? LanView::Fingerprint : LanView::Identity;
         if (lan_view_ == LanView::PortSetup) { lan_port_setup_cursor_ = 0; lan_port_error_.clear(); }
         if (lan_view_ == LanView::Identity) {
             lan_identity_scroll_ = 0;
             if (lan_cursor_ < lan_snapshot_.hosts.size() &&
                 !lan_snapshot_.hosts[lan_cursor_].identity_checked &&
-                lan_session_.inspect_identity(lan_selected_ip_))
+                !lan_offline_ && lan_session_.inspect_identity(lan_selected_ip_))
                 lan_snapshot_ = lan_session_.snapshot();
         }
         lan_port_cursor_ = 0;
     } else if (lan_view_ == LanView::PortSetup) {
+        if (lan_offline_) return;
         if (lan_port_setup_cursor_ == 3) {
             lan_view_ = LanView::PortEditor;
             lan_port_error_.clear();
@@ -829,6 +858,8 @@ void BaseViewModel::lan_port_key(uint32_t key) {
             if (lan_interface_index_ < lan_interfaces_.size() &&
                 lan_session_.start_services(lan_interfaces_[lan_interface_index_],
                     std::move(ports), "Custom TCP ports")) {
+                lan_created_ = static_cast<std::int64_t>(std::time(nullptr));
+                lan_scan_methods_ = 0;
                 lan_filter_kind_ = LanFilter::All;
                 lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
                                       lan_interfaces_[lan_interface_index_].address;
@@ -855,6 +886,11 @@ void BaseViewModel::lan_port_key(uint32_t key) {
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::lan_back() {
+    if (lan_offline_ && (lan_view_ == LanView::Hosts || lan_view_ == LanView::ServiceResults)) {
+        lan_offline_ = false;
+        show_evidence_files_page(platform::evidence::Kind::Lan);
+        return;
+    }
     if (lan_view_ == LanView::Methods) {
         if (!lan_entry_services_ && !lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
             (lan_interface() ? lan_interface()->name + "/" + lan_interface()->address : ""))
@@ -870,7 +906,8 @@ void BaseViewModel::lan_back() {
     else if (lan_view_ == LanView::ServiceEditor) lan_view_ = LanView::ServiceSetup;
     else if (lan_view_ == LanView::ServiceResults) show_dashboard_page();
     else if (lan_view_ == LanView::Actions)
-        lan_view_ = lan_entry_services_ ? LanView::ServiceResults : LanView::Hosts;
+        lan_view_ = lan_offline_ ? LanView::Hosts :
+                    lan_entry_services_ ? LanView::ServiceResults : LanView::Hosts;
     else if (lan_view_ == LanView::PortEditor) lan_view_ = LanView::PortSetup;
     else if (lan_view_ == LanView::ServiceDetail) lan_view_ = LanView::Ports;
     else if (lan_view_ == LanView::Identity) lan_view_ = LanView::Actions;
@@ -2182,6 +2219,7 @@ void BaseViewModel::wifi_cycle_sort() {
     publish_wifi_scan();
 }
 void BaseViewModel::show_bluetooth_page(uint32_t filter, bool device_list) {
+    bluetooth_evidence_.stop();
     stop_wifi_capture();
     gps_log_.stop();
     wardrive_session_ = false;
@@ -2655,17 +2693,26 @@ void BaseViewModel::update_bluetooth_capture() {
     bluetooth_session_.poll(state); // BlueZ drives scanning; HCI delivers the uncoalesced reports below.
     if (!bluetooth_session_.active()) {
         bluetooth_hci_session_.stop();
+        bluetooth_evidence_.stop();
         bluetooth_status_ = state.empty() ? "Bluetooth discovery ended" : state;
         bluetooth_generation_.set(bluetooth_generation_.value() + 1);
         return;
     }
     std::string raw_state;
     bool changed = false;
+    bool evidence_error = false;
     const auto before = bluetooth_view_ == 2 ? bluetooth_visible_indices() : std::vector<std::size_t>{};
     const auto focus = bluetooth_cursor_ < before.size() ? before[bluetooth_cursor_] :
         static_cast<std::size_t>(-1);
     for (auto& sighting : bluetooth_hci_session_.poll(raw_state)) {
         ++bluetooth_total_;
+        if (bluetooth_evidence_.active()) {
+            std::string write_error;
+            if (!bluetooth_evidence_.append(sighting, write_error)) {
+                bluetooth_status_ = write_error;
+                evidence_error = changed = true;
+            }
+        }
         const auto classified = platform::ble::classify(sighting);
         if (!bluetooth_filter_ || (classified.matches & bluetooth_filter_)) {
             if (bluetooth_feed_.size() == 64) bluetooth_feed_.pop_front();
@@ -2734,13 +2781,30 @@ void BaseViewModel::update_bluetooth_capture() {
     }
     if (!raw_state.empty() && raw_state != "Ready") {
         bluetooth_session_.stop();
+        bluetooth_evidence_.stop();
         bluetooth_status_ = raw_state;
         changed = true;
-    } else if (raw_state == "Ready" || state == "Scanning") {
+    } else if (!evidence_error && (raw_state == "Ready" || state == "Scanning")) {
         bluetooth_status_ = "Raw HCI reports";
         changed = true;
-    } else if (!state.empty()) { bluetooth_status_ = state; changed = true; }
+    } else if (!evidence_error && !state.empty()) { bluetooth_status_ = state; changed = true; }
     if (changed) bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+}
+std::string BaseViewModel::toggle_bluetooth_evidence() {
+    if (bluetooth_evidence_.active()) {
+        const auto name = bluetooth_evidence_.name();
+        const auto count = bluetooth_evidence_.count();
+        bluetooth_evidence_.stop();
+        bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+        return "Saved " + std::to_string(count) + " reports to " + name;
+    }
+    if (model_.current_page() != model::AppPage::BluetoothCapture || bluetooth_view_ != 0 ||
+        !bluetooth_hci_session_.active() || !bluetooth_session_.active())
+        return "Start raw Bluetooth collection first";
+    std::string error;
+    if (!bluetooth_evidence_.start(bluetooth_adapter_name_, error)) return error;
+    bluetooth_generation_.set(bluetooth_generation_.value() + 1);
+    return "Recording Bluetooth advertisements";
 }
 void BaseViewModel::update_remote_bluetooth() {
     if (model_.current_page() != model::AppPage::RemoteId ||
@@ -3403,6 +3467,7 @@ void BaseViewModel::begin_remote_fox_hunt() {
     if (wifi_target) advance_wifi_channel();
 }
 void BaseViewModel::show_recon_sessions_page() {
+    bluetooth_evidence_.stop();
     stop_wifi_capture();
     bluetooth_session_.stop();
     bluetooth_hci_session_.stop();
@@ -3414,6 +3479,114 @@ void BaseViewModel::show_recon_sessions_page() {
     model_.set_current_page(model::AppPage::ReconSessions);
     publish_navigation();
     recon_generation_.set(recon_generation_.value() + 1);
+}
+void BaseViewModel::show_evidence_files_page(platform::evidence::Kind kind) {
+    bluetooth_evidence_.stop();
+    if (model_.current_page() == model::AppPage::LanHosts && !lan_offline_) lan_session_.stop();
+    evidence_kind_ = kind;
+    evidence_view_ = EvidenceView::Files;
+    evidence_cursor_ = 0;
+    evidence_files_ = platform::evidence::list(kind);
+    evidence_message_ = evidence_files_.empty() ? "No saved evidence files" : "Enter to view; E exports to USB";
+    model_.set_current_page(model::AppPage::EvidenceFiles);
+    publish_navigation();
+    evidence_generation_.set(evidence_generation_.value() + 1);
+}
+void BaseViewModel::evidence_refresh() {
+    if (evidence_job_.valid()) return;
+    if (evidence_view_ == EvidenceView::Drives) {
+        evidence_drives_ = platform::portal::usb_devices();
+        evidence_cursor_ = 0;
+        evidence_message_ = evidence_drives_.empty() ? "Insert a USB drive and press R" : "Choose a USB drive";
+        evidence_generation_.set(evidence_generation_.value() + 1);
+        return;
+    }
+    evidence_files_ = platform::evidence::list(evidence_kind_);
+    if (evidence_cursor_ >= evidence_files_.size()) evidence_cursor_ = 0;
+    evidence_message_ = evidence_files_.empty() ? "No saved evidence files" : "Files refreshed";
+    evidence_generation_.set(evidence_generation_.value() + 1);
+}
+void BaseViewModel::evidence_move(int direction) {
+    if (evidence_job_.valid()) return;
+    const auto count = evidence_view_ == EvidenceView::Drives ? evidence_drives_.size() :
+                       evidence_view_ == EvidenceView::Files ? evidence_files_.size() : 0;
+    if (!count) return;
+    evidence_cursor_ = (evidence_cursor_ + count + (direction < 0 ? count - 1 : 1)) % count;
+    evidence_generation_.set(evidence_generation_.value() + 1);
+}
+void BaseViewModel::evidence_select() {
+    if (evidence_job_.valid()) return;
+    if (evidence_view_ == EvidenceView::Files && evidence_cursor_ < evidence_files_.size()) {
+        if (evidence_kind_ == platform::evidence::Kind::Bluetooth) {
+            evidence_view_ = EvidenceView::Details;
+            evidence_file_cursor_ = evidence_cursor_;
+        } else {
+            platform::evidence::LanSession session;
+            std::string error;
+            if (!platform::evidence::load_lan(evidence_files_[evidence_cursor_].name, session, error)) {
+                evidence_message_ = error;
+            } else {
+                lan_session_.stop();
+                lan_offline_ = true;
+                lan_archive_partial_ = session.partial;
+                lan_offline_interface_ = session.interface;
+                lan_archive_label_ = evidence_files_[evidence_cursor_].name;
+                lan_snapshot_ = std::move(session.snapshot);
+                lan_view_ = LanView::Hosts;
+                lan_cursor_ = 0;
+                lan_filter_kind_ = LanFilter::All;
+                lan_selected_ip_.clear();
+                model_.set_current_page(model::AppPage::LanHosts);
+                publish_navigation();
+                lan_generation_.set(lan_generation_.value() + 1);
+                return;
+            }
+        }
+    } else if (evidence_view_ == EvidenceView::Drives && evidence_cursor_ < evidence_drives_.size() &&
+               evidence_file_cursor_ < evidence_files_.size()) {
+        const auto drive = evidence_drives_[evidence_cursor_];
+        const auto file = evidence_files_[evidence_file_cursor_].name;
+        const auto kind = evidence_kind_;
+        evidence_message_ = "Exporting to USB...";
+        try {
+            evidence_job_ = std::async(std::launch::async, [drive, file, kind] {
+                auto devices = platform::portal::usb_devices();
+                const auto found = std::find_if(devices.begin(), devices.end(), [&](const auto& item) {
+                    return item.interface == drive.interface && item.device_id == drive.device_id &&
+                           item.disk_sequence == drive.disk_sequence;
+                });
+                if (found == devices.end()) return std::string("USB drive changed or removed");
+                auto mounted = *found;
+                const auto result = platform::portal::mount_usb(mounted);
+                if (!result.ok) return result.message;
+                if (mounted.read_only) return std::string("USB drive is read-only");
+                std::string error;
+                if (!platform::evidence::export_to_usb(kind, file, mounted.mount_path, error)) return error;
+                return std::string("Exported to USB Marauder/") +
+                    (kind == platform::evidence::Kind::Lan ? "lan" : "bluetooth");
+            });
+        } catch (const std::system_error&) { evidence_message_ = "USB export worker unavailable"; }
+    }
+    evidence_generation_.set(evidence_generation_.value() + 1);
+}
+void BaseViewModel::evidence_export() {
+    if (evidence_job_.valid() || evidence_view_ == EvidenceView::Drives || evidence_files_.empty()) return;
+    if (evidence_view_ == EvidenceView::Files) evidence_file_cursor_ = evidence_cursor_;
+    evidence_drives_ = platform::portal::usb_devices();
+    evidence_view_ = EvidenceView::Drives;
+    evidence_cursor_ = 0;
+    evidence_message_ = evidence_drives_.empty() ? "Insert a USB drive and press R" : "Choose a USB drive";
+    evidence_generation_.set(evidence_generation_.value() + 1);
+}
+void BaseViewModel::evidence_back() {
+    if (evidence_job_.valid()) return;
+    if (evidence_view_ == EvidenceView::Files) show_dashboard_page();
+    else {
+        evidence_view_ = EvidenceView::Files;
+        evidence_cursor_ = std::min(evidence_file_cursor_, evidence_files_.empty() ?
+            std::size_t{0} : evidence_files_.size() - 1);
+        evidence_generation_.set(evidence_generation_.value() + 1);
+    }
 }
 std::string BaseViewModel::save_recon_session() {
     platform::recon::Session session;
@@ -5122,6 +5295,12 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case model::MarauderMenuAction::OpenReconSessions:
             show_recon_sessions_page();
+            break;
+        case model::MarauderMenuAction::OpenLanSessions:
+            show_evidence_files_page(platform::evidence::Kind::Lan);
+            break;
+        case model::MarauderMenuAction::OpenBluetoothEvidence:
+            show_evidence_files_page(platform::evidence::Kind::Bluetooth);
             break;
         case model::MarauderMenuAction::OpenDeauth:
             show_deauth_page();
@@ -6861,10 +7040,18 @@ void BaseViewModel::request_quit() {
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->evidence_job_.valid() &&
+            self->evidence_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            self->evidence_message_ = self->evidence_job_.get();
+            self->evidence_view_ = EvidenceView::Files;
+            self->evidence_cursor_ = self->evidence_file_cursor_;
+            self->evidence_generation_.set(self->evidence_generation_.value() + 1);
+        }
         if (self->model_.current_page() == model::AppPage::RadioSetup &&
             !self->radio_busy() && lv_tick_elaps(self->radio_refresh_tick_) >= 4000)
             self->load_radios({}, false, false, false);
         if (self->model_.current_page() == model::AppPage::LanHosts &&
+            !self->lan_offline_ &&
             self->lan_interface_index_ < self->lan_interfaces_.size()) {
             auto snapshot = self->lan_session_.snapshot();
             if (snapshot.generation != self->lan_snapshot_.generation) {

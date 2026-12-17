@@ -70,6 +70,8 @@ enum class MarauderMenuAction {
     OpenTraffic,
     OpenPcapFiles,
     OpenReconSessions,
+    OpenLanSessions,
+    OpenBluetoothEvidence,
     OpenWardriveFiles,
     OpenPortalFiles,
     OpenPortalCredentials,

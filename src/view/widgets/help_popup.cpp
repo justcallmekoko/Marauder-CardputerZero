@@ -386,6 +386,7 @@ void HelpPopup::update_rows(model::AppPage page) {
                    {"C", "Cycle connected IPv4 interface"},
                    {"D", "Configure a new local subnet sweep"},
                    {"S", "Browse host filters with live match counts"},
+                   {"V", "Save current LAN evidence, including partial scans"},
                    {"FIND", "Search the local subnet for selected TCP ports"},
                    {"SERVICES", "Choose 23 important services or type ports"},
                    {"PORTS", "Important, first 1024, all 65535, or custom TCP"},
@@ -411,6 +412,7 @@ void HelpPopup::update_rows(model::AppPage page) {
                 badge = "BT FEED";
                 entries = {{"F / X", "Scroll advertisements"}, {"ENTER", "Pause / resume collection"},
                            {"T", "Advertisement filters"}, {"B", "Toggle list builder"},
+                           {"R", "Record received advertisement reports"},
                            {"L", "Observed devices"}, {"D", "Start a new scan"},
                            {"V", "Save observed lists"}, {"ESC", "Back to menu"}};
                 break;
