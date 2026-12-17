@@ -366,7 +366,7 @@ public:
     void show_wifi_scan_page();
     enum class LanView { Methods, Hosts, ServiceSetup, ServiceEditor, ServiceResults,
                          Actions, PortSetup, PortEditor, Information, Ports, Fingerprint,
-                         FilterCategories, FilterValues };
+                         FilterCategories, FilterValues, ServiceDetail, Identity };
     enum class LanFilter { All, OS, Type, Port };
     struct LanFilterValue { std::string label; unsigned count{}; unsigned port{}; };
     void show_lan_hosts_page(bool services = false);
@@ -379,6 +379,7 @@ public:
     void lan_begin_filter();
     void lan_back();
     std::vector<std::size_t> lan_visible_hosts() const;
+    std::vector<std::string> lan_identity_lines() const;
     std::vector<LanFilterValue> lan_filter_values() const;
     unsigned lan_filter_category_count(LanFilter kind) const;
     std::string lan_filter_label() const;
@@ -392,6 +393,8 @@ public:
     std::size_t lan_port_setup_cursor() const { return lan_port_setup_cursor_; }
     std::size_t lan_service_cursor() const { return lan_service_cursor_; }
     std::size_t lan_filter_cursor() const { return lan_filter_cursor_; }
+    std::size_t lan_service_detail_scroll() const { return lan_service_detail_scroll_; }
+    std::size_t lan_identity_scroll() const { return lan_identity_scroll_; }
     LanFilter lan_filter_browse() const { return lan_filter_browse_; }
     const std::string& lan_custom_ports() const { return lan_custom_ports_; }
     const std::string& lan_port_error() const { return lan_port_error_; }
@@ -1188,6 +1191,8 @@ private:
     bool lan_entry_services_{};
     std::size_t lan_interface_index_{}, lan_cursor_{}, lan_action_cursor_{}, lan_port_cursor_{}, lan_method_cursor_{}, lan_port_setup_cursor_{}, lan_service_cursor_{};
     std::size_t lan_filter_cursor_{};
+    std::size_t lan_service_detail_scroll_{};
+    std::size_t lan_identity_scroll_{};
     LanFilter lan_filter_kind_{LanFilter::All}, lan_filter_browse_{LanFilter::All};
     LanView lan_filter_return_view_{LanView::Hosts};
     std::string lan_filter_value_;

@@ -604,6 +604,21 @@ std::vector<std::size_t> BaseViewModel::lan_visible_hosts() const {
     }
     return result;
 }
+std::vector<std::string> BaseViewModel::lan_identity_lines() const {
+    if (lan_cursor_ >= lan_snapshot_.hosts.size()) return {};
+    const auto& host = lan_snapshot_.hosts[lan_cursor_];
+    if (lan_snapshot_.inspecting_identity && lan_snapshot_.identity_ip == host.ip)
+        return {"Checking DNS PTR and mDNS...", "Results update when lookup completes"};
+    if (!host.identity_checked) return {"Select Enter to resolve names"};
+    std::vector<std::string> lines;
+    lines.push_back("DNS PTR: " + (host.dns_ptr.empty() ? "No reply" : host.dns_ptr));
+    lines.push_back("mDNS PTR: " + (host.mdns_ptr.empty() ? "No reply" : host.mdns_ptr));
+    lines.push_back("Advertised services: " + std::to_string(host.advertised_services.size()));
+    for (const auto& service : host.advertised_services) lines.push_back(service);
+    if (host.dns_ptr.empty() && host.mdns_ptr.empty() && host.advertised_services.empty())
+        lines.push_back("Names may be absent or blocked");
+    return lines;
+}
 std::vector<BaseViewModel::LanFilterValue> BaseViewModel::lan_filter_values() const {
     std::vector<LanFilterValue> result;
     if (lan_filter_browse_ == LanFilter::Port) {
@@ -670,8 +685,12 @@ void BaseViewModel::lan_move(int direction) {
         count = 4; cursor = &lan_filter_cursor_;
     } else if (lan_view_ == LanView::FilterValues) {
         count = lan_filter_values().size(); cursor = &lan_filter_cursor_;
+    } else if (lan_view_ == LanView::ServiceDetail) {
+        count = lan_snapshot_.service_lines.size(); cursor = &lan_service_detail_scroll_;
+    } else if (lan_view_ == LanView::Identity) {
+        count = lan_identity_lines().size(); cursor = &lan_identity_scroll_;
     } else if (lan_view_ == LanView::Actions) {
-        count = 4; cursor = &lan_action_cursor_;
+        count = 5; cursor = &lan_action_cursor_;
     } else if (lan_view_ == LanView::Ports && lan_cursor_ < lan_snapshot_.hosts.size()) {
         count = lan_snapshot_.hosts[lan_cursor_].open_ports.size(); cursor = &lan_port_cursor_;
     }
@@ -736,11 +755,38 @@ void BaseViewModel::lan_select() {
         lan_cursor_ = visible.empty() ? 0 : visible.front();
         lan_selected_ip_ = visible.empty() ? "" : lan_snapshot_.hosts[lan_cursor_].ip;
         lan_view_ = lan_filter_return_view_;
+    } else if (lan_view_ == LanView::Ports) {
+        if (lan_cursor_ >= lan_snapshot_.hosts.size() ||
+            lan_port_cursor_ >= lan_snapshot_.hosts[lan_cursor_].open_ports.size()) return;
+        const auto port = lan_snapshot_.hosts[lan_cursor_].open_ports[lan_port_cursor_].number;
+        if (lan_session_.inspect_service(lan_selected_ip_, port)) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_service_detail_scroll_ = 0;
+            lan_view_ = LanView::ServiceDetail;
+        }
+    } else if (lan_view_ == LanView::ServiceDetail) {
+        if (lan_session_.inspect_service(lan_selected_ip_, lan_snapshot_.inspecting_port)) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_service_detail_scroll_ = 0;
+        }
+    } else if (lan_view_ == LanView::Identity) {
+        if (lan_session_.inspect_identity(lan_selected_ip_)) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_identity_scroll_ = 0;
+        }
     } else if (lan_view_ == LanView::Actions) {
         lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
                     lan_action_cursor_ == 1 ? LanView::PortSetup :
-                    lan_action_cursor_ == 2 ? LanView::Ports : LanView::Fingerprint;
+                    lan_action_cursor_ == 2 ? LanView::Ports :
+                    lan_action_cursor_ == 3 ? LanView::Fingerprint : LanView::Identity;
         if (lan_view_ == LanView::PortSetup) { lan_port_setup_cursor_ = 0; lan_port_error_.clear(); }
+        if (lan_view_ == LanView::Identity) {
+            lan_identity_scroll_ = 0;
+            if (lan_cursor_ < lan_snapshot_.hosts.size() &&
+                !lan_snapshot_.hosts[lan_cursor_].identity_checked &&
+                lan_session_.inspect_identity(lan_selected_ip_))
+                lan_snapshot_ = lan_session_.snapshot();
+        }
         lan_port_cursor_ = 0;
     } else if (lan_view_ == LanView::PortSetup) {
         if (lan_port_setup_cursor_ == 3) {
@@ -822,6 +868,8 @@ void BaseViewModel::lan_back() {
     else if (lan_view_ == LanView::Actions)
         lan_view_ = lan_entry_services_ ? LanView::ServiceResults : LanView::Hosts;
     else if (lan_view_ == LanView::PortEditor) lan_view_ = LanView::PortSetup;
+    else if (lan_view_ == LanView::ServiceDetail) lan_view_ = LanView::Ports;
+    else if (lan_view_ == LanView::Identity) lan_view_ = LanView::Actions;
     else if (lan_view_ == LanView::Ports) {
         if (lan_snapshot_.probing_ports) {
             lan_session_.cancel_ports();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "lan_recon.h"
+#include "lan_service_probe.h"
 
 #include <algorithm>
 #include <string>
@@ -40,6 +41,13 @@ int main() {
         platform::lan::device_type_from_ports({Port{554, "RTSP"}}) != "Video device" ||
         platform::lan::device_type_from_ports({Port{22, "SSH"}}) != "SSH device" ||
         platform::lan::device_type_from_ports({}) != "Unclassified") return 21;
+    const auto http = platform::lan::inspect_http_text(
+        "HTTP/1.1 200 OK\r\nServer: nginx/1.25\r\nContent-Type: text/html\r\n\r\n"
+        "<html><title>Router Admin</title></html>");
+    if (http.lines.size() != 4 || http.lines[1] != "Server: nginx/1.25" ||
+        http.lines[3] != "Title: Router Admin") return 22;
+    if (platform::lan::ssh_key_fingerprint("host ssh-ed25519 AQID\n").find(
+            "ssh-ed25519 SHA256:") != 0) return 23;
     if (platform::lan::discovery_method_names(platform::lan::Arp | platform::lan::Tcp) !=
         "ARP, TCP") return 10;
     if (!platform::lan::discovery_method_names(0).empty()) return 11;

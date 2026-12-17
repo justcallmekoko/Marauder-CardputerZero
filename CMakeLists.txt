@@ -10,7 +10,7 @@ project(marauder_cardputerzero VERSION 0.6.122 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto SSL)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -423,6 +423,7 @@ target_link_libraries(${PROJECT_NAME}_platform
     PRIVATE
         Threads::Threads
         OpenSSL::Crypto
+        OpenSSL::SSL
 )
 
 # ====================================================
@@ -626,11 +627,16 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
-    add_executable(lan_recon_test tests/lan_recon_test.cpp src/platform/lan_recon.cpp)
+    add_executable(lan_recon_test tests/lan_recon_test.cpp
+        src/platform/lan_recon.cpp src/platform/lan_service_probe.cpp src/platform/lan_names.cpp)
     target_include_directories(lan_recon_test PRIVATE src/platform)
-    target_link_libraries(lan_recon_test PRIVATE Threads::Threads)
+    target_link_libraries(lan_recon_test PRIVATE Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(lan_recon_test PRIVATE USE_DESKTOP=1)
     add_test(NAME lan_recon_test COMMAND lan_recon_test)
+    add_executable(lan_names_test tests/lan_names_test.cpp src/platform/lan_names.cpp)
+    target_include_directories(lan_names_test PRIVATE src/platform)
+    target_compile_definitions(lan_names_test PRIVATE USE_DESKTOP=1)
+    add_test(NAME lan_names_test COMMAND lan_names_test)
     add_executable(cluster_pn_test tests/cluster_pn_test.cpp src/platform/cluster_pn.cpp)
     target_include_directories(cluster_pn_test PRIVATE src/platform)
     add_test(NAME cluster_pn_test COMMAND cluster_pn_test)

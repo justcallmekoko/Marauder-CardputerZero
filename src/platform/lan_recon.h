@@ -44,6 +44,15 @@ struct Host {
     bool ports_scanned{};
     unsigned ports_checked{};
     unsigned ports_total{};
+    unsigned ports_refused{};
+    unsigned ports_no_response{};
+    unsigned ports_errors{};
+    std::string ports_interface;
+    std::string ports_observed_at;
+    std::string dns_ptr;
+    std::string mdns_ptr;
+    std::vector<std::string> advertised_services;
+    bool identity_checked{};
 };
 
 struct Snapshot {
@@ -54,6 +63,12 @@ struct Snapshot {
     bool scanning{};
     bool probing_ports{};
     bool service_scan{};
+    bool inspecting_service{};
+    bool inspecting_identity{};
+    std::string identity_ip;
+    std::string inspecting_ip;
+    unsigned inspecting_port{};
+    std::vector<std::string> service_lines;
     std::string probing_ip;
     std::string port_scope;
     unsigned port_checked{};
@@ -86,19 +101,29 @@ public:
     bool start_services(Interface iface, std::vector<unsigned> ports, std::string scope);
     void stop();
     void cancel_ports();
+    void cancel_service();
+    void cancel_identity();
     bool inspect(std::string ip, std::vector<unsigned> ports, std::string scope);
+    bool inspect_service(std::string ip, unsigned port);
+    bool inspect_identity(std::string ip);
     Snapshot snapshot() const;
 private:
     void discover(Interface iface, unsigned methods);
     void discover_services(Interface iface, std::vector<unsigned> ports);
     void probe_ports(std::string ip, std::vector<unsigned> ports);
+    void probe_service(std::string ip, unsigned port);
+    void probe_identity(std::string ip);
     mutable std::mutex mutex_;
     Interface iface_;
     Snapshot state_;
     std::atomic<bool> cancel_{false};
     std::atomic<bool> port_cancel_{false};
+    std::atomic<bool> service_cancel_{false};
     std::thread discovery_thread_;
     std::thread ports_thread_;
+    std::thread service_thread_;
+    std::thread identity_thread_;
+    std::atomic<bool> identity_cancel_{false};
 };
 
 } // namespace platform::lan

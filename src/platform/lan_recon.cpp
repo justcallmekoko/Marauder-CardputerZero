@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "lan_recon.h"
+#include "lan_service_probe.h"
+#include "lan_names.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -40,6 +43,19 @@ std::string address_text(std::uint32_t address) {
         std::to_string((address >> 16) & 255) + "." +
         std::to_string((address >> 8) & 255) + "." +
         std::to_string(address & 255);
+}
+
+std::string local_timestamp() {
+    const auto now = std::time(nullptr);
+    std::tm parts{};
+#if defined(_WIN32)
+    localtime_s(&parts, &now);
+#else
+    localtime_r(&now, &parts);
+#endif
+    char buffer[24]{};
+    std::strftime(buffer, sizeof(buffer), "%m/%d %H:%M", &parts);
+    return buffer;
 }
 
 #if defined(__linux__)
@@ -147,28 +163,28 @@ bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t seq
 }
 
 // A TCP refusal is positive evidence of a live host; a timeout is not.
-enum class ConnectResult { Timeout, Refused, Open };
+enum class ConnectResult { Timeout, Refused, Open, Error };
 ConnectResult connect_to(const Interface& iface, const std::string& ip, unsigned port,
                          int timeout_ms, int* open_fd = nullptr) {
     const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return ConnectResult::Timeout;
+    if (fd < 0) return ConnectResult::Error;
     const auto close_if_needed = [&] { if (!open_fd) close(fd); };
-    if (!bind_to_interface(fd, iface.name)) { close(fd); return ConnectResult::Timeout; }
+    if (!bind_to_interface(fd, iface.name)) { close(fd); return ConnectResult::Error; }
     sockaddr_in local{};
     local.sin_family = AF_INET;
     if (inet_pton(AF_INET, iface.address.c_str(), &local.sin_addr) != 1 ||
         bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
-        close(fd); return ConnectResult::Timeout;
+        close(fd); return ConnectResult::Error;
     }
     sockaddr_in remote{};
     remote.sin_family = AF_INET;
     remote.sin_port = htons(static_cast<std::uint16_t>(port));
     if (inet_pton(AF_INET, ip.c_str(), &remote.sin_addr) != 1) {
-        close(fd); return ConnectResult::Timeout;
+        close(fd); return ConnectResult::Error;
     }
     const int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
-        close(fd); return ConnectResult::Timeout;
+        close(fd); return ConnectResult::Error;
     }
     int error = 0;
     if (connect(fd, reinterpret_cast<sockaddr*>(&remote), sizeof(remote)) != 0) {
@@ -187,7 +203,8 @@ ConnectResult connect_to(const Interface& iface, const std::string& ip, unsigned
         return ConnectResult::Open;
     }
     close(fd);
-    return error == ECONNREFUSED ? ConnectResult::Refused : ConnectResult::Timeout;
+    return error == ECONNREFUSED ? ConnectResult::Refused :
+           error == ETIMEDOUT ? ConnectResult::Timeout : ConnectResult::Error;
 }
 
 std::string read_banner(int fd, unsigned port) {
@@ -441,15 +458,118 @@ void Session::cancel_ports() {
     if (ports_thread_.joinable()) ports_thread_.join();
 }
 
+void Session::cancel_service() {
+    service_cancel_ = true;
+    if (service_thread_.joinable()) service_thread_.join();
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.inspecting_service = false;
+    ++state_.generation;
+}
+
+void Session::cancel_identity() {
+    identity_cancel_ = true;
+    if (identity_thread_.joinable()) identity_thread_.join();
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.inspecting_identity = false;
+    ++state_.generation;
+}
+
 void Session::stop() {
     cancel_ = true;
     if (discovery_thread_.joinable()) discovery_thread_.join();
     cancel_ports();
+    cancel_service();
+    cancel_identity();
     std::lock_guard<std::mutex> lock(mutex_);
     state_.scanning = false;
     state_.probing_ports = false;
     state_.probing_ip.clear();
     ++state_.generation;
+}
+
+bool Session::inspect_identity(std::string ip) {
+    cancel_identity();
+    identity_cancel_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (std::none_of(state_.hosts.begin(), state_.hosts.end(),
+            [&](const auto& host) { return host.ip == ip; })) return false;
+        state_.identity_ip = ip;
+        state_.inspecting_identity = true;
+        ++state_.generation;
+    }
+    identity_thread_ = std::thread(&Session::probe_identity, this, std::move(ip));
+    return true;
+}
+
+void Session::probe_identity(std::string ip) {
+    Interface iface;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        iface = iface_;
+    }
+    const auto identity = resolve_host_identity(iface, ip);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!identity_cancel_ && state_.identity_ip == ip) {
+        const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+            [&](const auto& host) { return host.ip == ip; });
+        if (found != state_.hosts.end()) {
+            found->dns_ptr = identity.dns_ptr;
+            found->mdns_ptr = identity.mdns_ptr;
+            found->advertised_services = identity.advertised_services;
+            found->identity_checked = true;
+        }
+        state_.inspecting_identity = false;
+        ++state_.generation;
+    }
+}
+
+bool Session::inspect_service(std::string ip, unsigned port) {
+    if (!port || port > 65535) return false;
+    cancel_service();
+    service_cancel_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+            [&](const auto& host) { return host.ip == ip; });
+        if (found == state_.hosts.end() ||
+            std::none_of(found->open_ports.begin(), found->open_ports.end(),
+                [port](const auto& item) { return item.number == port; })) return false;
+        state_.inspecting_service = true;
+        state_.inspecting_ip = ip;
+        state_.inspecting_port = port;
+        state_.service_lines = {"Checking observed TCP service..."};
+        ++state_.generation;
+    }
+    service_thread_ = std::thread(&Session::probe_service, this, std::move(ip), port);
+    return true;
+}
+
+void Session::probe_service(std::string ip, unsigned port) {
+    Interface iface;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        iface = iface_;
+    }
+    std::vector<std::string> lines;
+#if defined(__linux__) && !USE_DESKTOP
+    int fd = -1;
+    if (connect_to(iface, ip, port, 500, &fd) != ConnectResult::Open)
+        lines = {"Port no longer answers", "Run a fresh port probe"};
+    else {
+        lines = inspect_connected_service(fd, ip, port).lines;
+        close(fd);
+    }
+#else
+    (void)port;
+    lines = {"Service inspection unavailable in simulator"};
+#endif
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!service_cancel_ && state_.inspecting_ip == ip && state_.inspecting_port == port) {
+        state_.service_lines = std::move(lines);
+        state_.inspecting_service = false;
+        ++state_.generation;
+    }
 }
 
 void Session::start(Interface iface, unsigned methods) {
@@ -560,7 +680,8 @@ void Session::discover(Interface iface, unsigned methods) {
             if (!cancel_ && (methods & Tcp)) {
                 for (const auto port : {80u, 443u, 22u, 445u}) {
                     if (cancel_) break;
-                    if (connect_to(iface, ip, port, 110) != ConnectResult::Timeout) {
+                    const auto result = connect_to(iface, ip, port, 110);
+                    if (result == ConnectResult::Open || result == ConnectResult::Refused) {
                         publish(Tcp); break;
                     }
                 }
@@ -595,6 +716,7 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
             if (index >= addresses.size()) break;
             const auto& ip = addresses[index];
             unsigned checked = 0;
+            unsigned refused = 0, no_response = 0, errors = 0;
             bool found_open = false;
             std::string banners;
             for (const auto port : ports) {
@@ -606,7 +728,9 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                     found_open = true;
                     if (port == 22 || port == 80 || port == 8080) banner = read_banner(fd, port);
                     close(fd);
-                }
+                } else if (result == ConnectResult::Refused) ++refused;
+                else if (result == ConnectResult::Timeout) ++no_response;
+                else ++errors;
                 ++checked;
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (cancel_) break;
@@ -620,6 +744,8 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                         host.mac = arp_mac(ip, iface.name);
                         host.discovery = "TCP service response";
                         host.ports_total = static_cast<unsigned>(ports.size());
+                        host.ports_interface = iface.name;
+                        host.ports_observed_at = local_timestamp();
                         state_.hosts.push_back(std::move(host));
                         std::sort(state_.hosts.begin(), state_.hosts.end(), [](const Host& a, const Host& b) {
                             std::uint32_t first{}, second{};
@@ -630,6 +756,9 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                     }
                     found->open_ports.push_back({port, service_name(port)});
                     found->ports_checked = checked;
+                    found->ports_refused = refused;
+                    found->ports_no_response = no_response;
+                    found->ports_errors = errors;
                     std::sort(found->open_ports.begin(), found->open_ports.end(),
                         [](const Port& a, const Port& b) { return a.number < b.number; });
                     if (!banner.empty()) {
@@ -640,7 +769,12 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                 } else {
                     const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
                         [&](const auto& host) { return host.ip == ip; });
-                    if (found != state_.hosts.end()) found->ports_checked = checked;
+                    if (found != state_.hosts.end()) {
+                        found->ports_checked = checked;
+                        found->ports_refused = refused;
+                        found->ports_no_response = no_response;
+                        found->ports_errors = errors;
+                    }
                 }
                 if (result == ConnectResult::Open || state_.port_checked % 16 == 0)
                     ++state_.generation;
@@ -662,6 +796,9 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                 [&](const auto& host) { return host.ip == ip; });
             if (found != state_.hosts.end()) {
                 found->ports_checked = checked;
+                found->ports_refused = refused;
+                found->ports_no_response = no_response;
+                found->ports_errors = errors;
                 found->ports_scanned = !cancel_ && checked == ports.size();
                 update_fingerprint(*found, banners);
             }
@@ -699,7 +836,12 @@ bool Session::inspect(std::string ip, std::vector<unsigned> ports, std::string s
         found->open_ports.clear();
         found->ports_scanned = false;
         found->ports_checked = 0;
+        found->ports_refused = 0;
+        found->ports_no_response = 0;
+        found->ports_errors = 0;
         found->ports_total = static_cast<unsigned>(ports.size());
+        found->ports_interface = iface_.name;
+        found->ports_observed_at = local_timestamp();
         found->os_hint = "Inconclusive";
         found->os_evidence = "Port scan in progress";
         found->os_confidence = 0;
@@ -734,8 +876,9 @@ void Session::probe_ports(std::string ip, std::vector<unsigned> ports) {
             if (index >= ports.size()) break;
             const auto port = ports[index];
             int fd = -1;
-            const bool open = !iface.address.empty() &&
-                connect_to(iface, ip, port, 120, &fd) == ConnectResult::Open;
+            const auto result = iface.address.empty() ? ConnectResult::Error :
+                connect_to(iface, ip, port, 120, &fd);
+            const bool open = result == ConnectResult::Open;
             std::string candidate;
             if (open) {
                 if (port == 22 || port == 80 || port == 8080) candidate = read_banner(fd, port);
@@ -748,6 +891,9 @@ void Session::probe_ports(std::string ip, std::vector<unsigned> ports) {
             if (found == state_.hosts.end()) break;
             ++state_.port_checked;
             ++found->ports_checked;
+            if (result == ConnectResult::Refused) ++found->ports_refused;
+            else if (result == ConnectResult::Timeout) ++found->ports_no_response;
+            else if (result == ConnectResult::Error) ++found->ports_errors;
             if (open) {
                 found->open_ports.push_back({port, service_name(port)});
                 std::sort(found->open_ports.begin(), found->open_ports.end(),
