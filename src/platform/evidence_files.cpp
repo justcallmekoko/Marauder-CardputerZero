@@ -69,6 +69,17 @@ bool safe_directory(const fs::path& path) {
     std::error_code ec;
     return fs::is_directory(fs::symlink_status(path, ec)) && !ec;
 }
+bool read_lan_header(std::istream& in, LanSession& session, std::size_t& count) {
+    std::string magic;
+    auto& s = session.snapshot;
+    return (in >> magic) && magic == "MARAUDER_LAN_1" &&
+        static_cast<bool>(in >> session.created >> std::quoted(session.interface.name) >>
+          std::quoted(session.interface.address) >> std::quoted(session.interface.netmask) >>
+          session.interface.default_route >> session.methods >> s.tested >> s.total >> session.partial >>
+          s.service_scan >> std::quoted(s.port_scope) >> count) && count <= max_hosts &&
+        safe_field(session.interface.name) && safe_field(session.interface.address) &&
+        safe_field(session.interface.netmask) && safe_field(s.port_scope);
+}
 }
 
 fs::path directory(Kind kind) {
@@ -90,7 +101,16 @@ std::vector<File> list(Kind kind) {
         if (!valid_name(kind, name) || !regular(item.path(), limit)) continue;
         const auto bytes = fs::file_size(item.path(), ec);
         if (ec) { ec.clear(); continue; }
-        result.push_back({name, bytes, modified_time(item.path()), 0});
+        File file{name, bytes, modified_time(item.path()), 0, false};
+        if (kind == Kind::Lan) {
+            std::ifstream in(item.path(), std::ios::binary);
+            LanSession header;
+            std::size_t count = 0;
+            if (!read_lan_header(in, header, count)) continue;
+            file.reports = count;
+            file.partial = header.partial;
+        }
+        result.push_back(std::move(file));
     }
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
         return a.modified == b.modified ? a.name > b.name : a.modified > b.modified;
@@ -157,16 +177,9 @@ bool load_lan(const std::string& name, LanSession& session, std::string& error) 
     }
     std::ifstream in(directory(Kind::Lan) / name, std::ios::binary);
     LanSession parsed;
-    std::string magic;
     std::size_t count = 0;
     auto& s = parsed.snapshot;
-    if (!(in >> magic) || magic != "MARAUDER_LAN_1" ||
-        !(in >> parsed.created >> std::quoted(parsed.interface.name) >>
-          std::quoted(parsed.interface.address) >> std::quoted(parsed.interface.netmask) >>
-          parsed.interface.default_route >> parsed.methods >> s.tested >> s.total >> parsed.partial >>
-          s.service_scan >> std::quoted(s.port_scope) >> count) || count > max_hosts ||
-        !safe_field(parsed.interface.name) || !safe_field(parsed.interface.address) ||
-        !safe_field(parsed.interface.netmask) || !safe_field(s.port_scope)) {
+    if (!read_lan_header(in, parsed, count)) {
         error = "LAN archive header is invalid"; return false;
     }
     s.hosts.reserve(count);

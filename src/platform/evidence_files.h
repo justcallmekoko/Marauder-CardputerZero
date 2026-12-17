@@ -16,6 +16,7 @@ struct File {
     std::uintmax_t bytes{};
     std::int64_t modified{};
     std::uint64_t reports{};
+    bool partial{};
 };
 struct LanSession {
     std::int64_t created{};

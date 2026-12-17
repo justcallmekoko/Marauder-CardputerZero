@@ -95,6 +95,8 @@ void EvidenceFilesScreen::render() {
             const auto& file = vm.evidence_files()[index];
             name = file.name;
             meta = date_label(file.modified) + "  " + size_label(file.bytes);
+            if (lan) meta += "  " + std::to_string(file.reports) + " hosts" +
+                             (file.partial ? " PARTIAL" : " COMPLETE");
         }
         lv_label_set_text(row.name, name.c_str());
         lv_label_set_text(row.meta, meta.c_str());

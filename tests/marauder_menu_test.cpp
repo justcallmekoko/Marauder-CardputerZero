@@ -109,11 +109,13 @@ int main() {
     // Wired/LAN discovery and service search are separate from radio collection.
     select_index(menu, 2);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 2 ||
+    if (menu.columns() != 1 || menu.item_count() != 3 ||
         std::string(menu.title()) != "LAN Toolkit" ||
         menu.activate() != MarauderMenuAction::OpenLanHosts) return 30;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenLanServices) return 31;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenLanSessions) return 32;
     menu.back();
 
     // Bluetooth filtered discovery is flattened into one keyboard-reachable list.
@@ -239,7 +241,8 @@ int main() {
     select_index(menu, 5);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::CycleStorage, MarauderMenuAction::OpenPcapFiles,
-                               MarauderMenuAction::OpenReconSessions, MarauderMenuAction::OpenWardriveFiles,
+                               MarauderMenuAction::OpenReconSessions, MarauderMenuAction::OpenLanSessions,
+                               MarauderMenuAction::OpenBluetoothEvidence, MarauderMenuAction::OpenWardriveFiles,
                                MarauderMenuAction::OpenPortalFiles, MarauderMenuAction::OpenPortalCredentials,
                                MarauderMenuAction::Reserve, MarauderMenuAction::CycleCache}, failure, 90)) return failure;
     menu.back();

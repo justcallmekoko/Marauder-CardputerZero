@@ -38,7 +38,8 @@ int main() {
     source.snapshot.hosts.push_back(host);
     std::string name, error;
     assert(save_lan(source, name, error));
-    assert(list(Kind::Lan).size() == 1);
+    const auto files = list(Kind::Lan);
+    assert(files.size() == 1 && files[0].partial && files[0].reports == 1);
     LanSession loaded;
     assert(load_lan(name, loaded, error));
     assert(loaded.partial);
