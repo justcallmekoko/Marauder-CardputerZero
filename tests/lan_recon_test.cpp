@@ -17,17 +17,29 @@ int main() {
     const auto narrow = scan_addresses(Interface{"eth0", "172.16.1.1", "255.255.255.252"});
     if (narrow.size() != 1 || narrow.front() != "172.16.1.2") return 3;
     if (!scan_addresses(Interface{"eth0", "bad", "255.255.255.0"}).empty()) return 4;
-    if (platform::lan::os_hint_from_ports({Port{3389, "RDP"}, Port{445, "SMB"}}) !=
-        "Windows-like services") return 5;
-    if (platform::lan::os_hint_from_ports({Port{22, "SSH"}}) != "Inconclusive") return 6;
-    if (platform::lan::os_hint_from_ports({Port{80, "HTTP"}}) != "Inconclusive") return 7;
+    const auto single_rdp = platform::lan::fingerprint_os({Port{3389, "RDP"}});
+    if (single_rdp.name != "Windows" || single_rdp.confidence < 30 ||
+        single_rdp.confidence >= 50) return 5;
+    const auto windows_pair = platform::lan::fingerprint_os(
+        {Port{3389, "RDP"}, Port{445, "SMB"}}, {}, 128);
+    if (windows_pair.name != "Windows" || windows_pair.confidence <= single_rdp.confidence ||
+        windows_pair.evidence.find("TTL 128") == std::string::npos) return 6;
+    if (platform::lan::fingerprint_os({Port{22, "SSH"}}).name != "Inconclusive" ||
+        platform::lan::fingerprint_os({Port{80, "HTTP"}}).confidence != 0) return 7;
     if (std::string(platform::lan::service_name(443)) != "HTTPS") return 8;
-    if (platform::lan::os_hint_from_banner("SSH-2.0-OpenSSH_9.2p1 Debian-2") !=
-        "Debian-like banner") return 9;
+    const auto debian = platform::lan::fingerprint_os(
+        {Port{22, "SSH"}}, "SSH-2.0-OpenSSH_9.2p1 Debian-2", 64);
+    if (debian.name != "Debian" || debian.confidence < 80) return 9;
+    const auto conflicting = platform::lan::fingerprint_os(
+        {Port{3389, "RDP"}}, {}, 64);
+    if (conflicting.name != "Windows" ||
+        conflicting.confidence >= single_rdp.confidence) return 18;
+    if (platform::lan::fingerprint_os({}, {}, 64).name != "Inconclusive") return 19;
+    if (platform::lan::fingerprint_os({Port{8291, "WinBox"}}).name != "RouterOS") return 20;
     if (platform::lan::discovery_method_names(platform::lan::Arp | platform::lan::Tcp) !=
         "ARP, TCP") return 10;
     if (!platform::lan::discovery_method_names(0).empty()) return 11;
-    if (platform::lan::important_ports().size() != 20 ||
+    if (platform::lan::important_ports().size() != 23 ||
         platform::lan::important_ports().front() != 21 ||
         platform::lan::important_ports().back() != 9100) return 12;
     std::string error;

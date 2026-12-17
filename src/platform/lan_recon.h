@@ -38,6 +38,8 @@ struct Host {
     std::vector<Port> open_ports;
     std::string os_hint{"Inconclusive"};
     std::string os_evidence{"No fingerprint evidence yet"};
+    unsigned os_confidence{};
+    unsigned observed_ttl{};
     bool ports_scanned{};
     unsigned ports_checked{};
     unsigned ports_total{};
@@ -63,8 +65,13 @@ std::vector<std::string> scan_addresses(const Interface& iface);
 const char* service_name(unsigned port);
 std::vector<unsigned> important_ports();
 std::vector<unsigned> parse_custom_ports(const std::string& text, std::string& error);
-std::string os_hint_from_ports(const std::vector<Port>& ports);
-std::string os_hint_from_banner(const std::string& banner);
+struct OsFingerprint {
+    std::string name{"Inconclusive"};
+    unsigned confidence{}; // Rule-based evidence score, not a calibrated probability.
+    std::string evidence{"No OS-specific evidence yet"};
+};
+OsFingerprint fingerprint_os(const std::vector<Port>& ports,
+                             const std::string& banners = {}, unsigned reply_ttl = 0);
 
 // Owns bounded workers. All reads are snapshots; no UI object is touched off-thread.
 class Session {

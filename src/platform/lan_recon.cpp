@@ -91,10 +91,13 @@ bool arp_probe(const Interface& iface, const std::string& ip, const std::atomic<
     return !arp_mac(ip, iface.name).empty();
 }
 
-bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t sequence) {
+bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t sequence,
+                unsigned* reply_ttl = nullptr) {
     const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_ICMP);
     if (fd < 0) return false;
     if (!bind_to_interface(fd, iface.name)) { close(fd); return false; }
+    const int receive_ttl = 1;
+    (void)setsockopt(fd, IPPROTO_IP, IP_RECVTTL, &receive_ttl, sizeof(receive_ttl));
     sockaddr_in local{}, remote{};
     local.sin_family = remote.sin_family = AF_INET;
     if (inet_pton(AF_INET, iface.address.c_str(), &local.sin_addr) != 1 ||
@@ -115,12 +118,29 @@ bool icmp_probe(const Interface& iface, const std::string& ip, std::uint16_t seq
     if (poll(&pfd, 1, 130) > 0 && (pfd.revents & POLLIN)) {
         icmphdr reply{};
         sockaddr_in sender{};
-        socklen_t length = sizeof(sender);
-        const auto count = recvfrom(fd, &reply, sizeof(reply), 0,
-                                    reinterpret_cast<sockaddr*>(&sender), &length);
+        std::array<char, CMSG_SPACE(sizeof(int))> control{};
+        iovec data{&reply, sizeof(reply)};
+        msghdr message{};
+        message.msg_name = &sender;
+        message.msg_namelen = sizeof(sender);
+        message.msg_iov = &data;
+        message.msg_iovlen = 1;
+        message.msg_control = control.data();
+        message.msg_controllen = control.size();
+        const auto count = recvmsg(fd, &message, 0);
         answered = count >= static_cast<ssize_t>(sizeof(reply)) &&
                    reply.type == ICMP_ECHOREPLY && reply.un.echo.sequence == htons(sequence) &&
                    sender.sin_addr.s_addr == remote.sin_addr.s_addr;
+        if (answered && reply_ttl) {
+            for (auto* header = CMSG_FIRSTHDR(&message); header;
+                 header = CMSG_NXTHDR(&message, header)) {
+                if (header->cmsg_level == IPPROTO_IP && header->cmsg_type == IP_TTL &&
+                    header->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                    const auto ttl = *reinterpret_cast<const int*>(CMSG_DATA(header));
+                    if (ttl > 0 && ttl <= 255) *reply_ttl = static_cast<unsigned>(ttl);
+                }
+            }
+        }
     }
     close(fd);
     return answered;
@@ -207,7 +227,7 @@ unsigned available_discovery_methods() {
 
 std::string discovery_method_names(unsigned methods) {
     std::string result;
-    for (const auto [bit, name] : {std::pair<unsigned, const char*>{Arp, "ARP"},
+    for (const auto& [bit, name] : {std::pair<unsigned, const char*>{Arp, "ARP"},
                                    {Icmp, "ICMP"}, {Tcp, "TCP"}}) {
         if (!(methods & bit)) continue;
         if (!result.empty()) result += ", ";
@@ -273,14 +293,16 @@ const char* service_name(unsigned port) {
         case 445: return "SMB"; case 554: return "RTSP"; case 631: return "IPP";
         case 1883: return "MQTT"; case 3306: return "MySQL"; case 3389: return "RDP";
         case 5432: return "Postgres"; case 5900: return "VNC"; case 8080: return "HTTP-alt";
-        case 8443: return "HTTPS-alt"; case 9100: return "JetDirect";
+        case 548: return "AFP"; case 8291: return "WinBox";
+        case 8443: return "HTTPS-alt"; case 8728: return "RouterOS API";
+        case 9100: return "JetDirect";
         default: return "TCP";
     }
 }
 
 std::vector<unsigned> important_ports() {
-    return {21, 22, 23, 25, 53, 80, 110, 139, 443, 445, 554, 631, 1883,
-            3306, 3389, 5432, 5900, 8080, 8443, 9100};
+    return {21, 22, 23, 25, 53, 80, 110, 139, 443, 445, 548, 554, 631, 1883,
+            3306, 3389, 5432, 5900, 8080, 8291, 8443, 8728, 9100};
 }
 
 std::vector<unsigned> parse_custom_ports(const std::string& text, std::string& error) {
@@ -313,23 +335,85 @@ std::vector<unsigned> parse_custom_ports(const std::string& text, std::string& e
     return ports;
 }
 
-std::string os_hint_from_ports(const std::vector<Port>& ports) {
+OsFingerprint fingerprint_os(const std::vector<Port>& ports,
+                             const std::string& banners, unsigned reply_ttl) {
+    // Service/version clues are separate from TCP/IP stack fingerprints. A
+    // forwarded port or a service running on another OS can mislead this guess.
+    struct Candidate {
+        const char* name;
+        unsigned score{};
+        std::string evidence;
+    };
+    std::array<Candidate, 7> candidates{{
+        {"Windows", 0, {}}, {"macOS / Apple", 0, {}}, {"RouterOS", 0, {}},
+        {"Ubuntu", 0, {}}, {"Debian", 0, {}}, {"FreeBSD", 0, {}},
+        {"Embedded Unix", 0, {}}
+    }};
+    const auto add = [&](std::size_t index, unsigned score, const char* reason) {
+        auto& item = candidates[index];
+        item.score = std::min(95u, item.score + score);
+        if (!item.evidence.empty()) item.evidence += "\n";
+        item.evidence += reason;
+    };
     const auto has = [&](unsigned port) {
         return std::any_of(ports.begin(), ports.end(),
             [port](const auto& item) { return item.number == port; });
     };
-    if (has(3389) && has(445)) return "Windows-like services";
-    return "Inconclusive";
+    // A single distinctive service earns a tentative guess. Common cross-OS
+    // services (SSH, HTTP, printers, etc.) do not identify an OS by port alone.
+    if (has(3389)) add(0, 44, "TCP 3389 RDP (can be xrdp)");
+    if (has(445)) add(0, 37, "TCP 445 SMB (can be Samba)");
+    if (has(3389) && has(445)) candidates[0].score = 68;
+    if (has(548)) add(1, 42, "TCP 548 AFP (can be Netatalk)");
+    if (has(8291)) add(2, 70, "TCP 8291 WinBox");
+    if (has(8728)) add(2, 70, "TCP 8728 RouterOS API");
+    if (has(8291) && has(8728)) candidates[2].score = 86;
+
+    std::string lower = banners;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    const auto contains = [&](const char* needle) {
+        return lower.find(needle) != std::string::npos;
+    };
+    if (contains("openssh_for_windows")) add(0, 90, "SSH identifies OpenSSH for Windows");
+    if (contains("microsoft-iis")) add(0, 78, "HTTP identifies Microsoft IIS");
+    if (contains("ubuntu")) add(3, 86, "Service banner identifies Ubuntu");
+    if (contains("debian")) add(4, 84, "Service banner identifies Debian");
+    if (contains("freebsd")) add(5, 86, "Service banner identifies FreeBSD");
+    if (contains("dropbear")) add(6, 58, "SSH identifies Dropbear (embedded Unix clue)");
+    if (contains("darwin") || contains("mac os"))
+        add(1, 85, "Service banner identifies Apple OS");
+
+    const auto best = std::max_element(candidates.begin(), candidates.end(),
+        [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+    if (best == candidates.end() || !best->score) {
+        return {"Inconclusive", 0, reply_ttl ?
+            "Reply TTL " + std::to_string(reply_ttl) + " alone cannot identify an OS" :
+            "No OS-specific service or banner observed"};
+    }
+    unsigned score = best->score;
+    std::string evidence = best->evidence;
+    if (reply_ttl) {
+        const bool windows = best->name == std::string("Windows");
+        const bool ttl_128 = reply_ttl > 96 && reply_ttl <= 128;
+        const bool ttl_64 = reply_ttl > 32 && reply_ttl <= 64;
+        if ((windows && ttl_128) || (!windows && ttl_64)) {
+            score = std::min(95u, score + 7);
+            evidence += "\nReply TTL " + std::to_string(reply_ttl) + " supports guess";
+        } else if ((windows && ttl_64) || (!windows && ttl_128)) {
+            score = score > 12 ? score - 12 : 1;
+            evidence += "\nReply TTL " + std::to_string(reply_ttl) + " conflicts";
+        } else evidence += "\nReply TTL " + std::to_string(reply_ttl) + " neutral";
+    }
+    return {best->name, score, evidence};
 }
 
-std::string os_hint_from_banner(const std::string& banner) {
-    if (banner.find("OpenSSH_for_Windows") != std::string::npos ||
-        banner.find("Microsoft-IIS") != std::string::npos) return "Windows-like banner";
-    if (banner.find("Ubuntu") != std::string::npos) return "Ubuntu-like banner";
-    if (banner.find("Debian") != std::string::npos) return "Debian-like banner";
-    if (banner.find("FreeBSD") != std::string::npos) return "FreeBSD-like banner";
-    if (banner.find("Dropbear") != std::string::npos) return "Embedded Unix-like banner";
-    return "Inconclusive";
+static void update_fingerprint(Host& host, const std::string& banners = {}) {
+    const auto result = fingerprint_os(host.open_ports, banners, host.observed_ttl);
+    host.os_hint = result.name;
+    host.os_confidence = result.confidence;
+    host.os_evidence = result.evidence;
 }
 
 Session::~Session() { stop(); }
@@ -422,13 +506,17 @@ void Session::discover(Interface iface, unsigned methods) {
             const auto index = next.fetch_add(1);
             if (index >= addresses.size()) break;
             const auto& ip = addresses[index];
-            const auto publish = [&](unsigned method) {
+            const auto publish = [&](unsigned method, unsigned reply_ttl = 0) {
                 const auto mac = arp_mac(ip, iface.name);
                 std::lock_guard<std::mutex> lock(mutex_);
                 auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
                     [&](const auto& host) { return host.ip == ip; });
                 if (found == state_.hosts.end()) {
-                    state_.hosts.push_back({ip, mac, discovery_method_names(method)});
+                    Host host;
+                    host.ip = ip;
+                    host.mac = mac;
+                    host.discovery = discovery_method_names(method);
+                    state_.hosts.push_back(std::move(host));
                     std::sort(state_.hosts.begin(), state_.hosts.end(), [](const auto& a, const auto& b) {
                         std::uint32_t first{}, second{};
                         ipv4(a.ip, first); ipv4(b.ip, second); return first < second;
@@ -437,10 +525,20 @@ void Session::discover(Interface iface, unsigned methods) {
                     if (found->mac.empty()) found->mac = mac;
                     found->discovery += ", " + discovery_method_names(method);
                 }
+                if (reply_ttl) {
+                    const auto host = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                        [&](const auto& item) { return item.ip == ip; });
+                    host->observed_ttl = reply_ttl;
+                    update_fingerprint(*host);
+                }
                 ++state_.generation;
             };
             if (!cancel_ && (methods & Arp) && arp_probe(iface, ip, cancel_)) publish(Arp);
-            if (!cancel_ && (methods & Icmp) && icmp_probe(iface, ip, static_cast<std::uint16_t>(index + 1))) publish(Icmp);
+            if (!cancel_ && (methods & Icmp)) {
+                unsigned reply_ttl = 0;
+                if (icmp_probe(iface, ip, static_cast<std::uint16_t>(index + 1), &reply_ttl))
+                    publish(Icmp, reply_ttl);
+            }
             if (!cancel_ && (methods & Tcp)) {
                 for (const auto port : {80u, 443u, 22u, 445u}) {
                     if (cancel_) break;
@@ -479,9 +577,18 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
             if (index >= addresses.size()) break;
             const auto& ip = addresses[index];
             unsigned checked = 0;
+            bool found_open = false;
+            std::string banners;
             for (const auto port : ports) {
                 if (cancel_) break;
-                const auto result = connect_to(iface, ip, port, 140);
+                int fd = -1;
+                const auto result = connect_to(iface, ip, port, 140, &fd);
+                std::string banner;
+                if (result == ConnectResult::Open) {
+                    found_open = true;
+                    if (port == 22 || port == 80 || port == 8080) banner = read_banner(fd, port);
+                    close(fd);
+                }
                 ++checked;
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (cancel_) break;
@@ -507,6 +614,11 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                     found->ports_checked = checked;
                     std::sort(found->open_ports.begin(), found->open_ports.end(),
                         [](const Port& a, const Port& b) { return a.number < b.number; });
+                    if (!banner.empty()) {
+                        if (!banners.empty()) banners += "\n";
+                        banners += banner;
+                    }
+                    update_fingerprint(*found, banners);
                 } else {
                     const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
                         [&](const auto& host) { return host.ip == ip; });
@@ -515,14 +627,25 @@ void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
                 if (result == ConnectResult::Open || state_.port_checked % 16 == 0)
                     ++state_.generation;
             }
+            unsigned reply_ttl = 0;
+            if (!cancel_ && found_open && icmp_probe(iface, ip,
+                    static_cast<std::uint16_t>(index + 1), &reply_ttl)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                    [&](const auto& host) { return host.ip == ip; });
+                if (found != state_.hosts.end()) {
+                    found->observed_ttl = reply_ttl;
+                    update_fingerprint(*found, banners);
+                    ++state_.generation;
+                }
+            }
             std::lock_guard<std::mutex> lock(mutex_);
             const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
                 [&](const auto& host) { return host.ip == ip; });
             if (found != state_.hosts.end()) {
                 found->ports_checked = checked;
                 found->ports_scanned = !cancel_ && checked == ports.size();
-                found->os_hint = os_hint_from_ports(found->open_ports);
-                found->os_evidence = "TCP service pattern only; OS not verified";
+                update_fingerprint(*found, banners);
             }
             if (!cancel_) ++state_.tested;
             ++state_.generation;
@@ -561,6 +684,8 @@ bool Session::inspect(std::string ip, std::vector<unsigned> ports, std::string s
         found->ports_total = static_cast<unsigned>(ports.size());
         found->os_hint = "Inconclusive";
         found->os_evidence = "Port scan in progress";
+        found->os_confidence = 0;
+        found->observed_ttl = 0;
         state_.probing_ports = true;
         state_.probing_ip = ip;
         state_.port_scope = std::move(scope);
@@ -581,7 +706,7 @@ void Session::probe_ports(std::string ip, std::vector<unsigned> ports) {
     }
     std::atomic<std::size_t> next{0};
     std::vector<std::thread> workers;
-    std::string banner;
+    std::string banners;
     // A small fan-out avoids dropping answers from consumer routers that rate-limit
     // bursts of simultaneous SYNs, while keeping a full-range probe responsive.
     const auto worker_count = std::min<std::size_t>(8, ports.size());
@@ -609,26 +734,29 @@ void Session::probe_ports(std::string ip, std::vector<unsigned> ports) {
                 found->open_ports.push_back({port, service_name(port)});
                 std::sort(found->open_ports.begin(), found->open_ports.end(),
                     [](const Port& a, const Port& b) { return a.number < b.number; });
-                if (!candidate.empty()) banner = std::move(candidate);
+                if (!candidate.empty()) {
+                    if (!banners.empty()) banners += "\n";
+                    banners += candidate;
+                }
+                update_fingerprint(*found, banners);
             }
             if (open || state_.port_checked % 16 == 0 || state_.port_checked == state_.port_total)
                 ++state_.generation;
         }
     });
     for (auto& worker : workers) worker.join();
+    unsigned reply_ttl = 0;
+    if (!cancel_ && !port_cancel_)
+        (void)icmp_probe(iface, ip, 1, &reply_ttl);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
             [&](const auto& host) { return host.ip == ip; });
         if (found != state_.hosts.end()) {
             found->ports_scanned = !cancel_ && !port_cancel_ && found->ports_checked == found->ports_total;
-            found->os_hint = os_hint_from_ports(found->open_ports);
-            const auto banner_hint = os_hint_from_banner(banner);
-            if (banner_hint != "Inconclusive") found->os_hint = banner_hint;
-            found->os_evidence = banner.empty() ?
-                (found->ports_scanned ? "TCP service pattern only; OS not verified" :
-                                        "Partial TCP service pattern; scan stopped") :
-                banner + " (server claim; OS not verified)";
+            found->observed_ttl = reply_ttl;
+            update_fingerprint(*found, banners);
+            if (!found->ports_scanned) found->os_evidence += "\nPort scan incomplete";
         }
     }
 #else

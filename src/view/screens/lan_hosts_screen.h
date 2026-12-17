@@ -15,5 +15,6 @@ private:
     struct Row { lv_obj_t *box{}, *name{}, *meta{}; view::widgets::SelectionCheckbox checkbox{}; };
     std::array<Row, 4> rows_{};
     lv_obj_t *title_{}, *count_{}, *status_{}, *details_{}, *progress_{};
+    lv_obj_t *fp_heading_{}, *fp_name_{}, *fp_confidence_{}, *fp_bar_{};
 };
 } // namespace screen

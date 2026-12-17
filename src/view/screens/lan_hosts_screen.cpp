@@ -33,6 +33,14 @@ void LanHostsScreen::build_content(lv_obj_t* content) {
     lv_obj_add_flag(progress_, LV_OBJ_FLAG_HIDDEN);
     details_ = label(content, 11, 35, 298, 12);
     lv_label_set_long_mode(details_, LV_LABEL_LONG_WRAP);
+    fp_heading_ = label(content, 11, 33, 180, 10);
+    fp_name_ = label(content, 11, 45, 204, 14);
+    fp_confidence_ = label(content, 210, 47, 99, 12);
+    lv_obj_set_style_text_align(fp_confidence_, LV_TEXT_ALIGN_RIGHT, 0);
+    fp_bar_ = lv_bar_create(content);
+    lv_obj_set_pos(fp_bar_, 11, 66);
+    lv_obj_set_size(fp_bar_, 298, 4);
+    lv_bar_set_range(fp_bar_, 0, 100);
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         auto& row = rows_[i];
         row.box = lv_obj_create(content);
@@ -78,6 +86,7 @@ void LanHostsScreen::render() {
     else if (view == View::PortEditor) lv_label_set_text(count_, "CUSTOM");
     else if (view == View::Ports) lv_label_set_text_fmt(count_, "%u open",
         host ? static_cast<unsigned>(host->open_ports.size()) : 0u);
+    else if (view == View::Fingerprint) lv_label_set_text(count_, "OS GUESS");
     else lv_label_set_text_fmt(count_, "%u hosts", static_cast<unsigned>(scan.hosts.size()));
     lv_obj_set_style_text_color(count_, colors.success, 0);
     std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
@@ -115,6 +124,27 @@ void LanHostsScreen::render() {
         lv_obj_set_style_bg_color(progress_, colors.success, LV_PART_INDICATOR);
     } else lv_obj_add_flag(progress_, LV_OBJ_FLAG_HIDDEN);
 
+    const bool fingerprint = view == View::Fingerprint && host;
+    for (auto* object : {fp_heading_, fp_name_, fp_confidence_, fp_bar_}) {
+        if (fingerprint) lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_y(details_, fingerprint ? 77 : 35);
+    if (fingerprint) {
+        const auto tone = host->os_confidence >= 75 ? colors.success :
+                          host->os_confidence >= 50 ? colors.warning : colors.error;
+        lv_label_set_text(fp_heading_, "BEST MATCH");
+        lv_label_set_text(fp_name_, host->os_hint.c_str());
+        lv_label_set_text_fmt(fp_confidence_, "%u%%  %s", host->os_confidence,
+            host->os_confidence >= 75 ? "HIGH" :
+            host->os_confidence >= 50 ? "MED" : "LOW");
+        lv_obj_set_style_text_color(fp_name_, tone, 0);
+        lv_obj_set_style_text_color(fp_confidence_, tone, 0);
+        lv_bar_set_value(fp_bar_, static_cast<int32_t>(host->os_confidence), LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(fp_bar_, colors.border, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(fp_bar_, tone, LV_PART_INDICATOR);
+    }
+
     std::string detail;
     if (view == View::Hosts && scan.hosts.empty()) detail = scan.status.empty() ? "No hosts yet. Press D to configure a scan." : scan.status;
     else if (view == View::ServiceResults && scan.hosts.empty())
@@ -129,10 +159,10 @@ void LanHostsScreen::render() {
             (host->ports_total ? std::to_string(host->open_ports.size()) + " open / " +
                 std::to_string(host->ports_checked) + "/" + std::to_string(host->ports_total) :
                 "Not scanned") +
-            "\nOS  " + host->os_hint;
+            "\nOS  " + host->os_hint +
+            (host->os_confidence ? "  " + std::to_string(host->os_confidence) + "%" : "");
     } else if (view == View::Fingerprint && host) {
-        detail = "OS hint  " + host->os_hint + "\n\n" + host->os_evidence +
-            "\n\nService patterns are clues, not proof.\nNo active OS probe was sent.";
+        detail = host->os_evidence + "\nHeuristic score; OS unverified";
     } else if (view == View::PortEditor || view == View::ServiceEditor) {
         auto input = vm.lan_custom_ports();
         if (input.size() > 52) input = "..." + input.substr(input.size() - 49);
@@ -189,11 +219,11 @@ void LanHostsScreen::render() {
             }
         } else if (view == View::ServiceSetup) {
             lv_label_set_text(row.name, index == 0 ? "Important services" : "Custom ports...");
-            lv_label_set_text(row.meta, index == 0 ? "20 TCP" : "KEYBOARD");
+            lv_label_set_text(row.meta, index == 0 ? "23 TCP" : "KEYBOARD");
         } else if (view == View::PortSetup) {
             static constexpr const char* names[] = {
                 "Important services", "First 1024 ports", "All 65535 ports", "Custom ports..."};
-            static constexpr const char* tags[] = {"20 TCP", "1-1024", "1-65535", "KEYBOARD"};
+            static constexpr const char* tags[] = {"23 TCP", "1-1024", "1-65535", "KEYBOARD"};
             lv_label_set_text(row.name, names[index]);
             lv_label_set_text(row.meta, tags[index]);
         } else if (view == View::Hosts || view == View::ServiceResults) {
