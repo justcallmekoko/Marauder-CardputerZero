@@ -212,8 +212,10 @@ ServiceInspection inspect_connected_service(int fd, const std::string& ip, unsig
             if (hash == std::string::npos) result.lines.push_back("Host key: " + key);
             else {
                 result.lines.push_back("Host key: " + key.substr(0, hash));
-                result.lines.push_back("SHA256 fingerprint:");
-                result.lines.push_back(key.substr(hash + 8));
+                const auto fingerprint = key.substr(hash + 8);
+                result.lines.push_back("SHA256: " + fingerprint.substr(0, 28));
+                if (fingerprint.size() > 28)
+                    result.lines.push_back("        " + fingerprint.substr(28));
             }
         }
         return result;
