@@ -154,6 +154,9 @@ BaseViewModel::BaseViewModel()
       adapter_detail_subject_("Collecting wireless adapters..."),
       wifi_scan_subject_("SELECT AN ADAPTER FIRST"),
       quit_requested_subject_(false) {
+    if (!expansion_usb_.apply(model_.expansion_usb_enabled()) &&
+        model_.expansion_usb_enabled())
+        resource_error_ = expansion_usb_.error();
     lv_image_cache_resize(model_.cache_kib() * 1024U, false);
     wifi_scan_timer_ = lv_timer_create(wifi_scan_timer_cb, 100, this);
     original_light_ = backlight_value(brightness_path);
@@ -334,6 +337,7 @@ BaseViewModel::~BaseViewModel() {
     for (auto& [id, session] : monitor_sessions_) session->stop();
     gps_session_.stop();
     platform::end_radio_session(radio_session_);
+    (void)expansion_usb_.restore();
 }
 lv_subject_t* BaseViewModel::title_subject() { return title_subject_.native(); }
 lv_subject_t* BaseViewModel::dark_mode_subject() { return dark_mode_subject_.native(); }
@@ -5057,6 +5061,14 @@ void BaseViewModel::marauder_menu_activate() {
     }
     if (action == Action::CycleTrafficSource && !model_.cycle_traffic_source())
         resource_error_ = "Could not save graph source";
+    if (action == Action::ToggleExpansionUsb) {
+        const bool previous = model_.expansion_usb_enabled();
+        if (!expansion_usb_.apply(!previous)) resource_error_ = expansion_usb_.error();
+        else if (!model_.set_expansion_usb_enabled(!previous)) {
+            if (!expansion_usb_.apply(previous)) resource_error_ = "Could not save or restore expansion USB";
+            else resource_error_ = "Could not save expansion USB setting";
+        }
+    }
     if (action == Action::CycleWardriveDwell && !model_.cycle_wardrive_dwell())
         resource_error_ = "Could not save channel dwell";
     if (action == Action::ToggleWardriveSmartWeighting && !model_.toggle_wardrive_smart_weighting())
@@ -5202,6 +5214,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::UploadPolicy:
         case Action::CycleCache:
         case Action::CycleTrafficSource:
+        case Action::ToggleExpansionUsb:
         case Action::CycleWardriveDwell:
         case Action::ToggleWardriveSmartWeighting:
         case Action::CycleWardrivePriority:
@@ -5227,6 +5240,9 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     if (action == Action::DimDelay) return model_.dim_seconds() ? std::to_string(model_.dim_seconds()) + " sec" : "Never";
     if (action == Action::Reserve) return model_.reserve_mib() ? std::to_string(model_.reserve_mib()) + " MiB" : "Off";
     if (action == Action::CycleTrafficSource) return model_.traffic_monitor_source() ? "Monitor" : "Adapter";
+    if (action == Action::ToggleExpansionUsb)
+        return expansion_usb_.available() ?
+            (expansion_usb_.usb_enabled() ? "USB" : "GPIO") : "Unavailable";
     if (action == Action::CycleWardriveDwell) return std::to_string(model_.wardrive_dwell_ms()) + " ms";
     if (action == Action::ToggleWardriveSmartWeighting)
         return model_.wardrive_smart_weighting() ? "On (local)" : "Off";

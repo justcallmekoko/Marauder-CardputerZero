@@ -244,6 +244,13 @@ bool BaseModel::set_trusted_profile(const std::string& uuid) {
     return true;
 }
 
+bool BaseModel::set_expansion_usb_enabled(bool enabled) {
+    if (!replace_preference(preference_path("expansion-usb"), enabled ? "on\n" : "off\n"))
+        return false;
+    expansion_usb_enabled_ = enabled;
+    return true;
+}
+
 BaseModel::BaseModel() {
     for (std::size_t i = 0; i < geofences_.size(); ++i) geofences_[i] = load_geofence(i);
     std::ifstream selection(preference_path("wifi-adapter"));
@@ -271,6 +278,7 @@ BaseModel::BaseModel() {
         wardrive_link_id_.rfind("ifindex:", 0) == 0) wardrive_link_id_.clear();
     trusted_profile_ = read_value("trusted-wifi-uuid");
     traffic_monitor_source_ = read_value("traffic-graph-source") != "adapter";
+    expansion_usb_enabled_ = read_value("expansion-usb") == "on";
     documents_ = read_value("screenshot-folder") == "Documents";
     const auto cache = read_value("image-cache-kib");
     if (cache == "256") cache_kib_ = 256;

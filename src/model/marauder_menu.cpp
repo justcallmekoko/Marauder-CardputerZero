@@ -101,6 +101,7 @@ const std::vector<Item>& items_for(Id menu) {
     };
     static const std::vector<Item> device = {
         {"Radio Setup", Color::Cyan, Action::OpenRadioSetup, Id::Main, false, true},
+        {"Expansion USB", Color::Cyan, Action::ToggleExpansionUsb, Id::Main, false, true},
         {"Offline Maps", Color::Cyan, Action::OpenMapPacks, Id::Main, false, true},
         {"Wardrive Settings", Color::Yellow, Action::None, Id::WardriveSettings, true, true},
         {"Display & Privacy", Color::Green, Action::None, Id::Display, true, true},

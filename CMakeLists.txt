@@ -627,6 +627,12 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(expansion_usb_test tests/expansion_usb_test.cpp src/platform/expansion_usb.cpp)
+        target_include_directories(expansion_usb_test PRIVATE src/platform)
+        target_compile_definitions(expansion_usb_test PRIVATE USE_DESKTOP=0)
+        add_test(NAME expansion_usb_test COMMAND expansion_usb_test)
+    endif()
     add_executable(lan_recon_test tests/lan_recon_test.cpp
         src/platform/lan_recon.cpp src/platform/lan_service_probe.cpp src/platform/lan_names.cpp)
     target_include_directories(lan_recon_test PRIVATE src/platform)

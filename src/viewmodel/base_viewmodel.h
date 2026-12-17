@@ -47,6 +47,7 @@
 #include "cluster_pn.h"
 #include "cluster_receipts.h"
 #include "lan_recon.h"
+#include "expansion_usb.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1025,6 +1026,7 @@ private:
     void check_credentials(const std::string& service);
     std::string resource_error_;
     model::BaseModel model_;
+    platform::ExpansionUsbSession expansion_usb_;
     model::MarauderMenuModel marauder_menu_;
     reactive::StringSubject<32> title_subject_;
     reactive::BoolSubject dark_mode_subject_;
