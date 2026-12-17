@@ -207,7 +207,14 @@ ServiceInspection inspect_connected_service(int fd, const std::string& ip, unsig
         result.lines.push_back(banner.rfind("SSH-", 0) == 0 ? "SSH confirmed" : "SSH not confirmed");
         if (!banner.empty()) result.lines.push_back("Banner: " + banner);
         const auto key = ssh_key(ip, port);
-        if (!key.empty()) result.lines.push_back("Host key: " + key);
+        if (!key.empty()) {
+            const auto hash = key.find(" SHA256:");
+            if (hash == std::string::npos) result.lines.push_back("Host key: " + key);
+            else {
+                result.lines.push_back("Host key: " + key.substr(0, hash));
+                result.lines.push_back(key.substr(hash + 1));
+            }
+        }
         return result;
     }
     if (port == 445) {
