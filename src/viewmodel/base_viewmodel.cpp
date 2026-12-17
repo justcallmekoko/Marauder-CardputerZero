@@ -512,7 +512,7 @@ void BaseViewModel::show_dashboard_page() {
     model_.set_current_page(model::AppPage::Dashboard);
     publish_navigation();
 }
-void BaseViewModel::show_lan_hosts_page() {
+void BaseViewModel::show_lan_hosts_page(bool services) {
     lan_interfaces_ = platform::lan::interfaces();
     lan_available_methods_ = platform::lan::available_discovery_methods();
     lan_methods_ &= lan_available_methods_;
@@ -522,11 +522,13 @@ void BaseViewModel::show_lan_hosts_page() {
     if (lan_interface_index_ >= lan_interfaces_.size()) lan_interface_index_ = 0;
     model_.set_current_page(model::AppPage::LanHosts);
     publish_navigation();
-    lan_view_ = !lan_interfaces_.empty() &&
+    const bool cached = !lan_interfaces_.empty() &&
                 (!lan_snapshot_.hosts.empty() || lan_snapshot_.scanning) &&
+                lan_snapshot_.service_scan == services &&
                 lan_scan_interface_ == lan_interfaces_[lan_interface_index_].name + "/" +
-                                       lan_interfaces_[lan_interface_index_].address ?
-                (lan_snapshot_.service_scan ? LanView::ServiceResults : LanView::Hosts) : LanView::Methods;
+                                       lan_interfaces_[lan_interface_index_].address;
+    lan_view_ = cached ? (services ? LanView::ServiceResults : LanView::Hosts) :
+                         (services ? LanView::ServiceSetup : LanView::Methods);
     lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::restart_lan_scan() {
@@ -579,7 +581,7 @@ void BaseViewModel::lan_move(int direction) {
     std::size_t count = 0;
     std::size_t* cursor = nullptr;
     if (lan_view_ == LanView::Methods) {
-        count = 5; cursor = &lan_method_cursor_;
+        count = 4; cursor = &lan_method_cursor_;
     } else if (lan_view_ == LanView::ServiceSetup) {
         count = 2; cursor = &lan_service_cursor_;
     } else if (lan_view_ == LanView::PortSetup) {
@@ -600,11 +602,6 @@ void BaseViewModel::lan_move(int direction) {
 void BaseViewModel::lan_select() {
     if (lan_view_ == LanView::Methods) {
         if (lan_method_cursor_ == 3) start_lan_scan();
-        else if (lan_method_cursor_ == 4) {
-            lan_view_ = LanView::ServiceSetup;
-            lan_service_cursor_ = 0;
-            lan_port_error_.clear();
-        }
         else {
             static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
             const auto bit = bits[lan_method_cursor_];
@@ -702,12 +699,12 @@ void BaseViewModel::lan_port_key(uint32_t key) {
 }
 void BaseViewModel::lan_back() {
     if (lan_view_ == LanView::Methods) {
-        if (!lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
+        if (!lan_snapshot_.service_scan && !lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
             (lan_interface() ? lan_interface()->name + "/" + lan_interface()->address : ""))
-            lan_view_ = lan_snapshot_.service_scan ? LanView::ServiceResults : LanView::Hosts;
+            lan_view_ = LanView::Hosts;
         else show_dashboard_page();
     } else if (lan_view_ == LanView::Hosts) show_dashboard_page();
-    else if (lan_view_ == LanView::ServiceSetup) lan_view_ = LanView::Methods;
+    else if (lan_view_ == LanView::ServiceSetup) show_dashboard_page();
     else if (lan_view_ == LanView::ServiceEditor) lan_view_ = LanView::ServiceSetup;
     else if (lan_view_ == LanView::ServiceResults) show_dashboard_page();
     else if (lan_view_ == LanView::Actions)
@@ -4940,6 +4937,9 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case model::MarauderMenuAction::OpenLanHosts:
             show_lan_hosts_page();
+            break;
+        case model::MarauderMenuAction::OpenLanServices:
+            show_lan_hosts_page(true);
             break;
         case model::MarauderMenuAction::OpenStations:
             show_station_inventory_page();

@@ -19,8 +19,9 @@ const std::vector<Item>& items_for(Id menu) {
     static const std::vector<Item> main = {
         {"WiFi", Color::Green, Action::None, Id::Wifi, true, true},
         {"Bluetooth", Color::Cyan, Action::None, Id::Bluetooth, true, true},
+        {"LAN Toolkit", Color::Blue, Action::None, Id::LanToolkit, true, true},
         {"Location", Color::Red, Action::None, Id::Location, true, true},
-        {"Device", Color::Blue, Action::None, Id::Device, true, true},
+        {"Device", Color::Purple, Action::None, Id::Device, true, true},
     };
     static const std::vector<Item> wifi = {
         {"Discover", Color::Orange, Action::None, Id::WifiDiscover, true, true},
@@ -34,7 +35,10 @@ const std::vector<Item>& items_for(Id menu) {
         {"Probe Requests", Color::Magenta, Action::OpenProbeRequests, Id::Main, false, true, RadioRequirement::Monitor},
         {"Pineapple Detector", Color::Yellow, Action::OpenPineapple, Id::Main, false, true, RadioRequirement::Monitor},
         {"Pwnagotchi", Color::Magenta, Action::OpenPwnagotchi, Id::Main, false, true, RadioRequirement::Monitor},
-        {"LAN Hosts", Color::Green, Action::OpenLanHosts, Id::Main, false, true},
+    };
+    static const std::vector<Item> lan_toolkit = {
+        {"Host Discovery", Color::Green, Action::OpenLanHosts, Id::Main, false, true},
+        {"Service Search", Color::Blue, Action::OpenLanServices, Id::Main, false, true},
     };
     static const std::vector<Item> wifi_monitor = {
         {"Raw Frames", Color::Orange, Action::OpenRawCapture, Id::Main, false, true, RadioRequirement::Monitor},
@@ -154,6 +158,7 @@ const std::vector<Item>& items_for(Id menu) {
         case Id::WifiMonitor: return wifi_monitor;
         case Id::WifiAttacks: return wifi_attacks;
         case Id::WifiSetup: return wifi_setup;
+        case Id::LanToolkit: return lan_toolkit;
         case Id::Bluetooth: return bluetooth;
         case Id::BluetoothDiscover: return bluetooth_discover;
         case Id::BluetoothMonitor: return bluetooth_monitor;
@@ -178,6 +183,7 @@ const char* title_for(Id menu) {
         case Id::WifiMonitor: return "WiFi > Monitor";
         case Id::WifiAttacks: return "WiFi > Attacks";
         case Id::WifiSetup: return "WiFi > Setup";
+        case Id::LanToolkit: return "LAN Toolkit";
         case Id::Bluetooth: return "Bluetooth";
         case Id::BluetoothDiscover: return "Bluetooth > Discover";
         case Id::BluetoothMonitor: return "Bluetooth > Monitor";
@@ -218,6 +224,7 @@ std::size_t MarauderMenuModel::columns() const {
         case MarauderMenuId::FilesAndMemory:
         case MarauderMenuId::Accounts:
         case MarauderMenuId::BluetoothDiscover:
+        case MarauderMenuId::LanToolkit:
         case MarauderMenuId::Location: return 1;
         default: return 2;
     }

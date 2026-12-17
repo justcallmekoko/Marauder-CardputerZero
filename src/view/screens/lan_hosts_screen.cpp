@@ -154,7 +154,7 @@ void LanHostsScreen::render() {
         lv_obj_remove_flag(details_, LV_OBJ_FLAG_HIDDEN);
     }
 
-    const std::size_t count = view == View::Methods ? 5 :
+    const std::size_t count = view == View::Methods ? 4 :
                               view == View::PortSetup ? 4 :
                               view == View::ServiceSetup ? 2 :
                               view == View::Hosts || view == View::ServiceResults ? scan.hosts.size() :
@@ -178,9 +178,9 @@ void LanHostsScreen::render() {
             static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
             static constexpr const char* names[] = {"ARP neighbor", "ICMP echo", "TCP services"};
             static constexpr const char* tags[] = {"CACHE", "PING", "4 PORTS"};
-            if (index >= 3) {
-                lv_label_set_text(row.name, index == 3 ? "Start discovery" : "Find ports on subnet");
-                lv_label_set_text(row.meta, index == 3 ? "RUN >" : "SEARCH >");
+            if (index == 3) {
+                lv_label_set_text(row.name, "Start discovery");
+                lv_label_set_text(row.meta, "RUN >");
             } else {
                 const auto bit = bits[index];
                 const bool available = vm.lan_available_methods() & bit;

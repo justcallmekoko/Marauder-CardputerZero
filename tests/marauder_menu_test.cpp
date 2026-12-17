@@ -38,9 +38,9 @@ bool expect_actions(MarauderMenuModel& menu,
 
 int main() {
     MarauderMenuModel menu;
-    if (menu.item_count() != 4 || menu.columns() != 2 || menu.depth() != 1) return 1;
-    const char* roots[] = {"WiFi", "Bluetooth", "Location", "Device"};
-    for (std::size_t i = 0; i < 4; ++i) {
+    if (menu.item_count() != 5 || menu.columns() != 2 || menu.depth() != 1) return 1;
+    const char* roots[] = {"WiFi", "Bluetooth", "LAN Toolkit", "Location", "Device"};
+    for (std::size_t i = 0; i < 5; ++i) {
         if (std::string(menu.item(i).label) != roots[i] || !menu.item(i).opens_submenu) return 2 + static_cast<int>(i);
     }
 
@@ -50,7 +50,7 @@ int main() {
     menu.move(0, -1);
     if (menu.selected_index() != 3) return 11;
     menu.move(1, 0);
-    if (menu.selected_index() != 2) return 12;
+    if (menu.selected_index() != 4) return 12;
     select_index(menu, 0);
 
     // WiFi is organized by intent. Attack placeholders remain visible.
@@ -59,7 +59,7 @@ int main() {
         std::string(menu.item(1).label) != "Monitor" || std::string(menu.item(2).label) != "Attacks" ||
         std::string(menu.item(3).label) != "Setup") return 20;
     menu.activate();
-    if (menu.depth() != 3 || menu.item_count() != 6 || std::string(menu.title()) != "WiFi > Discover") return 21;
+    if (menu.depth() != 3 || menu.item_count() != 5 || std::string(menu.title()) != "WiFi > Discover") return 21;
     if (menu.activate() != MarauderMenuAction::OpenWifiScan) return 22;
     menu.next();
     if (menu.item(1).radio != model::RadioRequirement::Monitor) return 23;
@@ -71,9 +71,6 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenPineapple) return 25;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenPwnagotchi) return 25;
-    menu.next();
-    if (menu.item(5).radio != model::RadioRequirement::None ||
-        menu.activate() != MarauderMenuAction::OpenLanHosts) return 25;
     menu.back();
     select_index(menu, 1);
     menu.activate();
@@ -107,6 +104,16 @@ int main() {
     menu.next();
     if (menu.item(2).available || menu.activate() != MarauderMenuAction::None) return 29;
     menu.back();
+    menu.back();
+
+    // Wired/LAN discovery and service search are separate from radio collection.
+    select_index(menu, 2);
+    menu.activate();
+    if (menu.columns() != 1 || menu.item_count() != 2 ||
+        std::string(menu.title()) != "LAN Toolkit" ||
+        menu.activate() != MarauderMenuAction::OpenLanHosts) return 30;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenLanServices) return 31;
     menu.back();
 
     // Bluetooth filtered discovery is flattened into one keyboard-reachable list.
@@ -169,7 +176,7 @@ int main() {
     menu.back();
 
     // Location keeps live GPS and collection workflows.
-    select_index(menu, 2);
+    select_index(menu, 3);
     menu.activate();
     if (menu.columns() != 1 || menu.item_count() != 4 || std::string(menu.title()) != "Location") return 60;
     const MarauderMenuAction location_actions[] = {
@@ -184,7 +191,7 @@ int main() {
     menu.back();
 
     // Maps and wardrive configuration are direct Device entries.
-    select_index(menu, 3);
+    select_index(menu, 4);
     menu.activate();
     if (menu.columns() != 1 || menu.item_count() != 9) return 80;
     if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
@@ -249,6 +256,6 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
 
     // Back restores the selected row in every parent frame.
-    if (!menu.back() || menu.selected_index() != 3 || menu.depth() != 1 || menu.back()) return 120;
+    if (!menu.back() || menu.selected_index() != 4 || menu.depth() != 1 || menu.back()) return 120;
     return 0;
 }

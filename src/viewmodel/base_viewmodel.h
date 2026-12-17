@@ -366,7 +366,7 @@ public:
     void show_wifi_scan_page();
     enum class LanView { Methods, Hosts, ServiceSetup, ServiceEditor, ServiceResults,
                          Actions, PortSetup, PortEditor, Information, Ports, Fingerprint };
-    void show_lan_hosts_page();
+    void show_lan_hosts_page(bool services = false);
     void restart_lan_scan();
     void start_lan_scan();
     void cycle_lan_interface();
