@@ -47,7 +47,7 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 
 **Device → Radio Setup** lists detected Wi-Fi, Bluetooth, and GPS hardware and controls enabled state. Wi-Fi and Bluetooth collection-adapter choices are saved. A remembered monitor-mode preference is reapplied to an idle adapter at launch; the app restores the adapter's original mode on exit. Display settings include brightness, battery icon/percentage choice, idle dimming, and **Censor display**. Censoring masks identifiers and coordinates on screen only: PCAPs and wardrive logs retain their original data.
 
-**Device → Expansion USB** switches the top expansion connector's HAT_P0/P1 pins between GPIO26/GPIO23 and the USB hub. USB mode also enables the expansion 5 V output so an attached USB peripheral can be powered. The choice is saved and applied when Marauder starts; on normal exit, Marauder restores the pin routing and expansion power states it found before launch. The on-screen value shows the live routing. Other Cardputer USB ports are unaffected.
+**Device → Expansion USB** switches the top expansion connector's HAT_P0/P1 pins between GPIO26/GPIO23 and the USB hub. USB mode also enables the expansion 5 V output so an attached USB peripheral can be powered. The choice is saved and applied when Marauder starts; on normal exit, Marauder restores the pin routing and expansion power states it found before launch. Expansion 5 V may remain on while the app is open if GPS or another function also uses it. The on-screen value shows the live routing. Other Cardputer USB ports are unaffected.
 
 ## Keyboard basics
 

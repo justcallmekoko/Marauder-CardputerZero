@@ -15,10 +15,21 @@ int read_pin(const std::string& path) {
 #if defined(__linux__) && !USE_DESKTOP
     const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
-    char value{};
-    const auto count = read(fd, &value, 1);
+    char text[8]{};
+    const auto count = read(fd, text, sizeof(text));
     close(fd);
-    return count == 1 && (value == '0' || value == '1') ? value - '0' : -1;
+    if (count <= 0) return -1;
+    unsigned value = 0;
+    bool digit = false;
+    for (ssize_t index = 0; index < count; ++index) {
+        const char ch = text[index];
+        if (ch == '\n' || ch == '\r') break;
+        if (ch < '0' || ch > '9') return -1;
+        digit = true;
+        value = value * 10 + static_cast<unsigned>(ch - '0');
+        if (value > 255) return -1;
+    }
+    return digit ? (value ? 1 : 0) : -1;
 #else
     (void)path;
     return -1;
@@ -28,6 +39,7 @@ int read_pin(const std::string& path) {
 bool write_pin(const std::string& path, int value) {
 #if defined(__linux__) && !USE_DESKTOP
     if (value != 0 && value != 1) return false;
+    if (read_pin(path) == value) return true;
     const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return false;
     const char text = value ? '1' : '0';
@@ -73,10 +85,13 @@ bool ExpansionUsbSession::apply(bool usb_enabled) {
         error_ = "Expansion USB state unavailable";
         return false;
     }
-    // GPIO mode only releases the power we enabled. A pre-existing 5 V output
-    // may also supply other expansion functions, so preserve its entry value.
-    const int target_power = usb_enabled ? 1 : original_power_;
-    if (!set_pair(usb_enabled ? 1 : 0, target_power)) {
+    // The UART GPS helper may also use EXT 5 V. GPIO mode only changes the
+    // mux; keep power available until all app helpers have stopped on exit.
+    const bool applied = usb_enabled ?
+        write_pin(power_path_, 1) && write_pin(switch_path_, 1) :
+        write_pin(switch_path_, 0);
+    if (!applied || read_pin(switch_path_) != (usb_enabled ? 1 : 0) ||
+        (usb_enabled && read_pin(power_path_) != 1)) {
         (void)set_pair(before_switch, before_power);
         error_ = "Could not switch expansion USB pins";
         return false;
