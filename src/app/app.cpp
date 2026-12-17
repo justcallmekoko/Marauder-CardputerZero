@@ -227,6 +227,11 @@ private:
             return true;
         }
         if (!long_pressed && (key == 's' || key == 'S')) {
+            if (view_model_.current_page() == model::AppPage::LanHosts &&
+                (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+                 view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults)) {
+                view_model_.lan_begin_filter(); return true;
+            }
             if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_view() == 0) {
                 view_model_.wifi_begin_search(); return true;
             }

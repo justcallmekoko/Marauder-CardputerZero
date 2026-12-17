@@ -36,6 +36,10 @@ int main() {
         conflicting.confidence >= single_rdp.confidence) return 18;
     if (platform::lan::fingerprint_os({}, {}, 64).name != "Inconclusive") return 19;
     if (platform::lan::fingerprint_os({Port{8291, "WinBox"}}).name != "RouterOS") return 20;
+    if (platform::lan::device_type_from_ports({Port{9100, "JetDirect"}}) != "Print device" ||
+        platform::lan::device_type_from_ports({Port{554, "RTSP"}}) != "Video device" ||
+        platform::lan::device_type_from_ports({Port{22, "SSH"}}) != "SSH device" ||
+        platform::lan::device_type_from_ports({}) != "Unclassified") return 21;
     if (platform::lan::discovery_method_names(platform::lan::Arp | platform::lan::Tcp) !=
         "ARP, TCP") return 10;
     if (!platform::lan::discovery_method_names(0).empty()) return 11;

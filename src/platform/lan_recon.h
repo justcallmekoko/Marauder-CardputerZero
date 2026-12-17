@@ -38,6 +38,7 @@ struct Host {
     std::vector<Port> open_ports;
     std::string os_hint{"Inconclusive"};
     std::string os_evidence{"No fingerprint evidence yet"};
+    std::string device_type{"Unclassified"};
     unsigned os_confidence{};
     unsigned observed_ttl{};
     bool ports_scanned{};
@@ -72,6 +73,7 @@ struct OsFingerprint {
 };
 OsFingerprint fingerprint_os(const std::vector<Port>& ports,
                              const std::string& banners = {}, unsigned reply_ttl = 0);
+std::string device_type_from_ports(const std::vector<Port>& ports);
 
 // Owns bounded workers. All reads are snapshots; no UI object is touched off-thread.
 class Session {

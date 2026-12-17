@@ -409,11 +409,29 @@ OsFingerprint fingerprint_os(const std::vector<Port>& ports,
     return {best->name, score, evidence};
 }
 
+std::string device_type_from_ports(const std::vector<Port>& ports) {
+    const auto has = [&](unsigned number) {
+        return std::any_of(ports.begin(), ports.end(),
+            [number](const Port& port) { return port.number == number; });
+    };
+    // These are observed service roles, not an assertion about physical hardware.
+    if (has(8291) || has(8728)) return "Network appliance";
+    if (has(9100) || has(631)) return "Print device";
+    if (has(554)) return "Video device";
+    if (has(3389)) return "Remote desktop";
+    if (has(445) || has(139)) return "File server";
+    if (has(53)) return "DNS device";
+    if (has(80) || has(443) || has(8080) || has(8443)) return "Web device";
+    if (has(22)) return "SSH device";
+    return "Unclassified";
+}
+
 static void update_fingerprint(Host& host, const std::string& banners = {}) {
     const auto result = fingerprint_os(host.open_ports, banners, host.observed_ttl);
     host.os_hint = result.name;
     host.os_confidence = result.confidence;
     host.os_evidence = result.evidence;
+    host.device_type = device_type_from_ports(host.open_ports);
 }
 
 Session::~Session() { stop(); }
