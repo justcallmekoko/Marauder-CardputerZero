@@ -140,6 +140,10 @@ uint32_t map_evdev_key(uint16_t code, bool shift, bool caps) {
         {KEY_COMMA, ',', '<'}, {KEY_DOT, '.', '>'}
     };
     for (auto sym : symbols) if (code == sym.code) return shift ? sym.shifted : sym.plain;
+    // Cardputer Zero's TCA8418 Sym layer reports these keys as IME codes.
+    // The printed Sym+V and Sym+B legends are comma and period.
+    if (code == KEY_KATAKANA) return ',';
+    if (code == KEY_HIRAGANA) return '.';
     if (code == KEY_BACKSPACE) return LV_KEY_BACKSPACE;
     if (code == KEY_DELETE) return LV_KEY_DEL;
     switch (code) {

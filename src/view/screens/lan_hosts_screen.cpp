@@ -234,10 +234,10 @@ void LanHostsScreen::render() {
     set_key_guide(view == View::Methods ? "F/X Method  Enter Select  C Link  I Keys" :
                   view == View::Hosts ? "F/X Host  Enter Actions  C Link  D Scan  I Keys" :
                   view == View::ServiceSetup ? "F/X Scope  Enter Search/Edit  C Link  Esc Back" :
-                  view == View::ServiceEditor ? "Digits , Type  Backspace  Enter Search  Esc" :
+                  view == View::ServiceEditor ? "Sym+V Comma  Bksp  Enter Search  Esc" :
                   view == View::ServiceResults ? "F/X Host  Enter Actions  D New  Esc Stop" :
                   view == View::PortSetup ? "F/X Scope  Enter Probe/Edit  Esc Actions" :
-                  view == View::PortEditor ? "Digits , Type  Backspace  Enter Probe  Esc" :
+                  view == View::PortEditor ? "Sym+V Comma  Bksp  Enter Probe  Esc" :
                   view == View::Actions ? "F/X Action  Enter Open  I Keys  Esc Hosts" :
                   view == View::Ports ? "F/X Open ports  Esc Stop/Back  I Keys" : "I Keys  Esc Actions");
 }
