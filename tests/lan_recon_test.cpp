@@ -36,5 +36,16 @@ int main() {
     for (const auto& invalid : {"", "0", "65536", "22,", ",22", "22,,80", "22-80", "2x"}) {
         if (!platform::lan::parse_custom_ports(invalid, error).empty() || error.empty()) return 14;
     }
+#if USE_DESKTOP
+    platform::lan::Session session;
+    if (session.start_services(Interface{"eth0", "192.168.1.140", "255.255.255.0"},
+                               {80, 443, 80}, "Custom TCP ports") != true) return 15;
+    const auto snapshot = session.snapshot();
+    if (!snapshot.service_scan || snapshot.total != 253 || snapshot.port_total != 506 ||
+        snapshot.port_scope != "Custom TCP ports") return 16;
+    session.stop();
+    if (session.start_services(Interface{"eth0", "192.168.1.140", "255.255.255.0"},
+                                {0}, "Invalid")) return 17;
+#endif
     return 0;
 }

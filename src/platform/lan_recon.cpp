@@ -375,6 +375,38 @@ void Session::start(Interface iface, unsigned methods) {
     if (state_.scanning) discovery_thread_ = std::thread(&Session::discover, this, std::move(iface), methods);
 }
 
+bool Session::start_services(Interface iface, std::vector<unsigned> ports, std::string scope) {
+    if (ports.empty() || ports.size() > 65535 ||
+        std::any_of(ports.begin(), ports.end(), [](unsigned p) { return p == 0 || p > 65535; })) return false;
+    std::sort(ports.begin(), ports.end());
+    ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
+    const auto addresses = scan_addresses(iface);
+    if (addresses.empty()) return false;
+    stop();
+    cancel_ = false;
+    bool bound = true;
+#if defined(__linux__) && !USE_DESKTOP
+    bound = false;
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0) { bound = bind_to_interface(fd, iface.name); close(fd); }
+#endif
+    if (!bound) return false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        iface_ = iface;
+        state_ = {};
+        state_.service_scan = true;
+        state_.scanning = true;
+        state_.status = "Searching " + iface.name + " / " + iface.address;
+        state_.total = static_cast<unsigned>(addresses.size());
+        state_.port_scope = std::move(scope);
+        state_.port_total = static_cast<unsigned>(addresses.size() * ports.size());
+        ++state_.generation;
+    }
+    discovery_thread_ = std::thread(&Session::discover_services, this, std::move(iface), std::move(ports));
+    return true;
+}
+
 Snapshot Session::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return state_;
@@ -432,6 +464,80 @@ void Session::discover(Interface iface, unsigned methods) {
     std::lock_guard<std::mutex> lock(mutex_);
     state_.scanning = false;
     state_.status = "LAN scan unavailable in simulator";
+    ++state_.generation;
+#endif
+}
+
+void Session::discover_services(Interface iface, std::vector<unsigned> ports) {
+#if defined(__linux__) && !USE_DESKTOP
+    const auto addresses = scan_addresses(iface);
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> workers;
+    for (unsigned worker = 0; worker < 8; ++worker) workers.emplace_back([&, this] {
+        while (!cancel_) {
+            const auto index = next.fetch_add(1);
+            if (index >= addresses.size()) break;
+            const auto& ip = addresses[index];
+            unsigned checked = 0;
+            for (const auto port : ports) {
+                if (cancel_) break;
+                const auto result = connect_to(iface, ip, port, 140);
+                ++checked;
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (cancel_) break;
+                ++state_.port_checked;
+                if (result == ConnectResult::Open) {
+                    auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                        [&](const auto& host) { return host.ip == ip; });
+                    if (found == state_.hosts.end()) {
+                        Host host;
+                        host.ip = ip;
+                        host.mac = arp_mac(ip, iface.name);
+                        host.discovery = "TCP service response";
+                        host.ports_total = static_cast<unsigned>(ports.size());
+                        state_.hosts.push_back(std::move(host));
+                        std::sort(state_.hosts.begin(), state_.hosts.end(), [](const Host& a, const Host& b) {
+                            std::uint32_t first{}, second{};
+                            ipv4(a.ip, first); ipv4(b.ip, second); return first < second;
+                        });
+                        found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                            [&](const auto& host) { return host.ip == ip; });
+                    }
+                    found->open_ports.push_back({port, service_name(port)});
+                    found->ports_checked = checked;
+                    std::sort(found->open_ports.begin(), found->open_ports.end(),
+                        [](const Port& a, const Port& b) { return a.number < b.number; });
+                } else {
+                    const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                        [&](const auto& host) { return host.ip == ip; });
+                    if (found != state_.hosts.end()) found->ports_checked = checked;
+                }
+                if (result == ConnectResult::Open || state_.port_checked % 16 == 0)
+                    ++state_.generation;
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+                [&](const auto& host) { return host.ip == ip; });
+            if (found != state_.hosts.end()) {
+                found->ports_checked = checked;
+                found->ports_scanned = !cancel_ && checked == ports.size();
+                found->os_hint = os_hint_from_ports(found->open_ports);
+                found->os_evidence = "TCP service pattern only; OS not verified";
+            }
+            if (!cancel_) ++state_.tested;
+            ++state_.generation;
+        }
+    });
+    for (auto& worker : workers) worker.join();
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.scanning = false;
+    state_.status = cancel_ ? "Search stopped" : "Search complete";
+    ++state_.generation;
+#else
+    (void)iface; (void)ports;
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.scanning = false;
+    state_.status = "LAN search unavailable in simulator";
     ++state_.generation;
 #endif
 }

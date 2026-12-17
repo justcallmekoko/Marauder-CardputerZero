@@ -63,12 +63,17 @@ void LanHostsScreen::render() {
     const auto* host = vm.lan_cursor() < scan.hosts.size() ? &scan.hosts[vm.lan_cursor()] : nullptr;
     lv_label_set_text(title_, view == View::Methods ? "LAN / scan setup" :
         view == View::Hosts ? "LAN / live hosts" :
+        view == View::ServiceSetup ? "LAN / find services" :
+        view == View::ServiceEditor ? "LAN / service ports" :
+        view == View::ServiceResults ? "LAN / service results" :
         view == View::Actions ? "LAN / host actions" :
         view == View::PortSetup ? "LAN / probe ports" :
         view == View::PortEditor ? "LAN / custom ports" :
         view == View::Information ? "LAN / information" :
         view == View::Ports ? "LAN / open ports" : "LAN / fingerprint");
     if (view == View::Methods) lv_label_set_text(count_, "METHODS");
+    else if (view == View::ServiceSetup) lv_label_set_text(count_, "SUBNET");
+    else if (view == View::ServiceEditor) lv_label_set_text(count_, "CUSTOM");
     else if (view == View::PortSetup) lv_label_set_text(count_, "CHOOSE");
     else if (view == View::PortEditor) lv_label_set_text(count_, "CUSTOM");
     else if (view == View::Ports) lv_label_set_text_fmt(count_, "%u open",
@@ -78,6 +83,9 @@ void LanHostsScreen::render() {
     std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
     if (view == View::Methods && !vm.lan_setup_status().empty())
         status = vm.lan_setup_status();
+    else if (view == View::ServiceResults && iface) status = iface->name + " " +
+        std::to_string(scan.tested) + "/" + std::to_string(scan.total) + " IP  " +
+        std::to_string(scan.port_checked) + "/" + std::to_string(scan.port_total) + " TCP";
     else if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
         std::to_string(scan.total) +
         (scan.scanning ? " LIVE" : scan.tested < scan.total ? " STOP" : " DONE");
@@ -85,13 +93,21 @@ void LanHostsScreen::render() {
         (view == View::Ports && host->ports_total ?
             "  " + std::to_string(host->ports_checked) + "/" + std::to_string(host->ports_total) :
             scan.probing_ports && scan.probing_ip == host->ip ? "  PROBING" : "");
-    if ((view == View::PortSetup || view == View::PortEditor) && !vm.lan_port_error().empty())
+    if ((view == View::PortSetup || view == View::PortEditor ||
+         view == View::ServiceSetup || view == View::ServiceEditor) && !vm.lan_port_error().empty())
         status = vm.lan_port_error();
     lv_label_set_text(status_, status.c_str());
     lv_obj_set_style_text_color(status_, !vm.lan_port_error().empty() &&
-        (view == View::PortSetup || view == View::PortEditor) ? colors.error :
+        (view == View::PortSetup || view == View::PortEditor ||
+         view == View::ServiceSetup || view == View::ServiceEditor) ? colors.error :
         scan.scanning || scan.probing_ports ? colors.success : colors.info, 0);
-    if (view == View::Ports && host && host->ports_total) {
+    if (view == View::ServiceResults && scan.port_total) {
+        lv_obj_remove_flag(progress_, LV_OBJ_FLAG_HIDDEN);
+        lv_bar_set_value(progress_, static_cast<int32_t>(
+            static_cast<std::uint64_t>(scan.port_checked) * 1000 / scan.port_total), LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(progress_, colors.border, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(progress_, colors.success, LV_PART_INDICATOR);
+    } else if (view == View::Ports && host && host->ports_total) {
         lv_obj_remove_flag(progress_, LV_OBJ_FLAG_HIDDEN);
         lv_bar_set_value(progress_, static_cast<int32_t>(
             static_cast<std::uint64_t>(host->ports_checked) * 1000 / host->ports_total), LV_ANIM_OFF);
@@ -101,6 +117,9 @@ void LanHostsScreen::render() {
 
     std::string detail;
     if (view == View::Hosts && scan.hosts.empty()) detail = scan.status.empty() ? "No hosts yet. Press D to configure a scan." : scan.status;
+    else if (view == View::ServiceResults && scan.hosts.empty())
+        detail = scan.scanning ? "Searching " + scan.port_scope + "...\nHosts appear when a TCP port answers." :
+            "No hosts answered on selected ports.\nPress D to change the search.";
     else if (view == View::Information && host) {
         const auto vendor = host->mac.empty() ? std::string("Unknown") :
             platform::wireless::vendor_for_mac(host->mac);
@@ -114,7 +133,7 @@ void LanHostsScreen::render() {
     } else if (view == View::Fingerprint && host) {
         detail = "OS hint  " + host->os_hint + "\n\n" + host->os_evidence +
             "\n\nService patterns are clues, not proof.\nNo active OS probe was sent.";
-    } else if (view == View::PortEditor) {
+    } else if (view == View::PortEditor || view == View::ServiceEditor) {
         auto input = vm.lan_custom_ports();
         if (input.size() > 52) input = "..." + input.substr(input.size() - 49);
         detail = "Enter TCP ports separated by commas\n\n" +
@@ -134,13 +153,16 @@ void LanHostsScreen::render() {
         lv_obj_remove_flag(details_, LV_OBJ_FLAG_HIDDEN);
     }
 
-    const std::size_t count = view == View::Methods || view == View::PortSetup ? 4 :
-                              view == View::Hosts ? scan.hosts.size() :
+    const std::size_t count = view == View::Methods ? 5 :
+                              view == View::PortSetup ? 4 :
+                              view == View::ServiceSetup ? 2 :
+                              view == View::Hosts || view == View::ServiceResults ? scan.hosts.size() :
                               view == View::Actions ? 4 :
                               view == View::Ports && host ? host->open_ports.size() : 0;
     const std::size_t cursor = view == View::Methods ? vm.lan_method_cursor() :
                                view == View::PortSetup ? vm.lan_port_setup_cursor() :
-                               view == View::Hosts ? vm.lan_cursor() :
+                               view == View::ServiceSetup ? vm.lan_service_cursor() :
+                               view == View::Hosts || view == View::ServiceResults ? vm.lan_cursor() :
                                view == View::Actions ? vm.lan_action_cursor() : vm.lan_port_cursor();
     const std::size_t first = cursor >= rows_.size() ? cursor - rows_.size() + 1 : 0;
     for (std::size_t slot = 0; slot < rows_.size(); ++slot) {
@@ -155,25 +177,35 @@ void LanHostsScreen::render() {
             static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
             static constexpr const char* names[] = {"ARP neighbor", "ICMP echo", "TCP services"};
             static constexpr const char* tags[] = {"CACHE", "PING", "4 PORTS"};
-            if (index == 3) {
-                lv_label_set_text(row.name, "Start discovery");
-                lv_label_set_text(row.meta, "RUN >");
+            if (index >= 3) {
+                lv_label_set_text(row.name, index == 3 ? "Start discovery" : "Find ports on subnet");
+                lv_label_set_text(row.meta, index == 3 ? "RUN >" : "SEARCH >");
             } else {
                 const auto bit = bits[index];
                 const bool available = vm.lan_available_methods() & bit;
                 lv_label_set_text(row.name, names[index]);
                 lv_label_set_text(row.meta, available ? tags[index] : "UNAVAILABLE");
             }
+        } else if (view == View::ServiceSetup) {
+            lv_label_set_text(row.name, index == 0 ? "Important services" : "Custom ports...");
+            lv_label_set_text(row.meta, index == 0 ? "20 TCP" : "KEYBOARD");
         } else if (view == View::PortSetup) {
             static constexpr const char* names[] = {
                 "Important services", "First 1024 ports", "All 65535 ports", "Custom ports..."};
             static constexpr const char* tags[] = {"20 TCP", "1-1024", "1-65535", "KEYBOARD"};
             lv_label_set_text(row.name, names[index]);
             lv_label_set_text(row.meta, tags[index]);
-        } else if (view == View::Hosts) {
+        } else if (view == View::Hosts || view == View::ServiceResults) {
             const auto& item = scan.hosts[index];
             lv_label_set_text(row.name, item.ip.c_str());
-            const auto meta = item.mac.empty() ? "LIVE" : vm.screen_mac(item.mac).substr(9);
+            std::string meta;
+            if (view == View::ServiceResults) {
+                for (const auto& port : item.open_ports) {
+                    if (!meta.empty()) meta += ",";
+                    meta += std::to_string(port.number);
+                    if (meta.size() > 12) { meta = std::to_string(item.open_ports.size()) + " OPEN"; break; }
+                }
+            } else meta = item.mac.empty() ? "LIVE" : vm.screen_mac(item.mac).substr(9);
             lv_label_set_text(row.meta, meta.c_str());
         } else if (view == View::Actions) {
             static constexpr const char* names[] = {"Information", "Probe ports", "Open ports", "OS fingerprint"};
@@ -194,11 +226,15 @@ void LanHostsScreen::render() {
         lv_obj_set_style_border_color(row.box, selected ? colors.primary : colors.border, 0);
         lv_obj_set_style_text_color(row.name, checkable && !available ? colors.text_disabled :
                                     selected ? colors.primary : colors.text, 0);
-        lv_obj_set_style_text_color(row.meta, view == View::Hosts || (view == View::Methods && index == 3) ?
+        lv_obj_set_style_text_color(row.meta, view == View::Hosts || view == View::ServiceResults ||
+                                   (view == View::Methods && index >= 3) ?
                                    colors.success : colors.info, 0);
     }
-    set_key_guide(view == View::Methods ? "F/X Method  Enter Toggle/Start  C Link  I Keys" :
+    set_key_guide(view == View::Methods ? "F/X Method  Enter Select  C Link  I Keys" :
                   view == View::Hosts ? "F/X Host  Enter Actions  C Link  D Scan  I Keys" :
+                  view == View::ServiceSetup ? "F/X Scope  Enter Search/Edit  C Link  Esc Back" :
+                  view == View::ServiceEditor ? "Digits , Type  Backspace  Enter Search  Esc" :
+                  view == View::ServiceResults ? "F/X Host  Enter Actions  D New  Esc Stop" :
                   view == View::PortSetup ? "F/X Scope  Enter Probe/Edit  Esc Actions" :
                   view == View::PortEditor ? "Digits , Type  Backspace  Enter Probe  Esc" :
                   view == View::Actions ? "F/X Action  Enter Open  I Keys  Esc Hosts" :

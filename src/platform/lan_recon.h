@@ -50,6 +50,7 @@ struct Snapshot {
     unsigned total{};
     bool scanning{};
     bool probing_ports{};
+    bool service_scan{};
     std::string probing_ip;
     std::string port_scope;
     unsigned port_checked{};
@@ -73,12 +74,14 @@ public:
     Session& operator=(const Session&) = delete;
     Session() = default;
     void start(Interface iface, unsigned methods);
+    bool start_services(Interface iface, std::vector<unsigned> ports, std::string scope);
     void stop();
     void cancel_ports();
     bool inspect(std::string ip, std::vector<unsigned> ports, std::string scope);
     Snapshot snapshot() const;
 private:
     void discover(Interface iface, unsigned methods);
+    void discover_services(Interface iface, std::vector<unsigned> ports);
     void probe_ports(std::string ip, std::vector<unsigned> ports);
     mutable std::mutex mutex_;
     Interface iface_;
