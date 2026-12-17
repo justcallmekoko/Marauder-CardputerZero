@@ -79,6 +79,9 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/LICENSE.txt"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
     RENAME "third-party-assets-license.txt"
 )
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Marauder-Handheld-LICENSE.txt"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/c5_protocol/LICENSE"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
     RENAME "C5_WARDRIVER_MIT_LICENSE.txt"

@@ -15,6 +15,28 @@
 #include <algorithm>
 #include <utility>
 
+// Native one-bit cuts of the handheld face. Keep every requested UI size at
+// its own metrics; using a 10 px cut for a 14 px label changes the layout.
+extern "C" {
+LV_FONT_DECLARE(marauder_handheld_8)
+LV_FONT_DECLARE(marauder_handheld_9)
+LV_FONT_DECLARE(marauder_handheld_10)
+LV_FONT_DECLARE(marauder_handheld_11)
+LV_FONT_DECLARE(marauder_handheld_12)
+LV_FONT_DECLARE(marauder_handheld_13)
+LV_FONT_DECLARE(marauder_handheld_14)
+LV_FONT_DECLARE(marauder_handheld_15)
+LV_FONT_DECLARE(marauder_handheld_16)
+LV_FONT_DECLARE(marauder_handheld_17)
+LV_FONT_DECLARE(marauder_handheld_18)
+LV_FONT_DECLARE(marauder_handheld_19)
+LV_FONT_DECLARE(marauder_handheld_20)
+LV_FONT_DECLARE(marauder_handheld_21)
+LV_FONT_DECLARE(marauder_handheld_22)
+LV_FONT_DECLARE(marauder_handheld_23)
+LV_FONT_DECLARE(marauder_handheld_24)
+}
+
 #ifndef APP_NAME
 #define APP_NAME "marauder_cardputerzero"
 #endif
@@ -75,12 +97,41 @@ const lv_font_t* fallback_font(uint32_t size) {
 }
 #endif
 
+const lv_font_t* handheld_bitmap_font(uint32_t size) {
+    switch (size) {
+        case 8: return &marauder_handheld_8;
+        case 9: return &marauder_handheld_9;
+        case 10: return &marauder_handheld_10;
+        case 11: return &marauder_handheld_11;
+        case 12: return &marauder_handheld_12;
+        case 13: return &marauder_handheld_13;
+        case 14: return &marauder_handheld_14;
+        case 15: return &marauder_handheld_15;
+        case 16: return &marauder_handheld_16;
+        case 17: return &marauder_handheld_17;
+        case 18: return &marauder_handheld_18;
+        case 19: return &marauder_handheld_19;
+        case 20: return &marauder_handheld_20;
+        case 21: return &marauder_handheld_21;
+        case 22: return &marauder_handheld_22;
+        case 23: return &marauder_handheld_23;
+        case 24: return &marauder_handheld_24;
+        default: return nullptr;
+    }
+}
+
 } // namespace
 
 struct AssetManager::LoadedFont {
     std::filesystem::path path;
     uint32_t size;
     lv_font_t* font;
+};
+
+struct AssetManager::StandardFont {
+    uint32_t size;
+    StandardFontWeight weight;
+    lv_font_t font;
 };
 
 AssetManager::AssetManager(std::string app_name, std::filesystem::path cmake_assets_root) {
@@ -168,6 +219,26 @@ lv_font_t* AssetManager::load_font(const std::filesystem::path& file_name, uint3
 }
 
 lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight weight) {
+    if (const auto* bitmap = handheld_bitmap_font(size)) {
+        const auto existing = std::find_if(standard_fonts_.begin(), standard_fonts_.end(),
+            [&](const auto& item) { return item->size == size && item->weight == weight; });
+        if (existing != standard_fonts_.end()) return &(*existing)->font;
+
+        auto standard = std::make_unique<StandardFont>(StandardFont{size, weight, *bitmap});
+#if USE_DESKTOP
+        standard->font.fallback = &lv_font_montserrat_12;
+#else
+        const char* path = weight == StandardFontWeight::Regular
+                               ? kNotoSansCjkRegular : kNotoSansCjkBold;
+        auto* fallback = load_font(path, size);
+        if (fallback) fallback->fallback = fallback_font(size);
+        standard->font.fallback = fallback ? fallback : fallback_font(size);
+#endif
+        auto* result = &standard->font;
+        standard_fonts_.push_back(std::move(standard));
+        return result;
+    }
+
     auto* pixel = load_font("Marauder-Handheld.ttf", size);
 #if USE_DESKTOP
     if (pixel) pixel->fallback = &lv_font_montserrat_12;
