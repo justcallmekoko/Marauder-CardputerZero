@@ -69,10 +69,12 @@ bool safe_directory(const fs::path& path) {
     std::error_code ec;
     return fs::is_directory(fs::symlink_status(path, ec)) && !ec;
 }
-bool read_lan_header(std::istream& in, LanSession& session, std::size_t& count) {
+bool read_lan_header(std::istream& in, LanSession& session, std::size_t& count, bool& has_port_scope) {
     std::string magic;
     auto& s = session.snapshot;
-    return (in >> magic) && magic == "MARAUDER_LAN_1" &&
+    if (!(in >> magic) || (magic != "MARAUDER_LAN_1" && magic != "MARAUDER_LAN_2")) return false;
+    has_port_scope = magic == "MARAUDER_LAN_2";
+    return
         static_cast<bool>(in >> session.created >> std::quoted(session.interface.name) >>
           std::quoted(session.interface.address) >> std::quoted(session.interface.netmask) >>
           session.interface.default_route >> session.methods >> s.tested >> s.total >> session.partial >>
@@ -106,7 +108,8 @@ std::vector<File> list(Kind kind) {
             std::ifstream in(item.path(), std::ios::binary);
             LanSession header;
             std::size_t count = 0;
-            if (!read_lan_header(in, header, count)) continue;
+            bool has_port_scope = false;
+            if (!read_lan_header(in, header, count, has_port_scope)) continue;
             file.reports = count;
             file.partial = header.partial;
         } else if (bytes) {
@@ -134,7 +137,7 @@ bool save_lan(const LanSession& session, std::string& name, std::string& error) 
     if (session.snapshot.hosts.size() > max_hosts) { error = "LAN list is too large"; return false; }
     std::ostringstream data;
     const auto& s = session.snapshot;
-    data << "MARAUDER_LAN_1\n" << session.created << ' '
+    data << "MARAUDER_LAN_2\n" << session.created << ' '
          << std::quoted(bounded(session.interface.name)) << ' '
          << std::quoted(bounded(session.interface.address)) << ' '
          << std::quoted(bounded(session.interface.netmask)) << ' '
@@ -155,6 +158,7 @@ bool save_lan(const LanSession& session, std::string& name, std::string& error) 
              << host.ports_no_response << ' ' << host.ports_errors << ' '
              << std::quoted(bounded(host.ports_interface)) << ' '
              << std::quoted(bounded(host.ports_observed_at)) << ' '
+             << std::quoted(bounded(host.ports_scope)) << ' '
              << std::quoted(bounded(host.dns_ptr)) << ' ' << std::quoted(bounded(host.mdns_ptr)) << ' '
              << host.identity_checked << ' ' << host.open_ports.size() << ' '
              << host.advertised_services.size() << '\n';
@@ -190,23 +194,30 @@ bool load_lan(const std::string& name, LanSession& session, std::string& error) 
     LanSession parsed;
     std::size_t count = 0;
     auto& s = parsed.snapshot;
-    if (!read_lan_header(in, parsed, count)) {
+    bool has_port_scope = false;
+    if (!read_lan_header(in, parsed, count, has_port_scope)) {
         error = "LAN archive header is invalid"; return false;
     }
     s.hosts.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         lan::Host h;
         std::size_t ports = 0, services = 0;
-        if (!(in >> std::quoted(h.ip) >> std::quoted(h.mac) >> std::quoted(h.discovery) >>
+        const bool first = static_cast<bool>(in >> std::quoted(h.ip) >> std::quoted(h.mac) >> std::quoted(h.discovery) >>
               std::quoted(h.os_hint) >> std::quoted(h.os_evidence) >> std::quoted(h.device_type) >>
               h.os_confidence >> h.observed_ttl >> h.ports_scanned >> h.ports_checked >>
               h.ports_total >> h.ports_refused >> h.ports_no_response >> h.ports_errors >>
-              std::quoted(h.ports_interface) >> std::quoted(h.ports_observed_at) >>
-              std::quoted(h.dns_ptr) >> std::quoted(h.mdns_ptr) >> h.identity_checked >> ports >> services) ||
+              std::quoted(h.ports_interface) >> std::quoted(h.ports_observed_at));
+        if (has_port_scope && !(in >> std::quoted(h.ports_scope))) {
+            error = "LAN port scope is invalid"; return false;
+        }
+        const bool second = static_cast<bool>(in >> std::quoted(h.dns_ptr) >>
+            std::quoted(h.mdns_ptr) >> h.identity_checked >> ports >> services);
+        if (!first || !second ||
             ports > max_ports || services > max_services || h.os_confidence > 100 ||
             !safe_field(h.ip) || !safe_field(h.mac) || !safe_field(h.discovery) ||
             !safe_field(h.os_hint) || !safe_field(h.os_evidence) || !safe_field(h.device_type) ||
             !safe_field(h.ports_interface) || !safe_field(h.ports_observed_at) ||
+            !safe_field(h.ports_scope) ||
             !safe_field(h.dns_ptr) || !safe_field(h.mdns_ptr)) {
             error = "LAN host evidence is invalid"; return false;
         }

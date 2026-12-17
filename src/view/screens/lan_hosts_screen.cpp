@@ -199,7 +199,8 @@ void LanHostsScreen::render() {
                 (host->ports_errors ? " / " + std::to_string(host->ports_errors) + " error" : "") :
                 "Not scanned") +
             (host->ports_observed_at.empty() ? "" :
-                "\nScan  " + host->ports_interface + " " + host->ports_observed_at) +
+                "\nScan  " + host->ports_interface + " " + host->ports_observed_at +
+                (host->ports_scope.empty() ? "" : "\nPorts  " + host->ports_scope)) +
             "\nType  " + host->device_type + " (hint)" +
             "\nOS  " + host->os_hint +
             (host->os_confidence ? "  " + std::to_string(host->os_confidence) + "%" : "");

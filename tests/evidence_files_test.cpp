@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 int main() {
@@ -33,6 +34,7 @@ int main() {
     host.os_hint = "Linux";
     host.os_evidence = "SSH banner";
     host.os_confidence = 60;
+    host.ports_scope = "Custom TCP: 22,443";
     host.dns_ptr = "test.local";
     host.advertised_services = {"_ssh._tcp.local"};
     source.snapshot.hosts.push_back(host);
@@ -47,8 +49,24 @@ int main() {
     assert(loaded.interface.name == "eth0");
     assert(loaded.methods == source.methods);
     assert(loaded.snapshot.hosts[0].open_ports[1].number == 443);
+    assert(loaded.snapshot.hosts[0].ports_scope == "Custom TCP: 22,443");
     assert(loaded.snapshot.hosts[0].dns_ptr == "test.local");
     assert(!load_lan("../outside.lan", loaded, error));
+    {
+        std::ifstream archive(directory(Kind::Lan) / name, std::ios::binary);
+        std::string older((std::istreambuf_iterator<char>(archive)), std::istreambuf_iterator<char>());
+        const auto magic = older.find("MARAUDER_LAN_2");
+        assert(magic != std::string::npos);
+        older.replace(magic, 14, "MARAUDER_LAN_1");
+        const auto scope = older.find("\"Custom TCP: 22,443\" ");
+        assert(scope != std::string::npos);
+        older.erase(scope, std::string("\"Custom TCP: 22,443\" ").size());
+        std::ofstream(directory(Kind::Lan) / "lan-legacy-1.lan", std::ios::binary) << older;
+        LanSession legacy;
+        assert(load_lan("lan-legacy-1.lan", legacy, error));
+        assert(legacy.snapshot.hosts[0].ports_scope.empty());
+        assert(legacy.snapshot.hosts[0].open_ports[1].number == 443);
+    }
     BleWriter writer;
     assert(writer.start("hci1", error));
     platform::BluetoothObservation report;
@@ -66,6 +84,7 @@ int main() {
     std::getline(in, sample);
     assert(header.find("hci1") != std::string::npos);
     assert(sample.find("02010603ff4c00") != std::string::npos);
+    in.close();
     const auto ble_files = list(Kind::Bluetooth);
     assert(ble_files.size() == 1 && ble_files[0].reports == 1);
     const auto usb = root / "usb";

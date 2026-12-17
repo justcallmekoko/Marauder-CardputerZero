@@ -843,6 +843,7 @@ bool Session::inspect(std::string ip, std::vector<unsigned> ports, std::string s
         found->ports_total = static_cast<unsigned>(ports.size());
         found->ports_interface = iface_.name;
         found->ports_observed_at = local_timestamp();
+        found->ports_scope = scope;
         found->os_hint = "Inconclusive";
         found->os_evidence = "Port scan in progress";
         found->os_confidence = 0;

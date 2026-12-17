@@ -49,6 +49,7 @@ struct Host {
     unsigned ports_errors{};
     std::string ports_interface;
     std::string ports_observed_at;
+    std::string ports_scope;
     std::string dns_ptr;
     std::string mdns_ptr;
     std::vector<std::string> advertised_services;

@@ -857,7 +857,7 @@ void BaseViewModel::lan_port_key(uint32_t key) {
         else if (lan_view_ == LanView::ServiceEditor) {
             if (lan_interface_index_ < lan_interfaces_.size() &&
                 lan_session_.start_services(lan_interfaces_[lan_interface_index_],
-                    std::move(ports), "Custom TCP ports")) {
+                    std::move(ports), "Custom TCP: " + lan_custom_ports_)) {
                 lan_created_ = static_cast<std::int64_t>(std::time(nullptr));
                 lan_scan_methods_ = 0;
                 lan_filter_kind_ = LanFilter::All;
@@ -869,7 +869,8 @@ void BaseViewModel::lan_port_key(uint32_t key) {
                 lan_selected_ip_.clear();
                 lan_port_error_.clear();
             } else lan_port_error_ = "Connect a usable local IPv4 link";
-        } else if (lan_session_.inspect(lan_selected_ip_, std::move(ports), "Custom TCP ports")) {
+        } else if (lan_session_.inspect(lan_selected_ip_, std::move(ports),
+                                        "Custom TCP: " + lan_custom_ports_)) {
             lan_snapshot_ = lan_session_.snapshot();
             lan_view_ = LanView::Ports;
             lan_port_cursor_ = 0;
