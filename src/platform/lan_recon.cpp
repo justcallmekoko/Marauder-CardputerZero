@@ -191,10 +191,11 @@ ConnectResult connect_to(const Interface& iface, const std::string& ip, unsigned
         error = errno;
         if (error == EINPROGRESS) {
             pollfd pfd{fd, static_cast<short>(POLLOUT | POLLERR), 0};
-            if (poll(&pfd, 1, timeout_ms) > 0) {
+            const auto ready = poll(&pfd, 1, timeout_ms);
+            if (ready > 0) {
                 socklen_t length = sizeof(error);
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0) error = errno;
-            } else error = ETIMEDOUT;
+            } else error = ready == 0 ? ETIMEDOUT : errno;
         }
     }
     if (!error) {
