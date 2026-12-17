@@ -109,6 +109,17 @@ std::vector<File> list(Kind kind) {
             if (!read_lan_header(in, header, count)) continue;
             file.reports = count;
             file.partial = header.partial;
+        } else if (bytes) {
+            std::ifstream in(item.path(), std::ios::binary);
+            const auto tail_bytes = static_cast<std::streamoff>(std::min<std::uintmax_t>(bytes, 256));
+            in.seekg(-tail_bytes, std::ios::end);
+            std::string tail(static_cast<std::size_t>(tail_bytes), '\0');
+            in.read(tail.data(), tail_bytes);
+            const auto marker = tail.rfind("\"reports\":");
+            if (marker != std::string::npos) {
+                std::istringstream count_in(tail.substr(marker + 10));
+                count_in >> file.reports;
+            }
         }
         result.push_back(std::move(file));
     }
@@ -271,7 +282,12 @@ bool BleWriter::append(const BluetoothObservation& report, std::string& error) {
     return true;
 }
 void BleWriter::stop() {
-    if (output_.is_open()) { output_.flush(); output_.close(); }
+    if (output_.is_open()) {
+        if (output_) output_ << "{\"ended\":" << std::time(nullptr) <<
+                              ",\"reports\":" << count_ << "}\n";
+        output_.flush();
+        output_.close();
+    }
 }
 
 bool export_to_usb(Kind kind, const std::string& name, const fs::path& mount, std::string& error) {

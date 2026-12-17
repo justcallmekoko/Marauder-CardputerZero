@@ -66,7 +66,8 @@ int main() {
     std::getline(in, sample);
     assert(header.find("hci1") != std::string::npos);
     assert(sample.find("02010603ff4c00") != std::string::npos);
-    assert(list(Kind::Bluetooth).size() == 1);
+    const auto ble_files = list(Kind::Bluetooth);
+    assert(ble_files.size() == 1 && ble_files[0].reports == 1);
     const auto usb = root / "usb";
     fs::create_directory(usb);
     assert(export_to_usb(Kind::Lan, name, usb, error));
