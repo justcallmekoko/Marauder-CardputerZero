@@ -21,6 +21,7 @@ enum class AppPage {
     Adapters = 1,
     WifiScan = 2,
     Diagnostics = 3,
+    LanHosts,
     RadioSetup,
     BluetoothAdapters,
     Traffic,
@@ -83,6 +84,8 @@ public:
     bool set_selected_bluetooth_id(std::string stable_id);
     bool traffic_monitor_source() const { return traffic_monitor_source_; }
     bool cycle_traffic_source();
+    bool expansion_usb_enabled() const { return expansion_usb_enabled_; }
+    bool set_expansion_usb_enabled(bool enabled);
     unsigned wardrive_dwell_ms() const { return wardrive_dwell_ms_; }
     bool wardrive_smart_weighting() const { return wardrive_smart_weighting_; }
     unsigned wardrive_priority() const { return wardrive_priority_; }
@@ -118,6 +121,7 @@ private:
     std::string selected_adapter_id_;
     std::string selected_bluetooth_id_;
     bool traffic_monitor_source_{true};
+    bool expansion_usb_enabled_{};
     unsigned wardrive_dwell_ms_{650};
     bool wardrive_smart_weighting_{};
     unsigned wardrive_priority_{};

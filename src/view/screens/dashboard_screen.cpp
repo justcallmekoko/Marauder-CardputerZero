@@ -26,8 +26,8 @@ lv_color_t accent(model::MarauderMenuColor color) {
     }
 }
 constexpr const char* root_marks[] = {
-    LV_SYMBOL_WIFI, LV_SYMBOL_BLUETOOTH, LV_SYMBOL_GPS,
-    LV_SYMBOL_DRIVE, LV_SYMBOL_SETTINGS, LV_SYMBOL_USB
+    LV_SYMBOL_WIFI, LV_SYMBOL_BLUETOOTH, LV_SYMBOL_DRIVE,
+    LV_SYMBOL_GPS, LV_SYMBOL_SETTINGS
 };
 }
 

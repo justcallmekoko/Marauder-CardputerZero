@@ -2,6 +2,7 @@
 #pragma once
 #include "base_screen.h"
 #include "fox_hunt_panel.h"
+#include "selection_checkbox.h"
 #include <array>
 #include <memory>
 
@@ -12,7 +13,7 @@ public:
 private:
     void build_content(lv_obj_t* content) override;
     void render();
-    struct Row { lv_obj_t *box{}, *name{}, *meta{}, *data{}; };
+    struct Row { lv_obj_t *box{}, *name{}, *meta{}, *data{}; view::widgets::SelectionCheckbox checkbox{}; };
     struct SoundStageRow { lv_obj_t *box{}, *node{}, *number{}, *label{}, *state{}; };
     std::array<Row, 4> rows_{};
     lv_obj_t *title_{}, *counts_{}, *status_{}, *detail_{};

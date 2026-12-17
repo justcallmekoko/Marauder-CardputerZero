@@ -379,6 +379,22 @@ void HelpPopup::update_rows(model::AppPage page) {
         entries = {{"F / X", "Browse devices or actions"}, {"ENTER", "Open actions / selected action"},
                    {"D", "Start a new scan"}, {"SPACE", "Pause / resume scan"},
                    {"P", "Start / stop PCAP"}, {"ESC", "Back one level"}};
+    } else if (page == model::AppPage::LanHosts) {
+        badge = "LAN HOSTS";
+        entries = {{"F / X", "Browse methods, hosts, actions, or ports"},
+                   {"ENTER", "Check a method, start scan, or open host"},
+                   {"C", "Cycle connected IPv4 interface"},
+                   {"D", "Configure a new local subnet sweep"},
+                   {"S", "Browse host filters with live match counts"},
+                   {"FIND", "Search the local subnet for selected TCP ports"},
+                   {"SERVICES", "Choose 23 important services or type ports"},
+                   {"PORTS", "Important, first 1024, all 65535, or custom TCP"},
+                   {"INSPECT", "Enter on an open port checks its service"},
+                   {"NAMES", "Host action checks DNS PTR and mDNS services"},
+                   {"CUSTOM", "Type ports; Sym+V enters comma; Enter starts"},
+                   {"ESC", "Back one level"},
+                   {"SCOPE", "At most 254 local addresses per discovery sweep"},
+                   {"OS", "Fingerprint hints are not verified operating systems"}};
     } else if (page == model::AppPage::BluetoothAttack) {
         badge = "BT SWIFT PAIR";
         entries = {{"ENTER", "Arm, explicitly start, or stop"},

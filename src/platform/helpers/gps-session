@@ -120,12 +120,12 @@ def fix(sentence, status):
         return status.update(bool(int(fields[6])), count)
 
 @contextlib.contextmanager
-def supply(uart):
+def supply(uart, led_root=Path("/sys/class/leds")):
     changed = []
     try:
         if uart:
             for name in ("ext_5v_out", "grove_5v_out"):
-                node = Path("/sys/class/leds") / name / "brightness"
+                node = led_root / name / "brightness"
                 if node.exists() and node.read_text().strip() == "0":
                     node.write_text("1")
                     changed.append(node)
@@ -134,6 +134,13 @@ def supply(uart):
         yield
     finally:
         for node in reversed(changed):
+            if node.parent.name == "ext_5v_out":
+                switch = led_root / "ext_usb_gpio_fun" / "brightness"
+                try:
+                    if int(switch.read_text().strip()) > 0:
+                        continue  # The app's expansion USB session now owns 5 V.
+                except (OSError, ValueError):
+                    pass
             with contextlib.suppress(OSError):
                 node.write_text("0")
 

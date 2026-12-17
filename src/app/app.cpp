@@ -192,7 +192,14 @@ private:
             if (!long_pressed) view_model_.bluetooth_search_key(key);
             return true;
         }
+        if (view_model_.current_page() == model::AppPage::LanHosts &&
+            (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::PortEditor ||
+             view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceEditor)) {
+            if (!long_pressed) view_model_.lan_port_key(key);
+            return true;
+        }
         const bool collection_help = view_model_.current_page() == model::AppPage::WifiScan ||
+                                     view_model_.current_page() == model::AppPage::LanHosts ||
                                      view_model_.current_page() == model::AppPage::BluetoothCapture ||
                                      view_model_.current_page() == model::AppPage::WifiChannels ||
                                      view_model_.current_page() == model::AppPage::Pwnagotchi ||
@@ -220,6 +227,11 @@ private:
             return true;
         }
         if (!long_pressed && (key == 's' || key == 'S')) {
+            if (view_model_.current_page() == model::AppPage::LanHosts &&
+                (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+                 view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults)) {
+                view_model_.lan_begin_filter(); return true;
+            }
             if (view_model_.current_page() == model::AppPage::WifiScan && view_model_.wifi_view() == 0) {
                 view_model_.wifi_begin_search(); return true;
             }
@@ -302,6 +314,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::LanHosts) {
+                view_model_.lan_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::BluetoothAttack) {
                 view_model_.bluetooth_attack_back();
                 return true;
@@ -476,6 +492,25 @@ private:
             if (action == NavigationAction::Next) { view_model_.next_system_info_page(); return true; }
             if (action == NavigationAction::Primary) { view_model_.refresh_diagnostics(); return true; }
             if (action == NavigationAction::Details) { view_model_.toggle_system_info_details(); return true; }
+        }
+        if (view_model_.current_page() == model::AppPage::LanHosts) {
+            if (action == NavigationAction::Previous) view_model_.lan_move(-1);
+            else if (action == NavigationAction::Next) view_model_.lan_move(1);
+            else if (key == LV_KEY_ENTER) view_model_.lan_select();
+            else if ((key == 'd' || key == 'D') &&
+                     (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Methods ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults))
+                view_model_.restart_lan_scan();
+            else if ((key == 'c' || key == 'C' ||
+                      (action == NavigationAction::Primary && key != LV_KEY_ENTER)) &&
+                     (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Methods ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceSetup ||
+                      view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults))
+                view_model_.cycle_lan_interface();
+            else if (action == NavigationAction::Back) view_model_.lan_back();
+            return true;
         }
         if (view_model_.current_page() == model::AppPage::Updates) {
             if (action == NavigationAction::Previous) { view_model_.move_update_notes(-1); return true; }

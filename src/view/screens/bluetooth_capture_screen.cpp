@@ -53,6 +53,7 @@ void BluetoothCaptureScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_border_width(row.box, 1, 0);
         lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
         row.name = label(row.box, 6, 0, 187, 11);
+        row.checkbox = view::widgets::create_selection_checkbox(row.box, 6, 4);
         row.meta = label(row.box, 195, 2, 105, 9);
         lv_obj_set_style_text_align(row.meta, LV_TEXT_ALIGN_RIGHT, 0);
         row.data = label(row.box, 6, 12, 294, 9);
@@ -293,11 +294,15 @@ void BluetoothCaptureScreen::render() {
         const auto tint = record ? accent(record->classification, colors) : colors.info;
         lv_obj_set_style_bg_color(row.box, highlighted ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, highlighted ? colors.info : tint, 0);
+        const bool checked = filters && (index == 0 ? vm.bluetooth_filter() == 0 :
+            (vm.bluetooth_filter() & platform::ble::bit(static_cast<platform::ble::Kind>(index - 1))) != 0);
+        view::widgets::set_selection_checkbox(row.checkbox, filters, checked, true, colors, colors.info);
+        lv_obj_set_x(row.name, filters ? 27 : 6);
+        lv_obj_set_width(row.name, filters ? 166 : 187);
         std::string name, meta;
         if (filters) {
             name = index ? platform::ble::label(static_cast<platform::ble::Kind>(index - 1)) : "All advertisements";
-            meta = (index ? (vm.bluetooth_filter() & platform::ble::bit(static_cast<platform::ble::Kind>(index - 1))) != 0 :
-                            vm.bluetooth_filter() == 0) ? "ON" : "OFF";
+            meta.clear();
         } else if (actions) {
             name = index == 0 ? "Information" : index == 1 ? "Fox hunt" : "Play sound";
             meta = index == 0 ? "VIEW" : index == 1 ? "SIGNAL" : "GATT";

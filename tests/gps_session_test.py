@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from pathlib import Path
 import ast
+import contextlib
 import re
+import tempfile
 import time
 
 source = Path(__file__).resolve().parents[1] / "src/platform/helpers/gps-session"
 tree = ast.parse(source.read_text())
 parts = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and
-         node.name in ("FixStatus", "nmea_coordinate", "fix")]
-helper = {"re": re, "time": time}
+         node.name in ("FixStatus", "nmea_coordinate", "fix", "supply")]
+helper = {"re": re, "time": time, "contextlib": contextlib, "Path": Path,
+          "ready": lambda **_: None}
 exec(compile(ast.Module(body=parts, type_ignores=[]), str(source), "exec"), helper)
 status = helper["FixStatus"]()
 
@@ -29,3 +32,19 @@ assert helper["fix"](gga, status) == "8 sat\t481173000\t115166667"
 bad = bytearray(rmc)
 bad[-1] = ord("0") if bad[-1] != ord("0") else ord("1")
 assert helper["fix"](bytes(bad), status) is None
+
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    for name in ("ext_5v_out", "grove_5v_out", "ext_usb_gpio_fun"):
+        (root / name).mkdir()
+        (root / name / "brightness").write_text("0")
+    with helper["supply"](True, root):
+        assert (root / "ext_5v_out" / "brightness").read_text() == "1"
+        (root / "ext_usb_gpio_fun" / "brightness").write_text("1")
+    assert (root / "ext_5v_out" / "brightness").read_text() == "1"
+    assert (root / "grove_5v_out" / "brightness").read_text() == "0"
+    (root / "ext_usb_gpio_fun" / "brightness").write_text("0")
+    (root / "ext_5v_out" / "brightness").write_text("0")
+    with helper["supply"](True, root):
+        pass
+    assert (root / "ext_5v_out" / "brightness").read_text() == "0"

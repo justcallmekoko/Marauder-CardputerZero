@@ -46,6 +46,8 @@
 #include "cluster_crypto.h"
 #include "cluster_pn.h"
 #include "cluster_receipts.h"
+#include "lan_recon.h"
+#include "expansion_usb.h"
 
 #include <algorithm>
 #include <atomic>
@@ -363,6 +365,46 @@ public:
     void show_diagnostics_page();
     void show_adapters_page();
     void show_wifi_scan_page();
+    enum class LanView { Methods, Hosts, ServiceSetup, ServiceEditor, ServiceResults,
+                         Actions, PortSetup, PortEditor, Information, Ports, Fingerprint,
+                         FilterCategories, FilterValues, ServiceDetail, Identity };
+    enum class LanFilter { All, OS, Type, Port };
+    struct LanFilterValue { std::string label; unsigned count{}; unsigned port{}; };
+    void show_lan_hosts_page(bool services = false);
+    void restart_lan_scan();
+    void start_lan_scan();
+    void cycle_lan_interface();
+    void lan_move(int direction);
+    void lan_select();
+    void lan_port_key(uint32_t key);
+    void lan_begin_filter();
+    void lan_back();
+    std::vector<std::size_t> lan_visible_hosts() const;
+    std::vector<std::string> lan_identity_lines() const;
+    std::vector<LanFilterValue> lan_filter_values() const;
+    unsigned lan_filter_category_count(LanFilter kind) const;
+    std::string lan_filter_label() const;
+    const platform::lan::Snapshot& lan_snapshot() const { return lan_snapshot_; }
+    lv_subject_t* lan_subject() { return lan_generation_.native(); }
+    LanView lan_view() const { return lan_view_; }
+    std::size_t lan_cursor() const { return lan_cursor_; }
+    std::size_t lan_action_cursor() const { return lan_action_cursor_; }
+    std::size_t lan_port_cursor() const { return lan_port_cursor_; }
+    std::size_t lan_method_cursor() const { return lan_method_cursor_; }
+    std::size_t lan_port_setup_cursor() const { return lan_port_setup_cursor_; }
+    std::size_t lan_service_cursor() const { return lan_service_cursor_; }
+    std::size_t lan_filter_cursor() const { return lan_filter_cursor_; }
+    std::size_t lan_service_detail_scroll() const { return lan_service_detail_scroll_; }
+    std::size_t lan_identity_scroll() const { return lan_identity_scroll_; }
+    LanFilter lan_filter_browse() const { return lan_filter_browse_; }
+    const std::string& lan_custom_ports() const { return lan_custom_ports_; }
+    const std::string& lan_port_error() const { return lan_port_error_; }
+    unsigned lan_methods() const { return lan_methods_; }
+    unsigned lan_available_methods() const { return lan_available_methods_; }
+    const std::string& lan_setup_status() const { return lan_setup_status_; }
+    const platform::lan::Interface* lan_interface() const {
+        return lan_interface_index_ < lan_interfaces_.size() ? &lan_interfaces_[lan_interface_index_] : nullptr;
+    }
     void show_raw_capture_page();
     void show_channel_page(bool summary);
     void toggle_channel_view();
@@ -958,10 +1000,11 @@ private:
     void add_wardrive_sighting(bool bluetooth, const std::string& name, const std::string& address);
     void add_wardrive_map_point(bool bluetooth, const std::string& address, int32_t lat, int32_t lon);
     void finish_radio_setting();
-    void load_radios(std::string key, bool enabled);
+    void load_radios(std::string key, bool enabled, bool restore_saved = true, bool announce = true);
     std::future<platform::RadioInventory> radio_job_;
     platform::RadioInventory radio_list_;
     std::size_t radio_cursor_{0};
+    uint32_t radio_refresh_tick_{};
     std::string resource_message_, pending_uuid_, pending_network_;
     std::future<std::string> map_job_;
     platform::maps::Progress map_progress_;
@@ -984,6 +1027,7 @@ private:
     void check_credentials(const std::string& service);
     std::string resource_error_;
     model::BaseModel model_;
+    platform::ExpansionUsbSession expansion_usb_;
     model::MarauderMenuModel marauder_menu_;
     reactive::StringSubject<32> title_subject_;
     reactive::BoolSubject dark_mode_subject_;
@@ -1142,6 +1186,26 @@ private:
     std::size_t highlighted_adapter_{0};
     bool adapter_details_expanded_{false};
     std::vector<platform::wireless::WifiNetwork> wifi_networks_;
+    platform::lan::Session lan_session_;
+    platform::lan::Snapshot lan_snapshot_;
+    std::vector<platform::lan::Interface> lan_interfaces_;
+    reactive::IntSubject lan_generation_{0};
+    LanView lan_view_{LanView::Hosts};
+    bool lan_entry_services_{};
+    std::size_t lan_interface_index_{}, lan_cursor_{}, lan_action_cursor_{}, lan_port_cursor_{}, lan_method_cursor_{}, lan_port_setup_cursor_{}, lan_service_cursor_{};
+    std::size_t lan_filter_cursor_{};
+    std::size_t lan_service_detail_scroll_{};
+    std::size_t lan_identity_scroll_{};
+    LanFilter lan_filter_kind_{LanFilter::All}, lan_filter_browse_{LanFilter::All};
+    LanView lan_filter_return_view_{LanView::Hosts};
+    std::string lan_filter_value_;
+    unsigned lan_filter_port_{};
+    std::string lan_custom_ports_, lan_port_error_;
+    unsigned lan_methods_{platform::lan::AllDiscoveryMethods};
+    unsigned lan_available_methods_{platform::lan::AllDiscoveryMethods};
+    std::string lan_setup_status_;
+    std::string lan_selected_ip_;
+    std::string lan_scan_interface_;
     reactive::IntSubject inventory_generation_{0};
     int traffic_step_{};
     std::string wifi_scan_interface_;

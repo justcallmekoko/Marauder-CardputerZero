@@ -24,6 +24,7 @@
 #include <system_error>
 #include <iterator>
 #include <memory>
+#include <map>
 #include <random>
 #include <set>
 #include <tuple>
@@ -153,6 +154,9 @@ BaseViewModel::BaseViewModel()
       adapter_detail_subject_("Collecting wireless adapters..."),
       wifi_scan_subject_("SELECT AN ADAPTER FIRST"),
       quit_requested_subject_(false) {
+    if (!expansion_usb_.apply(model_.expansion_usb_enabled()) &&
+        model_.expansion_usb_enabled())
+        resource_error_ = expansion_usb_.error();
     lv_image_cache_resize(model_.cache_kib() * 1024U, false);
     wifi_scan_timer_ = lv_timer_create(wifi_scan_timer_cb, 100, this);
     original_light_ = backlight_value(brightness_path);
@@ -264,6 +268,7 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    lan_session_.stop();
     if (attack_kind_ != AttackKind::None) {
         // Every monitor request is deadline-bound and start/stop/recovery use
         // bounded reap escalation. This budget covers the longest worker path
@@ -332,6 +337,7 @@ BaseViewModel::~BaseViewModel() {
     for (auto& [id, session] : monitor_sessions_) session->stop();
     gps_session_.stop();
     platform::end_radio_session(radio_session_);
+    (void)expansion_usb_.restore();
 }
 lv_subject_t* BaseViewModel::title_subject() { return title_subject_.native(); }
 lv_subject_t* BaseViewModel::dark_mode_subject() { return dark_mode_subject_.native(); }
@@ -496,6 +502,7 @@ platform::MonitorCaptureResult BaseViewModel::acquire_monitor_capture() {
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
+    if (model_.current_page() == model::AppPage::LanHosts) lan_session_.stop();
     request_attack_stop("Navigation requested");
     stop_evil_portal_and_restore_monitor();
     deauth_entry_ = false;
@@ -509,6 +516,373 @@ void BaseViewModel::show_dashboard_page() {
     pwnagotchi_fox_.reset();
     model_.set_current_page(model::AppPage::Dashboard);
     publish_navigation();
+}
+void BaseViewModel::show_lan_hosts_page(bool services) {
+    lan_entry_services_ = services;
+    lan_interfaces_ = platform::lan::interfaces();
+    lan_available_methods_ = platform::lan::available_discovery_methods();
+    lan_methods_ &= lan_available_methods_;
+    lan_setup_status_.clear();
+    lan_cursor_ = 0;
+    lan_selected_ip_.clear();
+    if (lan_interface_index_ >= lan_interfaces_.size()) lan_interface_index_ = 0;
+    model_.set_current_page(model::AppPage::LanHosts);
+    publish_navigation();
+    const bool has_hosts = !lan_snapshot_.hosts.empty();
+    const bool reusable = services ?
+        lan_snapshot_.service_scan && (has_hosts || lan_snapshot_.scanning) :
+        has_hosts || (!lan_snapshot_.service_scan && lan_snapshot_.scanning);
+    const bool cached = !lan_interfaces_.empty() && reusable &&
+                lan_scan_interface_ == lan_interfaces_[lan_interface_index_].name + "/" +
+                                       lan_interfaces_[lan_interface_index_].address;
+    lan_view_ = cached ? (services ? LanView::ServiceResults : LanView::Hosts) :
+                         (services ? LanView::ServiceSetup : LanView::Methods);
+    if (cached) {
+        const auto visible = lan_visible_hosts();
+        if (!visible.empty()) lan_cursor_ = visible.front();
+    }
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::restart_lan_scan() {
+    lan_session_.stop();
+    lan_snapshot_ = lan_session_.snapshot();
+    lan_filter_kind_ = LanFilter::All;
+    if (lan_view_ == LanView::ServiceResults || lan_view_ == LanView::ServiceSetup)
+        lan_view_ = LanView::ServiceSetup;
+    else { lan_view_ = LanView::Methods; lan_method_cursor_ = 0; }
+    lan_selected_ip_.clear();
+    lan_setup_status_.clear();
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::start_lan_scan() {
+    if (lan_interface_index_ >= lan_interfaces_.size()) {
+        lan_setup_status_ = "Connect a local IPv4 interface";
+        lan_generation_.set(lan_generation_.value() + 1);
+        return;
+    }
+    if (!(lan_methods_ & lan_available_methods_)) {
+        lan_setup_status_ = "Check at least one available method";
+        lan_generation_.set(lan_generation_.value() + 1);
+        return;
+    }
+    lan_setup_status_.clear();
+    lan_filter_kind_ = LanFilter::All;
+    lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
+                          lan_interfaces_[lan_interface_index_].address;
+    lan_session_.start(lan_interfaces_[lan_interface_index_], lan_methods_);
+    lan_snapshot_ = lan_session_.snapshot();
+    lan_view_ = LanView::Hosts;
+    lan_cursor_ = 0;
+    lan_selected_ip_.clear();
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::cycle_lan_interface() {
+    const bool service_setup = lan_view_ == LanView::ServiceSetup || lan_view_ == LanView::ServiceResults;
+    lan_session_.stop();
+    lan_snapshot_ = lan_session_.snapshot();
+    lan_selected_ip_.clear();
+    lan_interfaces_ = platform::lan::interfaces();
+    if (lan_interfaces_.empty()) {
+        lan_setup_status_ = "Connect a local IPv4 interface";
+    } else {
+        lan_interface_index_ = (lan_interface_index_ + 1) % lan_interfaces_.size();
+        lan_setup_status_.clear();
+    }
+    lan_view_ = service_setup ? LanView::ServiceSetup : LanView::Methods;
+    lan_filter_kind_ = LanFilter::All;
+    lan_filter_value_.clear();
+    lan_filter_port_ = 0;
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+std::vector<std::size_t> BaseViewModel::lan_visible_hosts() const {
+    std::vector<std::size_t> result;
+    for (std::size_t index = 0; index < lan_snapshot_.hosts.size(); ++index) {
+        const auto& host = lan_snapshot_.hosts[index];
+        bool match = lan_filter_kind_ == LanFilter::All ||
+                     (lan_filter_kind_ == LanFilter::OS && host.os_hint == lan_filter_value_) ||
+                     (lan_filter_kind_ == LanFilter::Type && host.device_type == lan_filter_value_);
+        if (lan_filter_kind_ == LanFilter::Port)
+            match = std::any_of(host.open_ports.begin(), host.open_ports.end(),
+                [&](const auto& port) { return port.number == lan_filter_port_; });
+        if (match) result.push_back(index);
+    }
+    return result;
+}
+std::vector<std::string> BaseViewModel::lan_identity_lines() const {
+    if (lan_cursor_ >= lan_snapshot_.hosts.size()) return {};
+    const auto& host = lan_snapshot_.hosts[lan_cursor_];
+    if (lan_snapshot_.inspecting_identity && lan_snapshot_.identity_ip == host.ip)
+        return {"Checking DNS PTR and mDNS...", "Results update when lookup completes"};
+    if (!host.identity_checked) return {"Select Enter to resolve names"};
+    std::vector<std::string> lines;
+    lines.push_back("DNS PTR: " + (host.dns_ptr.empty() ? "No reply" : host.dns_ptr));
+    lines.push_back("mDNS PTR: " + (host.mdns_ptr.empty() ? "No reply" : host.mdns_ptr));
+    lines.push_back("Advertised services: " + std::to_string(host.advertised_services.size()));
+    for (const auto& service : host.advertised_services) lines.push_back(service);
+    if (host.dns_ptr.empty() && host.mdns_ptr.empty() && host.advertised_services.empty())
+        lines.push_back("Names may be absent or blocked");
+    return lines;
+}
+std::vector<BaseViewModel::LanFilterValue> BaseViewModel::lan_filter_values() const {
+    std::vector<LanFilterValue> result;
+    if (lan_filter_browse_ == LanFilter::Port) {
+        std::map<unsigned, unsigned> counts;
+        for (const auto& host : lan_snapshot_.hosts)
+            for (const auto& port : host.open_ports) ++counts[port.number];
+        for (const auto& [port, count] : counts)
+            result.push_back({"TCP " + std::to_string(port) + " " +
+                platform::lan::service_name(port), count, port});
+    } else {
+        std::map<std::string, unsigned> counts;
+        for (const auto& host : lan_snapshot_.hosts)
+            ++counts[lan_filter_browse_ == LanFilter::OS ? host.os_hint : host.device_type];
+        for (const auto& [name, count] : counts) result.push_back({name, count, 0});
+    }
+    return result;
+}
+unsigned BaseViewModel::lan_filter_category_count(LanFilter kind) const {
+    unsigned count = 0;
+    for (const auto& host : lan_snapshot_.hosts) {
+        if (kind == LanFilter::All ||
+            (kind == LanFilter::OS && host.os_hint != "Inconclusive") ||
+            (kind == LanFilter::Type && host.device_type != "Unclassified") ||
+            (kind == LanFilter::Port && !host.open_ports.empty())) ++count;
+    }
+    return count;
+}
+std::string BaseViewModel::lan_filter_label() const {
+    switch (lan_filter_kind_) {
+        case LanFilter::OS: return "OS: " + lan_filter_value_;
+        case LanFilter::Type: return "Type: " + lan_filter_value_;
+        case LanFilter::Port: return "TCP " + std::to_string(lan_filter_port_);
+        default: return "";
+    }
+}
+void BaseViewModel::lan_begin_filter() {
+    if (lan_view_ != LanView::Hosts && lan_view_ != LanView::ServiceResults) return;
+    lan_filter_return_view_ = lan_view_;
+    lan_view_ = LanView::FilterCategories;
+    lan_filter_cursor_ = 0;
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_move(int direction) {
+    std::size_t count = 0;
+    std::size_t* cursor = nullptr;
+    if (lan_view_ == LanView::Methods) {
+        count = 4; cursor = &lan_method_cursor_;
+    } else if (lan_view_ == LanView::ServiceSetup) {
+        count = 2; cursor = &lan_service_cursor_;
+    } else if (lan_view_ == LanView::PortSetup) {
+        count = 4; cursor = &lan_port_setup_cursor_;
+    } else if (lan_view_ == LanView::Hosts || lan_view_ == LanView::ServiceResults) {
+        const auto visible = lan_visible_hosts();
+        if (visible.empty()) return;
+        const auto found = std::find(visible.begin(), visible.end(), lan_cursor_);
+        const auto position = found == visible.end() ? 0u :
+            static_cast<unsigned>(found - visible.begin());
+        lan_cursor_ = visible[(position + visible.size() +
+            (direction < 0 ? visible.size() - 1 : 1)) % visible.size()];
+        lan_selected_ip_ = lan_snapshot_.hosts[lan_cursor_].ip;
+        lan_generation_.set(lan_generation_.value() + 1);
+        return;
+    } else if (lan_view_ == LanView::FilterCategories) {
+        count = 4; cursor = &lan_filter_cursor_;
+    } else if (lan_view_ == LanView::FilterValues) {
+        count = lan_filter_values().size(); cursor = &lan_filter_cursor_;
+    } else if (lan_view_ == LanView::ServiceDetail) {
+        count = lan_snapshot_.service_lines.size(); cursor = &lan_service_detail_scroll_;
+    } else if (lan_view_ == LanView::Identity) {
+        count = lan_identity_lines().size(); cursor = &lan_identity_scroll_;
+    } else if (lan_view_ == LanView::Actions) {
+        count = 5; cursor = &lan_action_cursor_;
+    } else if (lan_view_ == LanView::Ports && lan_cursor_ < lan_snapshot_.hosts.size()) {
+        count = lan_snapshot_.hosts[lan_cursor_].open_ports.size(); cursor = &lan_port_cursor_;
+    }
+    if (!cursor || !count) return;
+    *cursor = (*cursor + count + (direction < 0 ? count - 1 : 1)) % count;
+    if (lan_view_ == LanView::Hosts || lan_view_ == LanView::ServiceResults)
+        lan_selected_ip_ = lan_snapshot_.hosts[*cursor].ip;
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_select() {
+    if (lan_view_ == LanView::Methods) {
+        if (lan_method_cursor_ == 3) start_lan_scan();
+        else {
+            static constexpr unsigned bits[] = {platform::lan::Arp, platform::lan::Icmp, platform::lan::Tcp};
+            const auto bit = bits[lan_method_cursor_];
+            if (lan_available_methods_ & bit) {
+                lan_methods_ ^= bit;
+                lan_setup_status_.clear();
+            } else lan_setup_status_ = "This method is unavailable here";
+        }
+    } else if (lan_view_ == LanView::ServiceSetup) {
+        if (lan_service_cursor_ == 1) {
+            lan_view_ = LanView::ServiceEditor;
+            lan_port_error_.clear();
+        } else if (lan_interface_index_ < lan_interfaces_.size() &&
+                   lan_session_.start_services(lan_interfaces_[lan_interface_index_],
+                       platform::lan::important_ports(), "Important services")) {
+            lan_filter_kind_ = LanFilter::All;
+            lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
+                                  lan_interfaces_[lan_interface_index_].address;
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_view_ = LanView::ServiceResults;
+            lan_cursor_ = 0;
+            lan_selected_ip_.clear();
+            lan_port_error_.clear();
+        } else lan_port_error_ = "Connect a usable local IPv4 link";
+    } else if (lan_view_ == LanView::Hosts || lan_view_ == LanView::ServiceResults) {
+        const auto visible = lan_visible_hosts();
+        if (std::find(visible.begin(), visible.end(), lan_cursor_) == visible.end()) return;
+        lan_selected_ip_ = lan_snapshot_.hosts[lan_cursor_].ip;
+        lan_action_cursor_ = 0;
+        lan_view_ = LanView::Actions;
+    } else if (lan_view_ == LanView::FilterCategories) {
+        if (lan_filter_cursor_ == 0) {
+            lan_filter_kind_ = LanFilter::All;
+            lan_filter_value_.clear();
+            lan_filter_port_ = 0;
+            lan_view_ = lan_filter_return_view_;
+        } else {
+            lan_filter_browse_ = lan_filter_cursor_ == 1 ? LanFilter::OS :
+                                 lan_filter_cursor_ == 2 ? LanFilter::Type : LanFilter::Port;
+            lan_filter_cursor_ = 0;
+            lan_view_ = LanView::FilterValues;
+        }
+    } else if (lan_view_ == LanView::FilterValues) {
+        const auto options = lan_filter_values();
+        if (lan_filter_cursor_ >= options.size()) return;
+        lan_filter_kind_ = lan_filter_browse_;
+        lan_filter_value_ = options[lan_filter_cursor_].label;
+        lan_filter_port_ = options[lan_filter_cursor_].port;
+        const auto visible = lan_visible_hosts();
+        lan_cursor_ = visible.empty() ? 0 : visible.front();
+        lan_selected_ip_ = visible.empty() ? "" : lan_snapshot_.hosts[lan_cursor_].ip;
+        lan_view_ = lan_filter_return_view_;
+    } else if (lan_view_ == LanView::Ports) {
+        if (lan_cursor_ >= lan_snapshot_.hosts.size() ||
+            lan_port_cursor_ >= lan_snapshot_.hosts[lan_cursor_].open_ports.size()) return;
+        const auto port = lan_snapshot_.hosts[lan_cursor_].open_ports[lan_port_cursor_].number;
+        if (lan_session_.inspect_service(lan_selected_ip_, port)) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_service_detail_scroll_ = 0;
+            lan_view_ = LanView::ServiceDetail;
+        }
+    } else if (lan_view_ == LanView::ServiceDetail) {
+        if (lan_session_.inspect_service(lan_selected_ip_, lan_snapshot_.inspecting_port)) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_service_detail_scroll_ = 0;
+        }
+    } else if (lan_view_ == LanView::Identity) {
+        if (lan_session_.inspect_identity(lan_selected_ip_)) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_identity_scroll_ = 0;
+        }
+    } else if (lan_view_ == LanView::Actions) {
+        lan_view_ = lan_action_cursor_ == 0 ? LanView::Information :
+                    lan_action_cursor_ == 1 ? LanView::PortSetup :
+                    lan_action_cursor_ == 2 ? LanView::Ports :
+                    lan_action_cursor_ == 3 ? LanView::Fingerprint : LanView::Identity;
+        if (lan_view_ == LanView::PortSetup) { lan_port_setup_cursor_ = 0; lan_port_error_.clear(); }
+        if (lan_view_ == LanView::Identity) {
+            lan_identity_scroll_ = 0;
+            if (lan_cursor_ < lan_snapshot_.hosts.size() &&
+                !lan_snapshot_.hosts[lan_cursor_].identity_checked &&
+                lan_session_.inspect_identity(lan_selected_ip_))
+                lan_snapshot_ = lan_session_.snapshot();
+        }
+        lan_port_cursor_ = 0;
+    } else if (lan_view_ == LanView::PortSetup) {
+        if (lan_port_setup_cursor_ == 3) {
+            lan_view_ = LanView::PortEditor;
+            lan_port_error_.clear();
+        } else {
+            std::vector<unsigned> ports;
+            std::string scope;
+            if (lan_port_setup_cursor_ == 0) {
+                ports = platform::lan::important_ports(); scope = "Important services";
+            } else {
+                const unsigned limit = lan_port_setup_cursor_ == 1 ? 1024 : 65535;
+                ports.reserve(limit);
+                for (unsigned port = 1; port <= limit; ++port) ports.push_back(port);
+                scope = lan_port_setup_cursor_ == 1 ? "First 1024 TCP" : "All TCP ports";
+            }
+            if (lan_session_.inspect(lan_selected_ip_, std::move(ports), std::move(scope))) {
+                lan_snapshot_ = lan_session_.snapshot();
+                lan_view_ = LanView::Ports;
+                lan_port_cursor_ = 0;
+            } else lan_port_error_ = "Could not start port probe";
+        }
+    }
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_port_key(uint32_t key) {
+    if (lan_view_ != LanView::PortEditor && lan_view_ != LanView::ServiceEditor) return;
+    if (key == LV_KEY_ESC) {
+        lan_view_ = lan_view_ == LanView::ServiceEditor ? LanView::ServiceSetup : LanView::PortSetup;
+        lan_port_error_.clear();
+    } else if (key == LV_KEY_ENTER) {
+        std::string error;
+        auto ports = platform::lan::parse_custom_ports(lan_custom_ports_, error);
+        if (!error.empty()) lan_port_error_ = std::move(error);
+        else if (lan_view_ == LanView::ServiceEditor) {
+            if (lan_interface_index_ < lan_interfaces_.size() &&
+                lan_session_.start_services(lan_interfaces_[lan_interface_index_],
+                    std::move(ports), "Custom TCP ports")) {
+                lan_filter_kind_ = LanFilter::All;
+                lan_scan_interface_ = lan_interfaces_[lan_interface_index_].name + "/" +
+                                      lan_interfaces_[lan_interface_index_].address;
+                lan_snapshot_ = lan_session_.snapshot();
+                lan_view_ = LanView::ServiceResults;
+                lan_cursor_ = 0;
+                lan_selected_ip_.clear();
+                lan_port_error_.clear();
+            } else lan_port_error_ = "Connect a usable local IPv4 link";
+        } else if (lan_session_.inspect(lan_selected_ip_, std::move(ports), "Custom TCP ports")) {
+            lan_snapshot_ = lan_session_.snapshot();
+            lan_view_ = LanView::Ports;
+            lan_port_cursor_ = 0;
+            lan_port_error_.clear();
+        } else lan_port_error_ = "Could not start port probe";
+    } else if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL) {
+        if (!lan_custom_ports_.empty()) lan_custom_ports_.pop_back();
+        lan_port_error_.clear();
+    } else if (((key >= '0' && key <= '9') || key == ',' || key == ' ') &&
+               lan_custom_ports_.size() < 160) {
+        lan_custom_ports_.push_back(static_cast<char>(key));
+        lan_port_error_.clear();
+    }
+    lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::lan_back() {
+    if (lan_view_ == LanView::Methods) {
+        if (!lan_entry_services_ && !lan_snapshot_.hosts.empty() && lan_scan_interface_ ==
+            (lan_interface() ? lan_interface()->name + "/" + lan_interface()->address : ""))
+            lan_view_ = LanView::Hosts;
+        else show_dashboard_page();
+    } else if (lan_view_ == LanView::Hosts) show_dashboard_page();
+    else if (lan_view_ == LanView::FilterCategories) lan_view_ = lan_filter_return_view_;
+    else if (lan_view_ == LanView::FilterValues) {
+        lan_view_ = LanView::FilterCategories;
+        lan_filter_cursor_ = static_cast<std::size_t>(lan_filter_browse_);
+    }
+    else if (lan_view_ == LanView::ServiceSetup) show_dashboard_page();
+    else if (lan_view_ == LanView::ServiceEditor) lan_view_ = LanView::ServiceSetup;
+    else if (lan_view_ == LanView::ServiceResults) show_dashboard_page();
+    else if (lan_view_ == LanView::Actions)
+        lan_view_ = lan_entry_services_ ? LanView::ServiceResults : LanView::Hosts;
+    else if (lan_view_ == LanView::PortEditor) lan_view_ = LanView::PortSetup;
+    else if (lan_view_ == LanView::ServiceDetail) lan_view_ = LanView::Ports;
+    else if (lan_view_ == LanView::Identity) lan_view_ = LanView::Actions;
+    else if (lan_view_ == LanView::Ports) {
+        if (lan_snapshot_.probing_ports) {
+            lan_session_.cancel_ports();
+            lan_snapshot_ = lan_session_.snapshot();
+        }
+        lan_view_ = LanView::Actions;
+    }
+    else lan_view_ = LanView::Actions;
+    lan_generation_.set(lan_generation_.value() + 1);
 }
 void BaseViewModel::show_diagnostics_page() {
     stop_wifi_capture();
@@ -1914,6 +2288,7 @@ void BaseViewModel::show_radio_setup_page(bool focus_bluetooth) {
         }
     }
     model_.set_current_page(model::AppPage::RadioSetup);
+    radio_refresh_tick_ = lv_tick_get();
     publish_navigation();
     refresh_radios();
 }
@@ -4687,6 +5062,14 @@ void BaseViewModel::marauder_menu_activate() {
     }
     if (action == Action::CycleTrafficSource && !model_.cycle_traffic_source())
         resource_error_ = "Could not save graph source";
+    if (action == Action::ToggleExpansionUsb) {
+        const bool previous = model_.expansion_usb_enabled();
+        if (!expansion_usb_.apply(!previous)) resource_error_ = expansion_usb_.error();
+        else if (!model_.set_expansion_usb_enabled(!previous)) {
+            if (!expansion_usb_.apply(previous)) resource_error_ = "Could not save or restore expansion USB";
+            else resource_error_ = "Could not save expansion USB setting";
+        }
+    }
     if (action == Action::CycleWardriveDwell && !model_.cycle_wardrive_dwell())
         resource_error_ = "Could not save channel dwell";
     if (action == Action::ToggleWardriveSmartWeighting && !model_.toggle_wardrive_smart_weighting())
@@ -4724,6 +5107,12 @@ void BaseViewModel::marauder_menu_activate() {
     switch (action) {
         case model::MarauderMenuAction::OpenWifiScan:
             show_wifi_scan_page();
+            break;
+        case model::MarauderMenuAction::OpenLanHosts:
+            show_lan_hosts_page();
+            break;
+        case model::MarauderMenuAction::OpenLanServices:
+            show_lan_hosts_page(true);
             break;
         case model::MarauderMenuAction::OpenStations:
             show_station_inventory_page();
@@ -4826,6 +5215,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::UploadPolicy:
         case Action::CycleCache:
         case Action::CycleTrafficSource:
+        case Action::ToggleExpansionUsb:
         case Action::CycleWardriveDwell:
         case Action::ToggleWardriveSmartWeighting:
         case Action::CycleWardrivePriority:
@@ -4851,6 +5241,9 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     if (action == Action::DimDelay) return model_.dim_seconds() ? std::to_string(model_.dim_seconds()) + " sec" : "Never";
     if (action == Action::Reserve) return model_.reserve_mib() ? std::to_string(model_.reserve_mib()) + " MiB" : "Off";
     if (action == Action::CycleTrafficSource) return model_.traffic_monitor_source() ? "Monitor" : "Adapter";
+    if (action == Action::ToggleExpansionUsb)
+        return expansion_usb_.available() ?
+            (expansion_usb_.usb_enabled() ? "USB" : "GPIO") : "Unavailable";
     if (action == Action::CycleWardriveDwell) return std::to_string(model_.wardrive_dwell_ms()) + " ms";
     if (action == Action::ToggleWardriveSmartWeighting)
         return model_.wardrive_smart_weighting() ? "On (local)" : "Off";
@@ -4887,13 +5280,15 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     return {};
 }
 
-void BaseViewModel::load_radios(std::string key, bool enabled) {
+void BaseViewModel::load_radios(std::string key, bool enabled, bool restore_saved, bool announce) {
     if (radio_busy()) return;
-    radio_list_.message = key.empty() ? "Refreshing" : "Applying";
+    radio_refresh_tick_ = lv_tick_get();
+    if (announce) radio_list_.message = key.empty() ? "Refreshing" : "Applying";
     try {
-        radio_job_ = std::async(std::launch::async, platform::read_radios, std::move(key), enabled, radio_session_);
+        radio_job_ = std::async(std::launch::async, platform::read_radios, std::move(key), enabled,
+                                radio_session_, restore_saved);
     } catch (const std::system_error&) { radio_list_.message = "Worker unavailable"; }
-    marauder_menu_generation_subject_.set(marauder_menu_generation_subject_.value() + 1);
+    if (announce) marauder_menu_generation_subject_.set(marauder_menu_generation_subject_.value() + 1);
 }
 
 void BaseViewModel::refresh_radios() { load_radios({}, false); }
@@ -6466,6 +6861,31 @@ void BaseViewModel::request_quit() {
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->model_.current_page() == model::AppPage::RadioSetup &&
+            !self->radio_busy() && lv_tick_elaps(self->radio_refresh_tick_) >= 4000)
+            self->load_radios({}, false, false, false);
+        if (self->model_.current_page() == model::AppPage::LanHosts &&
+            self->lan_interface_index_ < self->lan_interfaces_.size()) {
+            auto snapshot = self->lan_session_.snapshot();
+            if (snapshot.generation != self->lan_snapshot_.generation) {
+                self->lan_snapshot_ = std::move(snapshot);
+                if (!self->lan_selected_ip_.empty()) {
+                    const auto found = std::find_if(self->lan_snapshot_.hosts.begin(), self->lan_snapshot_.hosts.end(),
+                        [&](const auto& host) { return host.ip == self->lan_selected_ip_; });
+                    if (found != self->lan_snapshot_.hosts.end())
+                        self->lan_cursor_ = static_cast<std::size_t>(found - self->lan_snapshot_.hosts.begin());
+                }
+                if (self->lan_view_ == LanView::Hosts || self->lan_view_ == LanView::ServiceResults) {
+                    const auto visible = self->lan_visible_hosts();
+                    if (!visible.empty() &&
+                        std::find(visible.begin(), visible.end(), self->lan_cursor_) == visible.end()) {
+                        self->lan_cursor_ = visible.front();
+                        self->lan_selected_ip_ = self->lan_snapshot_.hosts[self->lan_cursor_].ip;
+                    }
+                }
+                self->lan_generation_.set(self->lan_generation_.value() + 1);
+            }
+        }
         self->apply_pending_monitor_reconcile();
         if (self->evil_portal_session_.active()) {
             const auto events = self->evil_portal_session_.poll();
