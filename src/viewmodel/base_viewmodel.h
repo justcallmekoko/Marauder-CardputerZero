@@ -1000,10 +1000,11 @@ private:
     void add_wardrive_sighting(bool bluetooth, const std::string& name, const std::string& address);
     void add_wardrive_map_point(bool bluetooth, const std::string& address, int32_t lat, int32_t lon);
     void finish_radio_setting();
-    void load_radios(std::string key, bool enabled);
+    void load_radios(std::string key, bool enabled, bool restore_saved = true, bool announce = true);
     std::future<platform::RadioInventory> radio_job_;
     platform::RadioInventory radio_list_;
     std::size_t radio_cursor_{0};
+    uint32_t radio_refresh_tick_{};
     std::string resource_message_, pending_uuid_, pending_network_;
     std::future<std::string> map_job_;
     platform::maps::Progress map_progress_;

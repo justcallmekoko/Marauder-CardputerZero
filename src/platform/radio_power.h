@@ -216,5 +216,6 @@ bool preserve_findmy_stop_status(std::string_view status) noexcept;
 std::string findmy_cancel_status(std::string_view helper_status, bool timed_out);
 std::string begin_radio_session();
 void end_radio_session(const std::string& directory);
-RadioInventory read_radios(std::string id, bool enable, const std::string& directory);
+RadioInventory read_radios(std::string id, bool enable, const std::string& directory,
+                           bool restore_saved = true);
 }

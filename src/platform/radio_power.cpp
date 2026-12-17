@@ -1223,14 +1223,16 @@ void end_radio_session(const std::string& directory) {
 #endif
 }
 
-RadioInventory read_radios(std::string id, bool enable, const std::string& directory) {
+RadioInventory read_radios(std::string id, bool enable, const std::string& directory,
+                           bool restore_saved) {
 #if !defined(__linux__) || USE_DESKTOP
+    (void)restore_saved;
     return {"Device radios unavailable", {}};
 #else
     std::string command = "/usr/bin/timeout 20 /usr/bin/python3 -I /usr/lib/marauder/radio-inventory";
     if (directory.empty()) return {"Radio session unavailable", {}};
     command += " --session " + directory;
-    if (id.empty()) command += " --restore";
+    if (id.empty()) command += restore_saved ? " --restore" : " --list";
     else {
         if (id.size() != 64 || id.find_first_not_of("0123456789abcdef") != std::string::npos)
             return {"Invalid device", {}};

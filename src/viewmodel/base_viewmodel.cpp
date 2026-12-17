@@ -2288,6 +2288,7 @@ void BaseViewModel::show_radio_setup_page(bool focus_bluetooth) {
         }
     }
     model_.set_current_page(model::AppPage::RadioSetup);
+    radio_refresh_tick_ = lv_tick_get();
     publish_navigation();
     refresh_radios();
 }
@@ -5279,13 +5280,15 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     return {};
 }
 
-void BaseViewModel::load_radios(std::string key, bool enabled) {
+void BaseViewModel::load_radios(std::string key, bool enabled, bool restore_saved, bool announce) {
     if (radio_busy()) return;
-    radio_list_.message = key.empty() ? "Refreshing" : "Applying";
+    radio_refresh_tick_ = lv_tick_get();
+    if (announce) radio_list_.message = key.empty() ? "Refreshing" : "Applying";
     try {
-        radio_job_ = std::async(std::launch::async, platform::read_radios, std::move(key), enabled, radio_session_);
+        radio_job_ = std::async(std::launch::async, platform::read_radios, std::move(key), enabled,
+                                radio_session_, restore_saved);
     } catch (const std::system_error&) { radio_list_.message = "Worker unavailable"; }
-    marauder_menu_generation_subject_.set(marauder_menu_generation_subject_.value() + 1);
+    if (announce) marauder_menu_generation_subject_.set(marauder_menu_generation_subject_.value() + 1);
 }
 
 void BaseViewModel::refresh_radios() { load_radios({}, false); }
@@ -6858,6 +6861,9 @@ void BaseViewModel::request_quit() {
 void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<BaseViewModel*>(lv_timer_get_user_data(timer));
     if (self) {
+        if (self->model_.current_page() == model::AppPage::RadioSetup &&
+            !self->radio_busy() && lv_tick_elaps(self->radio_refresh_tick_) >= 4000)
+            self->load_radios({}, false, false, false);
         if (self->model_.current_page() == model::AppPage::LanHosts &&
             self->lan_interface_index_ < self->lan_interfaces_.size()) {
             auto snapshot = self->lan_session_.snapshot();
