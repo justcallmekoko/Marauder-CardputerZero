@@ -163,13 +163,15 @@ def account_stats(service, home):
                 raise ValueError("WiGLE returned no account statistics")
             rank = count(stats.get("rank", result.get("rank")))
             month_rank = count(stats.get("monthRank", result.get("monthRank")))
-            wifi = required_count(stats.get("discoveredWiFi"), "Wi-Fi")
-            bluetooth = required_count(stats.get("discoveredBt"), "Bluetooth")
-            cellular = count(stats.get("discoveredCell"))
+            # WiGLE labels these GPS fields "Discovered (New to WiGLE)".
+            # The non-GPS fields are its separate "Total Seen" counts.
+            wifi = required_count(stats.get("discoveredWiFiGPS"), "Wi-Fi discoveries")
+            bluetooth = required_count(stats.get("discoveredBtGPS"), "Bluetooth discoveries")
+            cellular = count(stats.get("discoveredCellGPS"))
             locations = count(stats.get("totalWiFiLocations"))
-            gps_wifi = count(stats.get("discoveredWiFiGPS"))
+            this_month = count(stats.get("eventMonthCount"))
             values = (rank, month_rank, wifi, bluetooth, wifi + bluetooth + cellular,
-                      locations, gps_wifi)
+                      locations, this_month)
         else:
             rank = result.get("your_rank")
             if isinstance(rank, dict):

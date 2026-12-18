@@ -1,11 +1,39 @@
 import csv
+import io
 import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import runpy
 import tempfile
 from unittest import mock
 
 module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src/platform/helpers/wardrive-upload"))
+
+
+def test_wigle_discoveries_are_not_total_seen():
+    class Response:
+        status = 200
+        def read(self, _):
+            return (b'{"success":true,"statistics":{"rank":9,"monthRank":4,'
+                    b'"discoveredWiFi":1000,"discoveredBt":2000,'
+                    b'"discoveredWiFiGPS":100,"discoveredBtGPS":200,'
+                    b'"discoveredCellGPS":3,"totalWiFiLocations":5000,'
+                    b'"eventMonthCount":12}}')
+
+    class Connection:
+        def __init__(self, host, timeout): pass
+        def request(self, method, endpoint, headers):
+            assert endpoint == "/api/v2/stats/user"
+        def getresponse(self): return Response()
+        def close(self): pass
+
+    output = io.StringIO()
+    with mock.patch.object(module["http"].client, "HTTPSConnection", Connection), \
+         mock.patch.dict(module["account_stats"].__globals__,
+                         {"credentials": lambda service, home: ("api.wigle.net", {})}), \
+         redirect_stdout(output):
+        module["account_stats"]("wigle", Path("/tmp"))
+    assert output.getvalue().strip() == "STATS 9 4 100 200 303 5000 12"
 
 
 def test_conversion():

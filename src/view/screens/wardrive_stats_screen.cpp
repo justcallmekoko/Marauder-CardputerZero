@@ -95,7 +95,7 @@ void WardriveStatsScreen::render() {
 
     const std::array<const char*, 4> names = wdg ?
         std::array<const char*, 4>{"TOTAL", "WI-FI", "BLUETOOTH", "AIRCRAFT"} :
-        std::array<const char*, 4>{"WI-FI", "BLUETOOTH", "GPS WI-FI", "LOCATIONS"};
+        std::array<const char*, 4>{"WI-FI DISCOVERED", "BT DISCOVERED", "WI-FI THIS MONTH", "LOCATIONS"};
     const std::array<std::uint64_t, 4> values = wdg ?
         std::array<std::uint64_t, 4>{stats.total, stats.wifi, stats.bluetooth, stats.extra1} :
         std::array<std::uint64_t, 4>{stats.wifi, stats.bluetooth, stats.extra2, stats.extra1};
