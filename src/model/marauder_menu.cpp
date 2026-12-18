@@ -39,6 +39,8 @@ const std::vector<Item>& items_for(Id menu) {
     static const std::vector<Item> lan_toolkit = {
         {"Host Discovery", Color::Green, Action::OpenLanHosts, Id::Main, false, true},
         {"Service Search", Color::Blue, Action::OpenLanServices, Id::Main, false, true},
+        {"Live LAN", Color::Cyan, Action::OpenLanActivity, Id::Main, false, true},
+        {"UDP Services", Color::Purple, Action::OpenLanUdp, Id::Main, false, true},
         {"Saved sessions", Color::Cyan, Action::OpenLanSessions, Id::Main, false, true},
     };
     static const std::vector<Item> wifi_monitor = {

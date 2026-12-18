@@ -70,6 +70,16 @@ int main() {
     session.stop();
     if (session.start_services(Interface{"eth0", "192.168.1.140", "255.255.255.0"},
                                 {0}, "Invalid")) return 17;
+    platform::lan::Session passive;
+    const Interface link{"eth0", "192.168.1.140", "255.255.255.0"};
+    if (passive.observe_passive(link, "0.0.0.0", "00:11:22:33:44:55", "DHCP")) return 18;
+    if (!passive.observe_passive(link, "192.168.1.50", "00:11:22:33:44:55", "ARP")) return 19;
+    if (passive.observe_passive(link, "192.168.1.50", "00:11:22:33:44:55", "ARP")) return 20;
+    if (!passive.observe_passive(link, "192.168.1.50", "00:11:22:33:44:55", "mDNS")) return 21;
+    const auto seen = passive.snapshot();
+    if (seen.hosts.size() != 1 || seen.hosts[0].ip != "192.168.1.50" ||
+        seen.hosts[0].discovery.find("Passive ARP") == std::string::npos ||
+        seen.hosts[0].discovery.find("Passive mDNS") == std::string::npos) return 22;
 #endif
     return 0;
 }

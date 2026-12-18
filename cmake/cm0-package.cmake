@@ -30,7 +30,7 @@ if(APP_INSTALL_SYSTEMD_SERVICE)
     )
 endif()
 
-install(PROGRAMS src/platform/helpers/c5-wardriver-flash src/platform/helpers/radio-inventory src/platform/helpers/gps-session src/platform/helpers/monitor-session src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/raw-hci-advertise-session src/platform/helpers/bluetooth-findmy-sound src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session src/platform/helpers/radio-client src/platform/helpers/radio-service DESTINATION lib/marauder)
+install(PROGRAMS src/platform/helpers/c5-wardriver-flash src/platform/helpers/radio-inventory src/platform/helpers/gps-session src/platform/helpers/monitor-session src/platform/helpers/bluetooth-session src/platform/helpers/bluetooth-advertise-session src/platform/helpers/raw-hci-advertise-session src/platform/helpers/bluetooth-findmy-sound src/platform/helpers/wardrive-upload src/platform/helpers/app-updater src/platform/helpers/evil-portal-session src/platform/helpers/lan-activity-session src/platform/helpers/radio-client src/platform/helpers/radio-service DESTINATION lib/marauder)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/vendor/esptool_4_11/"
     DESTINATION lib/marauder/esptool_4_11
     PATTERN "__pycache__" EXCLUDE)

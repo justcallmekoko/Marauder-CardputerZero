@@ -504,6 +504,10 @@ bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
     if (model_.current_page() == model::AppPage::LanHosts) lan_session_.stop();
+    if (model_.current_page() == model::AppPage::LanTools) {
+        lan_activity_session_.stop();
+        lan_udp_session_.stop();
+    }
     bluetooth_evidence_.stop();
     request_attack_stop("Navigation requested");
     stop_evil_portal_and_restore_monitor();
@@ -604,6 +608,102 @@ void BaseViewModel::cycle_lan_interface() {
     lan_filter_value_.clear();
     lan_filter_port_ = 0;
     lan_generation_.set(lan_generation_.value() + 1);
+}
+void BaseViewModel::show_lan_activity_page() {
+    stop_wifi_capture();
+    lan_udp_session_.stop();
+    lan_offline_ = false;
+    lan_activity_snapshot_ = lan_activity_session_.snapshot();
+    lan_tools_interfaces_ = platform::lan::interfaces();
+    if (lan_tools_interface_index_ >= lan_tools_interfaces_.size()) lan_tools_interface_index_ = 0;
+    model_.set_current_page(model::AppPage::LanTools);
+    publish_navigation();
+    lan_tools_view_ = LanToolsView::Activity;
+    lan_tools_cursor_ = lan_activity_snapshot_.events.empty() ? 0 : lan_activity_snapshot_.events.size() - 1;
+    lan_tools_message_.clear();
+    if (lan_activity_snapshot_.events.empty() && !lan_activity_snapshot_.running)
+        lan_tools_toggle();
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
+}
+void BaseViewModel::show_lan_udp_page() {
+    stop_wifi_capture();
+    lan_activity_session_.stop();
+    lan_udp_snapshot_ = lan_udp_session_.snapshot();
+    lan_tools_interfaces_ = platform::lan::interfaces();
+    if (lan_tools_interface_index_ >= lan_tools_interfaces_.size()) lan_tools_interface_index_ = 0;
+    model_.set_current_page(model::AppPage::LanTools);
+    publish_navigation();
+    lan_tools_view_ = LanToolsView::UdpSetup;
+    lan_tools_cursor_ = 0;
+    lan_tools_message_.clear();
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
+}
+void BaseViewModel::lan_tools_cycle_interface() {
+    if (lan_activity_snapshot_.running || lan_udp_snapshot_.running || lan_tools_interfaces_.empty()) return;
+    lan_tools_interface_index_ = (lan_tools_interface_index_ + 1) % lan_tools_interfaces_.size();
+    lan_tools_message_.clear();
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
+}
+void BaseViewModel::lan_tools_toggle() {
+    if (lan_tools_view_ == LanToolsView::Activity) {
+        if (lan_activity_session_.snapshot().running) {
+            lan_activity_session_.stop();
+            lan_tools_message_ = "Listening paused";
+        } else if (const auto* iface = lan_tools_interface(); iface && lan_activity_session_.start(*iface)) {
+            lan_tools_message_ = "Listening on " + iface->name;
+        } else lan_tools_message_ = "Choose a connected LAN interface";
+        lan_activity_snapshot_ = lan_activity_session_.snapshot();
+    } else if (lan_tools_view_ == LanToolsView::UdpResults) {
+        lan_udp_session_.stop();
+        lan_udp_snapshot_ = lan_udp_session_.snapshot();
+        lan_tools_view_ = LanToolsView::UdpSetup;
+        lan_tools_cursor_ = 0;
+    }
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
+}
+void BaseViewModel::lan_tools_move(int direction) {
+    std::size_t count = 0;
+    if (lan_tools_view_ == LanToolsView::Activity) count = lan_activity_snapshot_.events.size();
+    else if (lan_tools_view_ == LanToolsView::UdpSetup) count = 4;
+    else if (lan_tools_view_ == LanToolsView::UdpResults) count = lan_udp_snapshot_.results.size();
+    if (!count) return;
+    lan_tools_cursor_ = (lan_tools_cursor_ + count + (direction < 0 ? count - 1 : 1)) % count;
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
+}
+void BaseViewModel::lan_tools_select() {
+    if (lan_tools_view_ == LanToolsView::Activity) {
+        if (lan_tools_cursor_ < lan_activity_snapshot_.events.size()) {
+            lan_tools_detail_event_ = lan_activity_snapshot_.events[lan_tools_cursor_];
+            lan_tools_view_ = LanToolsView::ActivityDetail;
+        }
+        else lan_tools_toggle();
+    } else if (lan_tools_view_ == LanToolsView::UdpSetup) {
+        if (lan_tools_cursor_ < 3) {
+            lan_udp_services_ ^= 1u << lan_tools_cursor_;
+            lan_tools_message_.clear();
+        } else if (!lan_udp_services_) lan_tools_message_ = "Select at least one UDP service";
+        else if (const auto* iface = lan_tools_interface();
+                 iface && lan_udp_session_.start(*iface, lan_udp_services_)) {
+            lan_udp_snapshot_ = lan_udp_session_.snapshot();
+            lan_tools_view_ = LanToolsView::UdpResults;
+            lan_tools_cursor_ = 0;
+            lan_tools_message_.clear();
+        } else lan_tools_message_ = "Choose a usable local IPv4 interface";
+    } else if (lan_tools_view_ == LanToolsView::UdpResults &&
+               lan_tools_cursor_ < lan_udp_snapshot_.results.size())
+        lan_tools_view_ = LanToolsView::UdpDetail;
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
+}
+void BaseViewModel::lan_tools_back() {
+    if (lan_tools_view_ == LanToolsView::ActivityDetail) lan_tools_view_ = LanToolsView::Activity;
+    else if (lan_tools_view_ == LanToolsView::UdpDetail) lan_tools_view_ = LanToolsView::UdpResults;
+    else if (lan_tools_view_ == LanToolsView::UdpResults) {
+        lan_udp_session_.stop();
+        lan_udp_snapshot_ = lan_udp_session_.snapshot();
+        lan_tools_view_ = LanToolsView::UdpSetup;
+        lan_tools_cursor_ = 0;
+    } else { show_dashboard_page(); return; }
+    lan_tools_generation_.set(lan_tools_generation_.value() + 1);
 }
 std::vector<std::size_t> BaseViewModel::lan_visible_hosts() const {
     std::vector<std::size_t> result;
@@ -5403,6 +5503,12 @@ void BaseViewModel::marauder_menu_activate() {
         case model::MarauderMenuAction::OpenLanServices:
             show_lan_hosts_page(true);
             break;
+        case model::MarauderMenuAction::OpenLanActivity:
+            show_lan_activity_page();
+            break;
+        case model::MarauderMenuAction::OpenLanUdp:
+            show_lan_udp_page();
+            break;
         case model::MarauderMenuAction::OpenStations:
             show_station_inventory_page();
             break;
@@ -7190,6 +7296,43 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                     }
                 }
                 self->lan_generation_.set(self->lan_generation_.value() + 1);
+            }
+        }
+        if (self->model_.current_page() == model::AppPage::LanTools) {
+            auto activity = self->lan_activity_session_.snapshot();
+            auto udp = self->lan_udp_session_.snapshot();
+            if (activity.generation != self->lan_activity_snapshot_.generation ||
+                udp.generation != self->lan_udp_snapshot_.generation) {
+                const auto previous = self->lan_activity_snapshot_.events.size();
+                const auto old_total = self->lan_activity_snapshot_.total;
+                const bool follow = self->lan_tools_view_ == LanToolsView::Activity &&
+                    (previous == 0 || self->lan_tools_cursor_ >= previous - 1);
+                const auto old_udp_count = self->lan_udp_snapshot_.results.size();
+                const bool follow_udp = self->lan_tools_view_ == LanToolsView::UdpResults &&
+                    (old_udp_count == 0 || self->lan_tools_cursor_ >= old_udp_count - 1);
+                if (activity.total > old_total && self->lan_tools_interface()) {
+                    const auto count = std::min<std::size_t>(activity.events.size(), activity.total - old_total);
+                    for (auto index = activity.events.size() - count; index < activity.events.size(); ++index) {
+                        const auto& event = activity.events[index];
+                        if (self->lan_session_.observe_passive(*self->lan_tools_interface(), event.ip,
+                                                               event.mac, event.protocol)) {
+                            const auto key = self->lan_tools_interface()->name + "/" +
+                                             self->lan_tools_interface()->address;
+                            if (self->lan_scan_interface_ != key) {
+                                self->lan_created_ = static_cast<std::int64_t>(std::time(nullptr));
+                                self->lan_scan_methods_ = 0;
+                            }
+                            self->lan_scan_interface_ = key;
+                        }
+                    }
+                }
+                self->lan_activity_snapshot_ = std::move(activity);
+                self->lan_udp_snapshot_ = std::move(udp);
+                if (follow && !self->lan_activity_snapshot_.events.empty())
+                    self->lan_tools_cursor_ = self->lan_activity_snapshot_.events.size() - 1;
+                if (follow_udp && !self->lan_udp_snapshot_.results.empty())
+                    self->lan_tools_cursor_ = self->lan_udp_snapshot_.results.size() - 1;
+                self->lan_tools_generation_.set(self->lan_tools_generation_.value() + 1);
             }
         }
         self->apply_pending_monitor_reconcile();

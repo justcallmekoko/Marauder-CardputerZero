@@ -74,7 +74,7 @@ def validate_package(package):
         assert (payload / "usr/lib/marauder/esptool_4_11/LICENSE").is_file()
         assert "esptool (>= 4.7)" in (control / "control").read_text()
 
-        for name in ("radio-client", "radio-service"):
+        for name in ("radio-client", "radio-service", "lan-activity-session"):
             candidate = payload / "usr/lib/marauder" / name
             assert candidate.is_file() and not candidate.is_symlink() and mode(candidate) == 0o755
             assert candidate.read_bytes() == (ROOT / "src/platform/helpers" / name).read_bytes()

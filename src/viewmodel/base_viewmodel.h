@@ -48,6 +48,7 @@
 #include "cluster_pn.h"
 #include "cluster_receipts.h"
 #include "lan_recon.h"
+#include "lan_tools.h"
 #include "evidence_files.h"
 #include "expansion_usb.h"
 
@@ -412,6 +413,26 @@ public:
         if (lan_offline_) return &lan_offline_interface_;
         return lan_interface_index_ < lan_interfaces_.size() ? &lan_interfaces_[lan_interface_index_] : nullptr;
     }
+    enum class LanToolsView { Activity, ActivityDetail, UdpSetup, UdpResults, UdpDetail };
+    void show_lan_activity_page();
+    void show_lan_udp_page();
+    void lan_tools_move(int direction);
+    void lan_tools_select();
+    void lan_tools_back();
+    void lan_tools_cycle_interface();
+    void lan_tools_toggle();
+    LanToolsView lan_tools_view() const { return lan_tools_view_; }
+    const platform::lan::Interface* lan_tools_interface() const {
+        return lan_tools_interface_index_ < lan_tools_interfaces_.size() ?
+            &lan_tools_interfaces_[lan_tools_interface_index_] : nullptr;
+    }
+    const auto& lan_activity_snapshot() const { return lan_activity_snapshot_; }
+    const auto& lan_tools_detail_event() const { return lan_tools_detail_event_; }
+    const auto& lan_udp_snapshot() const { return lan_udp_snapshot_; }
+    std::size_t lan_tools_cursor() const { return lan_tools_cursor_; }
+    unsigned lan_udp_services() const { return lan_udp_services_; }
+    const std::string& lan_tools_message() const { return lan_tools_message_; }
+    lv_subject_t* lan_tools_subject() { return lan_tools_generation_.native(); }
     enum class EvidenceView { Files, Drives, Details };
     void show_evidence_files_page(platform::evidence::Kind kind);
     void evidence_move(int direction);
@@ -1238,6 +1259,17 @@ private:
     bool adapter_details_expanded_{false};
     std::vector<platform::wireless::WifiNetwork> wifi_networks_;
     platform::lan::Session lan_session_;
+    platform::lantools::ActivitySession lan_activity_session_;
+    platform::lantools::UdpSession lan_udp_session_;
+    platform::lantools::ActivitySnapshot lan_activity_snapshot_;
+    platform::lantools::ActivityEvent lan_tools_detail_event_;
+    platform::lantools::UdpSnapshot lan_udp_snapshot_;
+    std::vector<platform::lan::Interface> lan_tools_interfaces_;
+    reactive::IntSubject lan_tools_generation_{0};
+    LanToolsView lan_tools_view_{LanToolsView::Activity};
+    std::size_t lan_tools_interface_index_{}, lan_tools_cursor_{};
+    unsigned lan_udp_services_{platform::lantools::AllUdpServices};
+    std::string lan_tools_message_;
     platform::lan::Snapshot lan_snapshot_;
     platform::lan::Interface lan_offline_interface_;
     bool lan_offline_{};

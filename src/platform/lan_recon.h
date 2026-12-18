@@ -107,6 +107,8 @@ public:
     bool inspect(std::string ip, std::vector<unsigned> ports, std::string scope);
     bool inspect_service(std::string ip, unsigned port);
     bool inspect_identity(std::string ip);
+    bool observe_passive(const Interface& iface, const std::string& ip,
+                         const std::string& mac, const std::string& protocol);
     Snapshot snapshot() const;
 private:
     void discover(Interface iface, unsigned methods);
