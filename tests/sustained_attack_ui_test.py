@@ -34,7 +34,8 @@ assert "Partial kernel transmit " in vm
 assert "attack_terminal_state_ = AttackState::Error" in vm
 assert "Frame budget exhausted after partial transmit" not in vm
 assert "kAttackShutdownMaxMs" in vm and "kMonitorTaskMaxMs" in vm
-assert "if (ready != std::future_status::ready) std::terminate();" in vm
+assert "if (ready != std::future_status::ready) attack_job_.wait();" in vm
+assert "if (ready != std::future_status::ready) std::terminate();" not in vm
 assert "lv_tick_elaps(attack_last_burst_tick_) < 500" in vm
 assert "attack_last_burst_tick_ = attack_started_tick_;" in vm
 assert "attack_started_tick_ - 500" not in vm
