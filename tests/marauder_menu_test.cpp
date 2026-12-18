@@ -195,7 +195,7 @@ int main() {
     // Maps and wardrive configuration are direct Device entries.
     select_index(menu, 4);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 10) return 80;
+    if (menu.columns() != 1 || menu.item_count() != 11) return 80;
     if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
     select_index(menu, 1);
     if (std::string(menu.item(1).label) != "Expansion USB" ||
@@ -260,6 +260,8 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
     select_index(menu, 9);
     if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
+    select_index(menu, 10);
+    if (menu.activate() != MarauderMenuAction::OpenC5Firmware) return 112;
 
     // Back restores the selected row in every parent frame.
     if (!menu.back() || menu.selected_index() != 4 || menu.depth() != 1 || menu.back()) return 120;
