@@ -362,6 +362,7 @@ void BaseModel::toggle_page() {
             break;
         case AppPage::Traffic:
         case AppPage::LanHosts:
+        case AppPage::LanTools:
         case AppPage::WifiChannels:
         case AppPage::Pwnagotchi:
         case AppPage::BluetoothActivity:
@@ -382,6 +383,7 @@ void BaseModel::toggle_page() {
         case AppPage::ReconSessions:
         case AppPage::Activity:
         case AppPage::Updates:
+        case AppPage::C5Firmware:
         case AppPage::Diagnostics:
             current_page_ = AppPage::Dashboard;
             break;

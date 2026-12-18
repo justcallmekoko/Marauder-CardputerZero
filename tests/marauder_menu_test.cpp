@@ -109,13 +109,17 @@ int main() {
     // Wired/LAN discovery and service search are separate from radio collection.
     select_index(menu, 2);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 3 ||
+    if (menu.columns() != 1 || menu.item_count() != 5 ||
         std::string(menu.title()) != "LAN Toolkit" ||
         menu.activate() != MarauderMenuAction::OpenLanHosts) return 30;
     menu.next();
     if (menu.activate() != MarauderMenuAction::OpenLanServices) return 31;
     menu.next();
-    if (menu.activate() != MarauderMenuAction::OpenLanSessions) return 32;
+    if (menu.activate() != MarauderMenuAction::OpenLanActivity) return 32;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenLanUdp) return 33;
+    menu.next();
+    if (menu.activate() != MarauderMenuAction::OpenLanSessions) return 34;
     menu.back();
 
     // Bluetooth filtered discovery is flattened into one keyboard-reachable list.
@@ -195,7 +199,7 @@ int main() {
     // Maps and wardrive configuration are direct Device entries.
     select_index(menu, 4);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 10) return 80;
+    if (menu.columns() != 1 || menu.item_count() != 11) return 80;
     if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
     select_index(menu, 1);
     if (std::string(menu.item(1).label) != "Expansion USB" ||
@@ -260,6 +264,8 @@ int main() {
     if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
     select_index(menu, 9);
     if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
+    select_index(menu, 10);
+    if (menu.activate() != MarauderMenuAction::OpenC5Firmware) return 112;
 
     // Back restores the selected row in every parent frame.
     if (!menu.back() || menu.selected_index() != 4 || menu.depth() != 1 || menu.back()) return 120;

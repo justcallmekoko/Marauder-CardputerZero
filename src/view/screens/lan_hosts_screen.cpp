@@ -113,6 +113,8 @@ void LanHostsScreen::render() {
     else if (view == View::ServiceResults && iface) status = iface->name + " " +
         std::to_string(scan.tested) + "/" + std::to_string(scan.total) + " IP  " +
         std::to_string(scan.port_checked) + "/" + std::to_string(scan.port_total) + " TCP";
+    else if (view == View::Hosts && iface && scan.total == 0 &&
+             scan.status == "Passive LAN observations") status += "  PASSIVE";
     else if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
         std::to_string(scan.total) +
         (scan.scanning ? " LIVE" : scan.tested < scan.total ? " STOP" : " DONE");

@@ -12,6 +12,7 @@ HELPERS = {
     "ble-monitor": ("ble-hci-monitor", 1),
     "raw-hci": ("raw-hci-advertise-session", 7),
     "portal": ("evil-portal-session", 0),
+    "lan-activity": ("lan-activity-session", 1),
 }
 
 

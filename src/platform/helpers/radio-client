@@ -12,7 +12,8 @@ import sys
 import tempfile
 
 ENDPOINT = "/run/marauder-radio.sock"
-OPERATIONS = {"monitor": 6, "ble-monitor": 1, "raw-hci": 7, "portal": 0}
+OPERATIONS = {"monitor": 6, "ble-monitor": 1, "raw-hci": 7, "portal": 0,
+              "lan-activity": 1}
 
 
 def handoff(interface):

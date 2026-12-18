@@ -42,11 +42,13 @@
 #include "karma.h"
 #include "recon_session.h"
 #include "app_update.h"
+#include "c5_firmware.h"
 #include "cluster_core.h"
 #include "cluster_crypto.h"
 #include "cluster_pn.h"
 #include "cluster_receipts.h"
 #include "lan_recon.h"
+#include "lan_tools.h"
 #include "evidence_files.h"
 #include "expansion_usb.h"
 
@@ -411,6 +413,26 @@ public:
         if (lan_offline_) return &lan_offline_interface_;
         return lan_interface_index_ < lan_interfaces_.size() ? &lan_interfaces_[lan_interface_index_] : nullptr;
     }
+    enum class LanToolsView { Activity, ActivityDetail, UdpSetup, UdpResults, UdpDetail };
+    void show_lan_activity_page();
+    void show_lan_udp_page();
+    void lan_tools_move(int direction);
+    void lan_tools_select();
+    void lan_tools_back();
+    void lan_tools_cycle_interface();
+    void lan_tools_toggle();
+    LanToolsView lan_tools_view() const { return lan_tools_view_; }
+    const platform::lan::Interface* lan_tools_interface() const {
+        return lan_tools_interface_index_ < lan_tools_interfaces_.size() ?
+            &lan_tools_interfaces_[lan_tools_interface_index_] : nullptr;
+    }
+    const auto& lan_activity_snapshot() const { return lan_activity_snapshot_; }
+    const auto& lan_tools_detail_event() const { return lan_tools_detail_event_; }
+    const auto& lan_udp_snapshot() const { return lan_udp_snapshot_; }
+    std::size_t lan_tools_cursor() const { return lan_tools_cursor_; }
+    unsigned lan_udp_services() const { return lan_udp_services_; }
+    const std::string& lan_tools_message() const { return lan_tools_message_; }
+    lv_subject_t* lan_tools_subject() { return lan_tools_generation_.native(); }
     enum class EvidenceView { Files, Drives, Details };
     void show_evidence_files_page(platform::evidence::Kind kind);
     void evidence_move(int direction);
@@ -688,6 +710,25 @@ public:
     void next_system_info_page();
     void toggle_system_info_details();
     void show_updates_page();
+    void show_c5_firmware_page();
+    void c5_check();
+    void c5_refresh();
+    void c5_download();
+    void c5_cycle_target();
+    void c5_cycle_port();
+    void c5_cycle_version();
+    void c5_toggle_mode();
+    void c5_enter();
+    void c5_cancel_confirm();
+    bool c5_busy() const { return c5_job_.valid(); }
+    bool c5_confirming() const { return c5_confirm_; }
+    const platform::c5firmware::Result& c5_result() const { return c5_result_; }
+    const std::string& c5_progress() const { return c5_progress_; }
+    const char* c5_target() const { return c5_lilygo_ ? "LilyGo T-Dongle C5" : "JCMK C5 Wardriver"; }
+    std::string c5_port() const;
+    std::string c5_version() const;
+    bool c5_full_install() const { return c5_full_; }
+    lv_subject_t* c5_subject() { return c5_generation_.native(); }
     void check_updates();
     void move_update_notes(int direction);
     bool update_busy() const { return update_job_.valid(); }
@@ -1202,6 +1243,12 @@ private:
     void start_credential_inspection();
     model::SystemInfoModel system_info_;
     platform::update::Result update_result_;
+    platform::c5firmware::Result c5_result_;
+    std::future<platform::c5firmware::Result> c5_job_;
+    reactive::IntSubject c5_generation_{0};
+    std::string c5_progress_;
+    std::size_t c5_version_cursor_{}, c5_port_cursor_{};
+    bool c5_lilygo_{}, c5_full_{}, c5_confirm_{};
     std::future<platform::update::Result> update_job_;
     reactive::IntSubject update_generation_{0};
     std::size_t update_note_offset_{};
@@ -1212,6 +1259,17 @@ private:
     bool adapter_details_expanded_{false};
     std::vector<platform::wireless::WifiNetwork> wifi_networks_;
     platform::lan::Session lan_session_;
+    platform::lantools::ActivitySession lan_activity_session_;
+    platform::lantools::UdpSession lan_udp_session_;
+    platform::lantools::ActivitySnapshot lan_activity_snapshot_;
+    platform::lantools::ActivityEvent lan_tools_detail_event_;
+    platform::lantools::UdpSnapshot lan_udp_snapshot_;
+    std::vector<platform::lan::Interface> lan_tools_interfaces_;
+    reactive::IntSubject lan_tools_generation_{0};
+    LanToolsView lan_tools_view_{LanToolsView::Activity};
+    std::size_t lan_tools_interface_index_{}, lan_tools_cursor_{};
+    unsigned lan_udp_services_{platform::lantools::AllUdpServices};
+    std::string lan_tools_message_;
     platform::lan::Snapshot lan_snapshot_;
     platform::lan::Interface lan_offline_interface_;
     bool lan_offline_{};

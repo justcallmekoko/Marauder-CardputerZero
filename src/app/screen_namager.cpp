@@ -13,6 +13,7 @@
 #include "activity_screen.h"
 #include "wifi_scan_screen.h"
 #include "lan_hosts_screen.h"
+#include "lan_tools_screen.h"
 #include "traffic_screen.h"
 #include "wifi_channel_screen.h"
 #include "pwnagotchi_screen.h"
@@ -31,6 +32,7 @@
 #include "bluetooth_capture_screen.h"
 #include "credential_import_screen.h"
 #include "updates_screen.h"
+#include "c5_firmware_screen.h"
 
 namespace app {
 namespace {
@@ -133,6 +135,11 @@ void ScreenManager::flush_requested_page() {
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;
+        case model::AppPage::C5Firmware:
+            load_screen(std::make_unique<screen::C5FirmwareScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
         case model::AppPage::Activity:
             load_screen(std::make_unique<screen::ActivityScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
@@ -170,6 +177,11 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::LanHosts:
             load_screen(std::make_unique<screen::LanHostsScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::LanTools:
+            load_screen(std::make_unique<screen::LanToolsScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;
