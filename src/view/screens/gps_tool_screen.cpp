@@ -189,8 +189,8 @@ void GpsToolScreen::build_content(lv_obj_t* content) {
     lv_label_set_long_mode(map_hint_, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(map_hint_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(map_hint_, colors.warning, 0);
-    map_meta_ = label(map_, 4, 91, 184, assets().load_standard_font(9));
-    map_credit_ = label(map_, 192, 93, 114, assets().load_standard_font(8));
+    map_meta_ = label(map_, 4, 91, 178, assets().load_standard_font(9));
+    map_credit_ = label(map_, 186, 93, 120, assets().load_standard_font(8));
     for (auto* item : {map_meta_, map_credit_}) {
         lv_obj_set_style_bg_color(item, colors.bar, 0);
         lv_obj_set_style_bg_opa(item, LV_OPA_COVER, 0);

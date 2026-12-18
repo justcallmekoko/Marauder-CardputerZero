@@ -83,6 +83,10 @@ int main() {
                 lv_font_glyph_release_draw_data(&before);
             }
         }
+        lv_point_t credit_size{};
+        lv_text_get_size(&credit_size, "© OSM contributors", assets.load_standard_font(8),
+                         0, 0, 1000, LV_TEXT_FLAG_NONE);
+        CHECK(credit_size.x <= 120);
     }
     lv_deinit();
 }
