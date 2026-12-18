@@ -10,6 +10,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 #if defined(__linux__) && !USE_DESKTOP
 #include <fcntl.h>
@@ -94,9 +95,10 @@ bool erase(const std::string& name, std::string& error) {
 }
 
 namespace {
-Result run_helper(const std::string& path, const std::string& service, Progress* progress) {
+Result run_helper(const std::string& path, const std::string& service, Progress* progress,
+                  std::chrono::seconds timeout = std::chrono::minutes(7)) {
 #if defined(__linux__) && !USE_DESKTOP
-    if (progress && progress->cancel) return {false, "Upload cancelled"};
+    if (progress && progress->cancel) return {false, path == "--stats" ? "Stats request cancelled" : "Upload cancelled"};
     int output[2];
     if (pipe2(output, O_CLOEXEC) != 0) return {false, "Network check unavailable"};
     const pid_t child = fork();
@@ -113,7 +115,7 @@ Result run_helper(const std::string& path, const std::string& service, Progress*
     if (child < 0) { close(output[0]); return {false, "Network check unavailable"}; }
     std::string message, pending;
     bool timed_out = false, cancelled = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(7);
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
     for (;;) {
         if (progress && progress->cancel) {
             cancelled = true;
@@ -170,8 +172,8 @@ Result run_helper(const std::string& path, const std::string& service, Progress*
         while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
     }
     while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) message.pop_back();
-    if (cancelled) return {false, "Upload cancelled"};
-    if (timed_out) return {false, "Upload timed out"};
+    if (cancelled) return {false, path == "--stats" ? "Stats request cancelled" : "Upload cancelled"};
+    if (timed_out) return {false, path == "--stats" ? "Stats request timed out" : "Upload timed out"};
     const bool okay = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     return {okay, message.empty() ? (okay ? "Completed" : "Request failed") : message.substr(0, 180)};
 #else
@@ -194,5 +196,19 @@ Result upload(const std::string& name, const std::string& service, Progress* pro
 Result check_credentials(const std::string& service) {
     if (service != "wigle" && service != "wdg") return {false, "Invalid service"};
     return run_helper("--check", service, nullptr);
+}
+
+AccountStats fetch_account_stats(const std::string& service, Progress* progress) {
+    if (service != "wigle" && service != "wdg") return {false, "Invalid service"};
+    const auto result = run_helper("--stats", service, progress, std::chrono::seconds(25));
+    if (!result.ok) return {false, result.message};
+    AccountStats stats;
+    std::istringstream stream(result.message);
+    std::string prefix, extra;
+    if (!(stream >> prefix >> stats.rank >> stats.month_rank >> stats.wifi >> stats.bluetooth >>
+          stats.total >> stats.extra1 >> stats.extra2) || prefix != "STATS" || (stream >> extra))
+        return {false, "Invalid account stats response"};
+    stats.ok = true;
+    return stats;
 }
 }

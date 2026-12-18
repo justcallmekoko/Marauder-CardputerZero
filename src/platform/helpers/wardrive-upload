@@ -134,6 +134,53 @@ def check_credentials(service, home):
         connection.close()
 
 
+def account_stats(service, home):
+    host, headers = credentials(service, home)
+    endpoint = "/api/v2/stats/user" if service == "wigle" else "/api/me"
+    connection = http.client.HTTPSConnection(host, timeout=15)
+    try:
+        connection.request("GET", endpoint, headers={**headers, "Accept": "application/json",
+                                                     "User-Agent": "Marauder-CardputerZero"})
+        response = connection.getresponse()
+        result = read_json(response)
+        if response.status in (401, 403):
+            raise ValueError(("WiGLE" if service == "wigle" else "WDGWars") + " credentials invalid")
+        if response.status != 200 or not confirmed(result.get("success" if service == "wigle" else "ok")):
+            raise ValueError("Stats unavailable (HTTP " + str(response.status) + ")")
+
+        def count(value):
+            text = str(value)
+            return min(int(text), 9223372036854775807) if text.isdecimal() else 0
+
+        def required_count(value, field):
+            if not str(value).isdecimal():
+                raise ValueError("Account stats missing " + field)
+            return count(value)
+
+        if service == "wigle":
+            stats = result.get("statistics")
+            if not isinstance(stats, dict):
+                raise ValueError("WiGLE returned no account statistics")
+            rank = count(stats.get("rank", result.get("rank")))
+            month_rank = count(stats.get("monthRank", result.get("monthRank")))
+            wifi = required_count(stats.get("discoveredWiFi"), "Wi-Fi")
+            bluetooth = required_count(stats.get("discoveredBt"), "Bluetooth")
+            cellular = count(stats.get("discoveredCell"))
+            locations = count(stats.get("totalWiFiLocations"))
+            gps_wifi = count(stats.get("discoveredWiFiGPS"))
+            values = (rank, month_rank, wifi, bluetooth, wifi + bluetooth + cellular,
+                      locations, gps_wifi)
+        else:
+            values = (count(result.get("your_rank")), 0,
+                      required_count(result.get("wifi"), "Wi-Fi"),
+                      required_count(result.get("ble"), "Bluetooth"),
+                      required_count(result.get("total"), "total"),
+                      count(result.get("aircraft")), count(result.get("mesh")))
+        print("STATS " + " ".join(str(value) for value in values))
+    finally:
+        connection.close()
+
+
 def poll_wdg(job_id, headers, phase=None):
     if not str(job_id).isdigit():
         raise ValueError("WDGWars returned an invalid job ID")
@@ -242,6 +289,9 @@ def main(argv):
     home = Path.home()
     if argv[1] == "--check":
         print(check_credentials(argv[2], home))
+        return
+    if argv[1] == "--stats":
+        account_stats(argv[2], home)
         return
     root = home / "Documents" / "Marauder" / "gps"
     source = Path(argv[1])

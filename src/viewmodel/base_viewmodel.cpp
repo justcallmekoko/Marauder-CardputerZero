@@ -308,6 +308,8 @@ BaseViewModel::~BaseViewModel() {
     if (map_job_.valid()) { map_progress_.cancel = true; map_job_.wait(); }
     wardrive_progress_.cancel = true;
     if (wardrive_upload_job_.valid()) wardrive_upload_job_.wait();
+    wardrive_stats_progress_->cancel = true;
+    if (wardrive_stats_job_.valid()) wardrive_stats_job_.wait();
     portal_import_cancel_ = true;
     if (portal_import_job_.valid()) portal_import_job_.wait();
     if (portal_mount_job_.valid()) portal_mount_job_.wait();
@@ -503,6 +505,10 @@ platform::MonitorCaptureResult BaseViewModel::acquire_monitor_capture() {
 bool BaseViewModel::is_dark_mode() const { return model_.dark_mode(); }
 model::AppPage BaseViewModel::current_page() const { return model_.current_page(); }
 void BaseViewModel::show_dashboard_page() {
+    if (model_.current_page() == model::AppPage::WardriveStats) {
+        wardrive_stats_progress_->cancel = true;
+        wardrive_stats_refresh_pending_ = false;
+    }
     if (model_.current_page() == model::AppPage::LanHosts) lan_session_.stop();
     if (model_.current_page() == model::AppPage::LanTools) {
         lan_activity_session_.stop();
@@ -5036,6 +5042,44 @@ void BaseViewModel::show_wardrive_files_page() {
     publish_navigation();
 }
 
+void BaseViewModel::show_wardrive_stats_page() {
+    stop_wifi_capture();
+    model_.set_current_page(model::AppPage::WardriveStats);
+    publish_navigation();
+    refresh_wardrive_stats();
+}
+
+void BaseViewModel::refresh_wardrive_stats() {
+    if (wardrive_stats_job_.valid()) {
+        wardrive_stats_refresh_pending_ = true;
+    } else {
+        try {
+            wardrive_stats_progress_->cancel = false;
+            auto progress = wardrive_stats_progress_;
+            wardrive_stats_job_ = std::async(std::launch::async, [progress] {
+                auto wigle = std::async(std::launch::async, [progress] {
+                    return platform::wardrive::fetch_account_stats("wigle", progress.get());
+                });
+                auto wdg = std::async(std::launch::async, [progress] {
+                    return platform::wardrive::fetch_account_stats("wdg", progress.get());
+                });
+                return std::make_pair(wigle.get(), wdg.get());
+            });
+        } catch (const std::system_error&) {
+            wigle_account_stats_ = {false, "Stats worker unavailable"};
+            wdg_account_stats_ = wigle_account_stats_;
+        }
+    }
+    wardrive_stats_generation_.set(wardrive_stats_generation_.value() + 1);
+}
+
+void BaseViewModel::cycle_wardrive_stats(int direction) {
+    if (direction) {
+        wardrive_stats_wdg_ = !wardrive_stats_wdg_;
+        wardrive_stats_generation_.set(wardrive_stats_generation_.value() + 1);
+    }
+}
+
 void BaseViewModel::refresh_wardrive_files() {
     wardrive_files_ = platform::wardrive::list_files();
     if (wardrive_cursor_ >= wardrive_files_.size())
@@ -5569,6 +5613,7 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case Action::OpenGpsInfo: show_gps_tool(GpsTool::Info); break;
         case Action::OpenWardrive: show_gps_tool(GpsTool::Wardrive); break;
+        case Action::OpenWardriveStats: show_wardrive_stats_page(); break;
         case Action::OpenGeofences: show_geofences_page(); break;
         case Action::OpenGpsTrack: show_gps_tool(GpsTool::Track); break;
         case model::MarauderMenuAction::OpenPineapple:
@@ -7450,6 +7495,25 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                    lv_tick_elaps(self->wardrive_progress_tick_) >= 250) {
             self->wardrive_progress_tick_ = lv_tick_get();
             self->wardrive_files_generation_.set(self->wardrive_files_generation_.value() + 1);
+        }
+        if (self->wardrive_stats_job_.valid() &&
+            self->wardrive_stats_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                auto result = self->wardrive_stats_job_.get();
+                self->wigle_account_stats_ = std::move(result.first);
+                self->wdg_account_stats_ = std::move(result.second);
+            } catch (const std::exception&) {
+                self->wigle_account_stats_ = {false, "Stats request failed"};
+                self->wdg_account_stats_ = self->wigle_account_stats_;
+            }
+            self->wardrive_stats_generation_.set(self->wardrive_stats_generation_.value() + 1);
+            if (self->wardrive_stats_refresh_pending_ &&
+                self->model_.current_page() == model::AppPage::WardriveStats) {
+                self->wardrive_stats_refresh_pending_ = false;
+                self->refresh_wardrive_stats();
+            } else {
+                self->wardrive_stats_refresh_pending_ = false;
+            }
         }
         if (self->pcap_devices_job_.valid() &&
             self->pcap_devices_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

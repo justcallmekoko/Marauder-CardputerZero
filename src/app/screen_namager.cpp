@@ -28,6 +28,7 @@
 #include "remote_id_screen.h"
 #include "map_packs_screen.h"
 #include "gps_tool_screen.h"
+#include "wardrive_stats_screen.h"
 #include "geofence_screen.h"
 #include "bluetooth_capture_screen.h"
 #include "credential_import_screen.h"
@@ -192,6 +193,11 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::GpsTool:
             load_screen(std::make_unique<screen::GpsToolScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::WardriveStats:
+            load_screen(std::make_unique<screen::WardriveStatsScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

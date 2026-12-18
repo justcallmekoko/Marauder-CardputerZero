@@ -184,14 +184,15 @@ int main() {
     // Location keeps live GPS and collection workflows.
     select_index(menu, 3);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 4 || std::string(menu.title()) != "Location") return 60;
+    if (menu.columns() != 1 || menu.item_count() != 5 || std::string(menu.title()) != "Location") return 60;
     const MarauderMenuAction location_actions[] = {
         MarauderMenuAction::OpenRemoteId,
         MarauderMenuAction::OpenWardrive,
+        MarauderMenuAction::OpenWardriveStats,
         MarauderMenuAction::OpenGpsTrack,
         MarauderMenuAction::OpenGpsInfo,
     };
-    for (std::size_t i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 5; ++i) {
         if (!select_index(menu, i) || menu.activate() != location_actions[i]) return 61 + static_cast<int>(i);
     }
     menu.back();

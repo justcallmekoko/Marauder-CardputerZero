@@ -200,6 +200,15 @@ public:
         return pcap_devices_job_.valid() || pcap_mount_job_.valid() || pcap_export_job_.valid();
     }
     void show_wardrive_files_page();
+    void show_wardrive_stats_page();
+    void refresh_wardrive_stats();
+    void cycle_wardrive_stats(int direction);
+    bool wardrive_stats_wdg() const { return wardrive_stats_wdg_; }
+    bool wardrive_stats_busy() const { return wardrive_stats_job_.valid(); }
+    const platform::wardrive::AccountStats& wardrive_account_stats() const {
+        return wardrive_stats_wdg_ ? wdg_account_stats_ : wigle_account_stats_;
+    }
+    lv_subject_t* wardrive_stats_subject() { return wardrive_stats_generation_.native(); }
     void refresh_wardrive_files();
     void move_wardrive_file(int direction);
     void toggle_wardrive_details();
@@ -1156,6 +1165,12 @@ private:
     uint32_t pcap_device_refresh_tick_{};
     bool pcap_export_result_visible_{};
     reactive::IntSubject wardrive_files_generation_{0};
+    reactive::IntSubject wardrive_stats_generation_{0};
+    platform::wardrive::AccountStats wigle_account_stats_, wdg_account_stats_;
+    std::future<std::pair<platform::wardrive::AccountStats, platform::wardrive::AccountStats>> wardrive_stats_job_;
+    std::shared_ptr<platform::wardrive::Progress> wardrive_stats_progress_{
+        std::make_shared<platform::wardrive::Progress>()};
+    bool wardrive_stats_wdg_{}, wardrive_stats_refresh_pending_{};
     std::vector<platform::wardrive::FileInfo> wardrive_files_;
     std::size_t wardrive_cursor_{};
     bool wardrive_details_{};

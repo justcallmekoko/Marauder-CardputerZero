@@ -99,6 +99,7 @@ const std::vector<Item>& items_for(Id menu) {
     static const std::vector<Item> location = {
         {"Remote ID", Color::Magenta, Action::OpenRemoteId, Id::Main, false, true},
         {"Wardrive", Color::Green, Action::OpenWardrive, Id::Main, false, true},
+        {"Wardrive Stats", Color::Cyan, Action::OpenWardriveStats, Id::Main, false, true},
         {"GPS Track", Color::Orange, Action::OpenGpsTrack, Id::Main, false, true},
         {"GPS Status", Color::Red, Action::OpenGpsInfo, Id::Main, false, true},
     };

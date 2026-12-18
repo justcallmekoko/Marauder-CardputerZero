@@ -7,6 +7,7 @@
 #include "asset_manager.h"
 #include "bindings.h"
 #include "theme.h"
+#include "ui_const.h"
 
 #include <string>
 
@@ -26,7 +27,7 @@ lv_color_t accent(model::MarauderMenuColor color) {
     }
 }
 constexpr const char* root_marks[] = {
-    LV_SYMBOL_WIFI, LV_SYMBOL_BLUETOOTH, LV_SYMBOL_DRIVE,
+    LV_SYMBOL_WIFI, LV_SYMBOL_BLUETOOTH, view::ICON_ETHERNET,
     LV_SYMBOL_GPS, LV_SYMBOL_SETTINGS
 };
 }
@@ -140,6 +141,8 @@ void DashboardScreen::render_menu() {
         lv_obj_set_style_border_color(tile, focused ? ink : colors.border, 0);
         lv_label_set_text(marks_[slot], root ? root_marks[i] :
                           !item.available ? LV_SYMBOL_MINUS : item.opens_submenu ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_RIGHT);
+        const auto* ethernet_font = root && i == 2 ? assets().load_font("Phosphor-Fill.ttf", 16) : nullptr;
+        lv_obj_set_style_text_font(marks_[slot], ethernet_font ? ethernet_font : &lv_font_montserrat_14, 0);
         lv_obj_set_style_text_color(marks_[slot], item.available ? ink : colors.text_disabled, 0);
         std::string label(item.label);
         if (!list && item.action == model::MarauderMenuAction::CycleBatteryDisplay)
@@ -148,7 +151,7 @@ void DashboardScreen::render_menu() {
         if (!value.empty()) {
             lv_label_set_text(marks_[slot], value.c_str());
             lv_obj_set_style_text_font(marks_[slot], &lv_font_montserrat_10, 0);
-        } else {
+        } else if (!ethernet_font) {
             lv_obj_set_style_text_font(marks_[slot], &lv_font_montserrat_14, 0);
         }
         if (!item.available) label += "  (soon)";
