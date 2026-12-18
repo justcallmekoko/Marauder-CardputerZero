@@ -71,6 +71,8 @@ class C5FlasherSafetyTest(unittest.TestCase):
             calls = []
             def fake_tool(port, *args):
                 calls.append(args[0])
+                if args[0] == "flash_id":
+                    return "Detected flash size: 4MB"
                 if args[0] == "read_flash":
                     Path(args[-1]).write_bytes(b"wrong partition")
             with mock.patch.object(tool, "tool", side_effect=fake_tool):
@@ -94,6 +96,8 @@ class C5FlasherSafetyTest(unittest.TestCase):
                        manifest["targets"][0]["flash"]["factory"]["segments"]}
             def fake_tool(port, *args):
                 calls.append(args)
+                if args[0] == "flash_id":
+                    return "Detected flash size: 4MB"
                 if args[0] == "read_flash":
                     Path(args[-1]).write_bytes(files[offsets[args[1]]])
             with mock.patch.object(tool, "tool", side_effect=fake_tool):
@@ -103,6 +107,22 @@ class C5FlasherSafetyTest(unittest.TestCase):
             self.assertIn("application.bin", str(writes[0]))
             self.assertIn("ota-data.bin", str(writes[1]))
             self.assertFalse(any(call[0] == "erase_flash" for call in calls))
+
+    def test_full_install_refuses_small_flash_before_erase(self):
+        manifest, files = fixture()
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(tool, "ROOT", Path(temp)), \
+                mock.patch.object(tool, "PROGRESS", Path(temp) / "progress.txt"), \
+                mock.patch.object(tool, "list_ports", return_value=["/dev/ttyUSB0"]), \
+                mock.patch.dict(sys.modules, {"esptool": mock.Mock()}):
+            directory = tool.cache_dir("v2.5.3", "jcmk-c5-wardriver")
+            directory.mkdir(parents=True)
+            (directory / "firmware-manifest.json").write_text(json.dumps(manifest))
+            for name, content in files.items():
+                (directory / (name + ".bin")).write_bytes(content)
+            with mock.patch.object(tool, "tool", return_value="Detected flash size: 2MB") as called:
+                with self.assertRaisesRegex(ValueError, "smaller"):
+                    tool.flash("v2.5.3", "jcmk-c5-wardriver", "/dev/ttyUSB0", "full")
+            self.assertEqual([call.args[1] for call in called.call_args_list], ["flash_id"])
 
 
 if __name__ == "__main__":

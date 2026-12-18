@@ -260,7 +260,13 @@ def flash(tag, target, port, mode):
     except ImportError as error:
         raise ValueError("Install the esptool package first") from error
     progress(2, "Connecting to ESP32-C5")
-    tool(port, "flash_id")  # Explicit chip argument rejects another ESP family.
+    identity = tool(port, "flash_id")  # Explicit chip argument rejects another ESP family.
+    capacity = re.search(r"Detected flash size:\s*(\d+)([KM]B)", identity)
+    if not capacity:
+        raise ValueError("Could not verify C5 flash capacity")
+    flash_bytes = int(capacity.group(1)) * (1048576 if capacity.group(2) == "MB" else 1024)
+    if flash_bytes < spec["sizeBytes"]:
+        raise ValueError("C5 flash is smaller than the selected firmware layout")
     progress(10, "ESP32-C5 verified")
     by_role = {s["role"]: s for s in segments}
     if mode == "app":
