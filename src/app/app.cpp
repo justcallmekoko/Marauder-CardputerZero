@@ -332,6 +332,13 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::C5Firmware) {
+                if (view_model_.c5_busy()) return true;
+                if (view_model_.c5_confirming()) {
+                    view_model_.c5_cancel_confirm();
+                    return true;
+                }
+            }
             if (view_model_.current_page() == model::AppPage::LanHosts) {
                 view_model_.lan_back();
                 return true;

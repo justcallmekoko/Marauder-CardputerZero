@@ -64,12 +64,16 @@ void C5FirmwareScreen::render() {
         lv_bar_set_value(bar_, percent, LV_ANIM_OFF);
         lv_obj_remove_flag(bar_, LV_OBJ_FLAG_HIDDEN);
         const auto separator = progress.find(' ');
-        const std::string status = result.message + "  " +
+        const std::string status =
             (separator == std::string::npos ? progress + "%" :
              progress.substr(0, separator) + "% " + progress.substr(separator + 1));
+        lv_label_set_long_mode(status_, LV_LABEL_LONG_CLIP);
+        lv_obj_set_height(status_, 12);
         lv_label_set_text(status_, status.c_str());
     } else {
         lv_obj_add_flag(bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_long_mode(status_, LV_LABEL_LONG_WRAP);
+        lv_obj_set_height(status_, 23);
         lv_label_set_text(status_, result.message.c_str());
     }
     lv_obj_set_style_text_color(status_, result.state == "error" ? colors.error : colors.text, 0);

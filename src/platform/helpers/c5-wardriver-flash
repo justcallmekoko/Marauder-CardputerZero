@@ -274,6 +274,7 @@ def tool(port, *args, before="default_reset"):
 
 
 def flash(tag, target, port, mode):
+    progress(0, "Preparing C5 flash")
     if port not in list_ports() or Path(port).is_symlink():
         raise ValueError("Select an attached serial port")
     if mode not in ("full", "app"):
