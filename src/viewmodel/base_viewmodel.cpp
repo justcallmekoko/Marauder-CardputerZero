@@ -965,6 +965,15 @@ void BaseViewModel::c5_check() {
     c5_job_ = std::async(std::launch::async, [target] { return platform::c5firmware::run("check", target); });
     c5_generation_.set(c5_generation_.value() + 1);
 }
+void BaseViewModel::c5_refresh() {
+    if (c5_job_.valid()) return;
+    c5_confirm_ = false;
+    c5_progress_.clear();
+    c5_result_.message = "Refreshing saved releases and USB ports...";
+    const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
+    c5_job_ = std::async(std::launch::async, [target] { return platform::c5firmware::run("status", target); });
+    c5_generation_.set(c5_generation_.value() + 1);
+}
 void BaseViewModel::c5_download() {
     if (c5_job_.valid()) return;
     c5_confirm_ = false;

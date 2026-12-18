@@ -75,6 +75,6 @@ void C5FirmwareScreen::render() {
     lv_obj_set_style_text_color(warning_, vm.c5_confirming() ? colors.error : colors.text_disabled, 0);
     set_key_guide(vm.c5_busy() ? "Working... keep C5 connected" :
         vm.c5_confirming() ? "Enter Flash  Esc Cancel" :
-        "T Board V File S USB M Mode D Save C Check Enter Flash");
+        "T Board V Ver S USB M Mode D Get C Check R Scan Ent Flash");
 }
 }

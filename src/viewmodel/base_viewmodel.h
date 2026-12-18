@@ -691,6 +691,7 @@ public:
     void show_updates_page();
     void show_c5_firmware_page();
     void c5_check();
+    void c5_refresh();
     void c5_download();
     void c5_cycle_target();
     void c5_cycle_port();

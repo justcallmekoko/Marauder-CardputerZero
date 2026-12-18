@@ -5,6 +5,7 @@ Open **Device → C5 Wardriver Flash**. Connect the ESP32-C5 board to a Cardpute
 Press **T** to select **JCMK C5 Wardriver** or **LilyGo T-Dongle C5**. These boards share an ESP32-C5 chip, so Marauder cannot identify which board is attached from the chip alone. The board selection must match the hardware.
 
 Press **C** to check the latest stable release online. Press **D** to download its manifest and all four images for the selected board. Marauder checks each file's length and SHA-256 against the release manifest before making it available for offline use. Saved firmware lives in `~/.local/share/marauder/c5-wardriver/<version>/<target>/`. Once saved, the release and its flash plan can be used without internet access. Press **V** to cycle saved versions, and **S** to choose a USB serial port.
+Press **R** to refresh the saved-release and USB-port lists after connecting a board.
 
 Press **M** to choose an install mode:
 

@@ -556,6 +556,7 @@ private:
             else if (key == 'm' || key == 'M') view_model_.c5_toggle_mode();
             else if (key == 'd' || key == 'D') view_model_.c5_download();
             else if (key == 'c' || key == 'C') view_model_.c5_check();
+            else if (key == 'r' || key == 'R') view_model_.c5_refresh();
             else if (key == LV_KEY_ENTER) view_model_.c5_enter();
             else if (action == NavigationAction::Back) return false;
             return true;
