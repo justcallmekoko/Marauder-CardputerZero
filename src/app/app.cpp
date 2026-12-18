@@ -566,6 +566,18 @@ private:
             if (action == NavigationAction::Next) { view_model_.move_update_notes(1); return true; }
             if (key == 'd' || key == 'D') { view_model_.check_updates(); return true; }
         }
+        if (view_model_.current_page() == model::AppPage::WardriveStats) {
+            if (action == NavigationAction::Back ||
+                (action == NavigationAction::Primary && key != LV_KEY_ENTER)) {
+                view_model_.cycle_wardrive_stats(1);
+                return true;
+            }
+            if (key == 'r' || key == 'R' || key == 'd' || key == 'D') {
+                view_model_.refresh_wardrive_stats();
+                return true;
+            }
+            return true;
+        }
         if (view_model_.current_page() == model::AppPage::C5Firmware) {
             if (view_model_.c5_busy()) return true;
             if (long_pressed) return true;

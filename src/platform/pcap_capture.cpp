@@ -213,9 +213,11 @@ HandshakeObservation inspect_handshake_packet(const uint8_t* data, std::size_t l
     const bool secure = info & 0x0200, encrypted = info & 0x1000;
     unsigned message{};
     if (!from_client && ack && !mic && !install && !secure && !encrypted) message = 1;
-    else if (from_client && !ack && mic && !install && !secure && !encrypted) message = 2;
+    else if (from_client && !ack && mic && !install && !secure && !encrypted &&
+             (version != 1 || key_data_length != 0)) message = 2;
     else if (!from_client && ack && mic && install && secure) message = 3;
-    else if (from_client && !ack && mic && !install && secure && !encrypted && key_data_length == 0) message = 4;
+    else if (from_client && !ack && mic && !install && !encrypted && key_data_length == 0 &&
+             (secure || version == 1)) message = 4;
     else return result;
     if ((message == 1 || message == 2 || message == 3) && !nonzero(key + 17, 32)) return result;
     bool pmkid = false;
@@ -395,10 +397,15 @@ bool Writer::open(const std::filesystem::path& path) {
 
 bool Writer::append(const uint8_t* data, std::size_t length, std::uint64_t timestamp_us) {
     if (fd_ < 0 || !data || length == 0 || length > 65535) return false;
-    return put32(fd_, static_cast<std::uint32_t>(timestamp_us / 1000000)) &&
-           put32(fd_, static_cast<std::uint32_t>(timestamp_us % 1000000)) &&
-           put32(fd_, static_cast<std::uint32_t>(length)) &&
-           put32(fd_, static_cast<std::uint32_t>(length)) && write_all(fd_, data, length);
+    std::array<uint8_t, 16> header{};
+    const auto put = [&](unsigned offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) header[offset + i] = static_cast<uint8_t>(value >> (8 * i));
+    };
+    put(0, static_cast<std::uint32_t>(timestamp_us / 1000000));
+    put(4, static_cast<std::uint32_t>(timestamp_us % 1000000));
+    put(8, static_cast<std::uint32_t>(length));
+    put(12, static_cast<std::uint32_t>(length));
+    return write_all(fd_, header.data(), header.size()) && write_all(fd_, data, length);
 }
 
 bool Writer::close() {
@@ -406,7 +413,13 @@ bool Writer::close() {
     const auto fd = fd_; fd_ = -1;
     return ::close(fd) == 0;
 }
-bool Writer::flush() { return fd_ >= 0; }
+bool Writer::flush() {
+#if defined(__linux__)
+    return fd_ >= 0 && ::fsync(fd_) == 0;
+#else
+    return false;
+#endif
+}
 Writer::~Writer() { (void)close(); }
 Writer::Writer(Writer&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
 Writer& Writer::operator=(Writer&& other) noexcept {
@@ -528,7 +541,7 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                 std::lock_guard<std::mutex> lock(data_mutex_);
                 error_ = message;
             };
-            unsigned check = 0;
+            unsigned check = 0, sync_check = 0;
             const auto forced = [](const char* phase) {
                 const auto* value = std::getenv("MARAUDER_TEST_PCAP_FAILURE");
                 return value && std::string(value) == phase;
@@ -572,9 +585,12 @@ std::string Capture::start(int socket, unsigned reserve_mib, Filter filter) {
                         }
                     }
                 }
+                if (++sync_check >= 1024) {
+                    sync_check = 0;
+                    if (!writer.flush()) { fail("PCAP write failed"); break; }
+                }
                 if (++check >= 64) {
                     check = 0;
-                    if (!writer.flush()) { fail("PCAP write failed"); break; }
                     std::error_code space_error;
                     const auto available = std::filesystem::space(root, space_error).available;
                     if (space_error || available < (static_cast<std::uint64_t>(reserve_mib) + 4) * 1048576ULL)

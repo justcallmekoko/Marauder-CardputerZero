@@ -75,6 +75,7 @@ void BaseScreen::init() {
 
     key_guide_ = lv_label_create(root_);
     lv_obj_set_size(key_guide_, LV_PCT(100), view::kGuideHeight);
+    lv_label_set_long_mode(key_guide_, LV_LABEL_LONG_CLIP);
     lv_obj_align(key_guide_, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_text_align(key_guide_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_top(key_guide_, 3, 0);

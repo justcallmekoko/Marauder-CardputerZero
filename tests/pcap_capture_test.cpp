@@ -131,6 +131,14 @@ int main() {
         coherent.observe(observation);
     }
     if (seen != 0x0f || !coherent.complete()) return 8;
+    // WPA1/TKIP message 4 has no Secure bit; its empty Key Data separates it
+    // from message 2. WPA2 without Secure must still be rejected as message 4.
+    auto wpa1_m4 = key_frame(0x0109, false, 6);
+    wpa1_m4[13 + 24 + 8 + 4] = 254;
+    const auto wpa1_observation = platform::pcap::inspect_handshake_packet(
+        wpa1_m4.data(), wpa1_m4.size(), handshake_filter);
+    if (wpa1_observation.kind != platform::pcap::HandshakePacket::Eapol ||
+        wpa1_observation.evidence.message != 4) return 8;
     const auto valid_m2 = key_frame(0x010A, false, 5);
     const auto with_radiotap_flags = [](const std::vector<uint8_t>& original, uint8_t flags,
                                          bool append_fcs) {

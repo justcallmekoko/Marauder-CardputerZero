@@ -1,11 +1,39 @@
 import csv
+import io
 import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import runpy
 import tempfile
 from unittest import mock
 
 module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src/platform/helpers/wardrive-upload"))
+
+
+def test_wigle_discoveries_are_not_total_seen():
+    class Response:
+        status = 200
+        def read(self, _):
+            return (b'{"success":true,"statistics":{"rank":9,"monthRank":4,'
+                    b'"discoveredWiFi":1000,"discoveredBt":2000,'
+                    b'"discoveredWiFiGPS":100,"discoveredBtGPS":200,'
+                    b'"discoveredCellGPS":3,"totalWiFiLocations":5000,'
+                    b'"eventMonthCount":12}}')
+
+    class Connection:
+        def __init__(self, host, timeout): pass
+        def request(self, method, endpoint, headers):
+            assert endpoint == "/api/v2/stats/user"
+        def getresponse(self): return Response()
+        def close(self): pass
+
+    output = io.StringIO()
+    with mock.patch.object(module["http"].client, "HTTPSConnection", Connection), \
+         mock.patch.dict(module["account_stats"].__globals__,
+                         {"credentials": lambda service, home: ("api.wigle.net", {})}), \
+         redirect_stdout(output):
+        module["account_stats"]("wigle", Path("/tmp"))
+    assert output.getvalue().strip() == "STATS 9 4 100 200 303 5000 12"
 
 
 def test_conversion():
@@ -42,6 +70,28 @@ def test_conversion():
             file.readline()
             row = next(csv.DictReader(file))
         assert row["SSID"] == "Old" and row["Frequency"] == "2462"
+
+        malformed = root / "malformed.csv"
+        malformed.write_bytes(
+            b"utc,bssid,ssid,channel,rssi_dbm,security,latitude,longitude\n"
+            b"2026-11-27T12:00:00Z,AA:BB:CC:DD:EE:FF,Bad\xffName,11,-60,WPA2,40.5,-73.5\n")
+        assert module["convert"](malformed, target) == 1
+        with target.open(newline="", encoding="utf-8") as file:
+            file.readline()
+            assert next(csv.DictReader(file))["SSID"] == "Bad\ufffdName"
+
+        protected = root / "protected.csv"
+        protected.write_text(
+            "utc,radio,address,name,channel,rssi_dbm,security,address_type,latitude,longitude,frequency_mhz,name_escaped\n"
+            "2026-11-27T12:00:00Z,WiFi,AA:BB:CC:DD:EE:FF,'-Guest,6,-55,WPA2,,40.5,-73.5,2437,1\n"
+            "2026-11-27T12:00:01Z,WiFi,AA:BB:CC:DD:EE:01,'-Literal,6,-56,WPA2,,40.5,-73.5,2437,0\n"
+            "2026-11-27T12:00:02Z,WiFi,AA:BB:CC:DD:EE:02,  '=Guest,6,-57,WPA2,,40.5,-73.5,2437,1\n")
+        assert module["convert"](protected, target) == 3
+        with target.open(newline="", encoding="utf-8") as file:
+            file.readline()
+            rows = list(csv.DictReader(file))
+        assert rows[0]["SSID"] == "-Guest" and rows[1]["SSID"] == "'-Literal"
+        assert rows[2]["SSID"] == "  =Guest"
 
 
 def test_server_status():

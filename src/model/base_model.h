@@ -28,6 +28,7 @@ enum class AppPage {
     Traffic,
     PcapFiles,
     WardriveFiles,
+    WardriveStats,
     PortalFiles,
     RemoteId,
     GpsTool,

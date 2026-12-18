@@ -66,6 +66,7 @@ enum class MarauderMenuAction {
     OpenRemoteId,
     OpenGpsInfo,
     OpenWardrive,
+    OpenWardriveStats,
     OpenGeofences,
     OpenGpsTrack,
     OpenPineapple,

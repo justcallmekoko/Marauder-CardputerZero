@@ -28,7 +28,9 @@ def app_version():
 
 def convert(source, target):
     count = 0
-    with source.open(newline="", encoding="utf-8") as src, target.open("w", newline="", encoding="utf-8") as dst:
+    # Older logs may contain raw, non-UTF-8 SSID bytes. A single such name
+    # must not abort conversion of the rest of the GPS-tagged observations.
+    with source.open(newline="", encoding="utf-8", errors="replace") as src, target.open("w", newline="", encoding="utf-8") as dst:
         reader = csv.DictReader(src)
         shared = {"utc", "channel", "rssi_dbm", "security", "latitude", "longitude"}
         modern = reader.fieldnames and shared.union({"radio", "address", "name"}).issubset(reader.fieldnames)
@@ -45,6 +47,10 @@ def convert(source, target):
                 continue
             address = row["address"] if modern else row["bssid"]
             name = row["name"] if modern else row["ssid"]
+            if modern and row.get("name_escaped") == "1" and name:
+                position = len(name) - len(name.lstrip(" "))
+                if name[position:position + 1] == "'":
+                    name = name[:position] + name[position + 1:]
             if not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", address or ""):
                 continue
             latitude, longitude = row["latitude"], row["longitude"]
@@ -79,14 +85,20 @@ def convert(source, target):
 def credentials(service, home):
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "marauder-cardputerzero"
     if service == "wigle":
-        name = (config / "wigle-api-name").read_text().strip()
-        token = (config / "wigle-api-token").read_text().strip()
+        try:
+            name = (config / "wigle-api-name").read_text().strip()
+            token = (config / "wigle-api-token").read_text().strip()
+        except FileNotFoundError as error:
+            raise ValueError("Set WiGLE credentials first") from error
         if not name or not token:
             raise ValueError("Set WiGLE credentials first")
         auth = base64.b64encode((name + ":" + token).encode()).decode()
         return "api.wigle.net", {"Authorization": "Basic " + auth}
     else:
-        key = (config / "wdgwars-api-key").read_text().strip()
+        try:
+            key = (config / "wdgwars-api-key").read_text().strip()
+        except FileNotFoundError as error:
+            raise ValueError("Set WDGWars API key first") from error
         if not key:
             raise ValueError("Set WDGWars API key first")
         return "wdgwars.pl", {"X-API-Key": key}
@@ -118,6 +130,58 @@ def check_credentials(service, home):
         if response.status != 200 or not confirmed(result.get("success" if service == "wigle" else "ok")):
             raise ValueError("Credential check not confirmed (HTTP " + str(response.status) + ")")
         return ("WiGLE" if service == "wigle" else "WDGWars") + " credentials valid"
+    finally:
+        connection.close()
+
+
+def account_stats(service, home):
+    host, headers = credentials(service, home)
+    endpoint = "/api/v2/stats/user" if service == "wigle" else "/api/me"
+    connection = http.client.HTTPSConnection(host, timeout=15)
+    try:
+        connection.request("GET", endpoint, headers={**headers, "Accept": "application/json",
+                                                     "User-Agent": "Marauder-CardputerZero"})
+        response = connection.getresponse()
+        result = read_json(response)
+        if response.status in (401, 403):
+            raise ValueError(("WiGLE" if service == "wigle" else "WDGWars") + " credentials invalid")
+        if response.status != 200 or not confirmed(result.get("success" if service == "wigle" else "ok")):
+            raise ValueError("Stats unavailable (HTTP " + str(response.status) + ")")
+
+        def count(value):
+            text = str(value)
+            return min(int(text), 9223372036854775807) if text.isdecimal() else 0
+
+        def required_count(value, field):
+            if not str(value).isdecimal():
+                raise ValueError("Account stats missing " + field)
+            return count(value)
+
+        if service == "wigle":
+            stats = result.get("statistics")
+            if not isinstance(stats, dict):
+                raise ValueError("WiGLE returned no account statistics")
+            rank = count(stats.get("rank", result.get("rank")))
+            month_rank = count(stats.get("monthRank", result.get("monthRank")))
+            # WiGLE labels these GPS fields "Discovered (New to WiGLE)".
+            # The non-GPS fields are its separate "Total Seen" counts.
+            wifi = required_count(stats.get("discoveredWiFiGPS"), "Wi-Fi discoveries")
+            bluetooth = required_count(stats.get("discoveredBtGPS"), "Bluetooth discoveries")
+            cellular = count(stats.get("discoveredCellGPS"))
+            locations = count(stats.get("totalWiFiLocations"))
+            this_month = count(stats.get("eventMonthCount"))
+            values = (rank, month_rank, wifi, bluetooth, wifi + bluetooth + cellular,
+                      locations, this_month)
+        else:
+            rank = result.get("your_rank")
+            if isinstance(rank, dict):
+                rank = rank.get("all_time")
+            values = (count(rank), 0,
+                      required_count(result.get("wifi"), "Wi-Fi"),
+                      required_count(result.get("ble"), "Bluetooth"),
+                      required_count(result.get("total"), "total"),
+                      count(result.get("aircraft")), count(result.get("mesh")))
+        print("STATS " + " ".join(str(value) for value in values))
     finally:
         connection.close()
 
@@ -230,6 +294,9 @@ def main(argv):
     home = Path.home()
     if argv[1] == "--check":
         print(check_credentials(argv[2], home))
+        return
+    if argv[1] == "--stats":
+        account_stats(argv[2], home)
         return
     root = home / "Documents" / "Marauder" / "gps"
     source = Path(argv[1])

@@ -1,5 +1,6 @@
 #include "../src/platform/cluster_protocol.h"
 #include <cassert>
+#include <array>
 #include <cstring>
 
 int main() {
@@ -49,5 +50,14 @@ int main() {
     assert(parse_legacy(ack.data(), ack.size(), parsed));
     assert(parsed.text == "W6,5975");
     assert(frequency_mhz(Kind::Wifi6, 5) == 5975);
-    assert(scan_channels().front() == 1 && scan_channels().back() == 177);
+    // Match C5 Wardriver src/WiFiOps.cpp scan_channels exactly. In particular,
+    // do not add 104/108 on the Cardputer alone: that would split assignments
+    // differently from a genuine C5 core.
+    constexpr std::array<uint8_t, 40> c5_channels{{
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        36, 40, 44, 48, 52, 56, 60, 64,
+        100, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+        149, 153, 157, 161, 165, 169, 173, 177
+    }};
+    assert(scan_channels() == c5_channels);
 }

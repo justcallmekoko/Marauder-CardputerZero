@@ -10,8 +10,12 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 #if defined(__linux__) && !USE_DESKTOP
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -91,10 +95,12 @@ bool erase(const std::string& name, std::string& error) {
 }
 
 namespace {
-Result run_helper(const std::string& path, const std::string& service, Progress* progress) {
+Result run_helper(const std::string& path, const std::string& service, Progress* progress,
+                  std::chrono::seconds timeout = std::chrono::minutes(7)) {
 #if defined(__linux__) && !USE_DESKTOP
+    if (progress && progress->cancel) return {false, path == "--stats" ? "Stats request cancelled" : "Upload cancelled"};
     int output[2];
-    if (pipe(output) != 0) return {false, "Network check unavailable"};
+    if (pipe2(output, O_CLOEXEC) != 0) return {false, "Network check unavailable"};
     const pid_t child = fork();
     if (child == 0) {
         close(output[0]);
@@ -107,27 +113,67 @@ Result run_helper(const std::string& path, const std::string& service, Progress*
     }
     close(output[1]);
     if (child < 0) { close(output[0]); return {false, "Network check unavailable"}; }
-    std::string message;
-    FILE* stream = fdopen(output[0], "r");
-    if (stream) {
-        char line[512];
-        while (std::fgets(line, sizeof(line), stream)) {
+    std::string message, pending;
+    bool timed_out = false, cancelled = false;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (;;) {
+        if (progress && progress->cancel) {
+            cancelled = true;
+            kill(child, SIGTERM);
+            break;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            timed_out = true;
+            kill(child, SIGTERM);
+            break;
+        }
+        pollfd ready{output[0], POLLIN, 0};
+        const auto available = poll(&ready, 1, 1000);
+        if (available < 0) { if (errno == EINTR) continue; break; }
+        if (!available) continue;
+        char buffer[512];
+        const auto bytes = read(output[0], buffer, sizeof(buffer));
+        if (bytes <= 0) break;
+        pending.append(buffer, static_cast<std::size_t>(bytes));
+        for (;;) {
+            const auto end = pending.find('\n');
+            if (end == std::string::npos) break;
+            const auto line = pending.substr(0, end);
+            pending.erase(0, end + 1);
             unsigned long long sent{}, total{};
             int phase{};
-            if (progress && std::sscanf(line, "PROGRESS %llu %llu", &sent, &total) == 2) {
+            if (progress && std::sscanf(line.c_str(), "PROGRESS %llu %llu", &sent, &total) == 2) {
                 progress->sent = sent;
                 progress->total = total;
-            } else if (progress && std::sscanf(line, "PHASE %d", &phase) == 1 && phase >= 0 && phase <= 3) {
+            } else if (progress && std::sscanf(line.c_str(), "PHASE %d", &phase) == 1 && phase >= 0 && phase <= 3) {
                 progress->phase_started_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
                 progress->phase = phase;
-            } else if (std::strncmp(line, "PROGRESS ", 9) != 0 && std::strncmp(line, "PHASE ", 6) != 0) message = line;
+            } else if (line.rfind("PROGRESS ", 0) != 0 && line.rfind("PHASE ", 0) != 0)
+                message = line.substr(0, 512);
         }
-        fclose(stream);
-    } else close(output[0]);
+        if (pending.size() > 4096) pending.clear();
+    }
+    close(output[0]);
     int status{};
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    if (timed_out || cancelled) {
+        bool reaped = false;
+        for (unsigned retry = 0; retry < 20; ++retry) {
+            const auto result = waitpid(child, &status, WNOHANG);
+            if (result == child || (result < 0 && errno == ECHILD)) { reaped = true; break; }
+            if (result < 0 && errno != EINTR) break;
+            (void)poll(nullptr, 0, 100);
+        }
+        if (!reaped) {
+            kill(child, SIGKILL);
+            while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+        }
+    } else {
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    }
     while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) message.pop_back();
+    if (cancelled) return {false, path == "--stats" ? "Stats request cancelled" : "Upload cancelled"};
+    if (timed_out) return {false, path == "--stats" ? "Stats request timed out" : "Upload timed out"};
     const bool okay = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     return {okay, message.empty() ? (okay ? "Completed" : "Request failed") : message.substr(0, 180)};
 #else
@@ -150,5 +196,19 @@ Result upload(const std::string& name, const std::string& service, Progress* pro
 Result check_credentials(const std::string& service) {
     if (service != "wigle" && service != "wdg") return {false, "Invalid service"};
     return run_helper("--check", service, nullptr);
+}
+
+AccountStats fetch_account_stats(const std::string& service, Progress* progress) {
+    if (service != "wigle" && service != "wdg") return {false, "Invalid service"};
+    const auto result = run_helper("--stats", service, progress, std::chrono::seconds(25));
+    if (!result.ok) return {false, result.message};
+    AccountStats stats;
+    std::istringstream stream(result.message);
+    std::string prefix, extra;
+    if (!(stream >> prefix >> stats.rank >> stats.month_rank >> stats.wifi >> stats.bluetooth >>
+          stats.total >> stats.extra1 >> stats.extra2) || prefix != "STATS" || (stream >> extra))
+        return {false, "Invalid account stats response"};
+    stats.ok = true;
+    return stats;
 }
 }

@@ -129,7 +129,9 @@ std::string smb_dialect(int fd) {
     std::array<unsigned char, 160> response{};
     const auto size = recv(fd, response.data(), response.size(), MSG_WAITALL);
     if (size < 74 || response[4] != 0xfe || response[5] != 'S' ||
-        response[6] != 'M' || response[7] != 'B' || response[16] != 0) return {};
+        response[6] != 'M' || response[7] != 'B' ||
+        response[12] != 0 || response[13] != 0 ||
+        response[14] != 0 || response[15] != 0 || response[16] != 0) return {};
     const auto dialect = static_cast<unsigned>(response[72]) |
                          (static_cast<unsigned>(response[73]) << 8);
     switch (dialect) {
@@ -227,6 +229,7 @@ ServiceInspection inspect_connected_service(int fd, const std::string& ip, unsig
     }
     if (port == 80 || port == 8080) {
         const auto request = std::string("GET / HTTP/1.0\r\nHost: ") + ip +
+            (port == 80 ? "" : ":" + std::to_string(port)) +
             "\r\nConnection: close\r\n\r\n";
         (void)send(fd, request.data(), request.size(), MSG_NOSIGNAL);
         return inspect_http_text(receive_text(fd));
@@ -251,6 +254,7 @@ ServiceInspection inspect_connected_service(int fd, const std::string& ip, unsig
             if (!expiry.empty()) result.lines.push_back("Expires: " + expiry);
         }
         const auto request = std::string("GET / HTTP/1.0\r\nHost: ") + ip +
+            (port == 443 ? "" : ":" + std::to_string(port)) +
             "\r\nConnection: close\r\n\r\n";
         (void)SSL_write(ssl.get(), request.data(), static_cast<int>(request.size()));
         std::string response;
