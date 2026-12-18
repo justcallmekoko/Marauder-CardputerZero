@@ -23,7 +23,7 @@ WardriveStatsScreen::WardriveStatsScreen(viewmodel::BaseViewModel& model, app::A
 
 void WardriveStatsScreen::build_content(lv_obj_t* content) {
     const auto* small = assets().load_standard_font(10);
-    const auto* number = assets().load_standard_font(15);
+    const auto* number = assets().load_standard_font(14);
     for (std::size_t i = 0; i < tabs_.size(); ++i) {
         tabs_[i] = lv_obj_create(content);
         lv_obj_remove_style_all(tabs_[i]);

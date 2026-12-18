@@ -7500,8 +7500,10 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
             self->wardrive_stats_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
                 auto result = self->wardrive_stats_job_.get();
-                self->wigle_account_stats_ = std::move(result.first);
-                self->wdg_account_stats_ = std::move(result.second);
+                if (result.first.message != "Stats request cancelled")
+                    self->wigle_account_stats_ = std::move(result.first);
+                if (result.second.message != "Stats request cancelled")
+                    self->wdg_account_stats_ = std::move(result.second);
             } catch (const std::exception&) {
                 self->wigle_account_stats_ = {false, "Stats request failed"};
                 self->wdg_account_stats_ = self->wigle_account_stats_;
