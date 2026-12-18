@@ -559,8 +559,9 @@ private:
         }
         if (view_model_.current_page() == model::AppPage::C5Firmware) {
             if (view_model_.c5_busy()) return true;
+            if (long_pressed) return true;
             if (view_model_.c5_confirming()) {
-                if (key == LV_KEY_ENTER) view_model_.c5_enter();
+                if (key == 'y' || key == 'Y') view_model_.c5_confirm_flash();
                 else if (action == NavigationAction::Back) view_model_.c5_cancel_confirm();
                 return true;
             }

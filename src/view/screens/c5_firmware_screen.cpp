@@ -27,6 +27,10 @@ void C5FirmwareScreen::build_content(lv_obj_t* content) {
     mode_ = label(68, 10);
     status_ = label(88, 10);
     warning_ = label(112, 9);
+    lv_label_set_long_mode(status_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_height(status_, 23);
+    lv_label_set_long_mode(warning_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_height(warning_, 20);
     bar_ = lv_bar_create(content);
     lv_obj_set_pos(bar_, 9, 102);
     lv_obj_set_size(bar_, 302, 7);
@@ -55,26 +59,29 @@ void C5FirmwareScreen::render() {
     lv_obj_set_style_text_color(port_, colors.info, 0);
     lv_obj_set_style_text_color(mode_, vm.c5_full_install() ? colors.error : colors.info, 0);
     const auto progress = vm.c5_progress();
-    if (vm.c5_busy() && !progress.empty()) {
+    if (vm.c5_busy() && vm.c5_progress_active() && !progress.empty()) {
         const int percent = std::atoi(progress.c_str());
         lv_bar_set_value(bar_, percent, LV_ANIM_OFF);
         lv_obj_remove_flag(bar_, LV_OBJ_FLAG_HIDDEN);
-        const std::string status = result.message + "  " + progress;
+        const auto separator = progress.find(' ');
+        const std::string status = result.message + "  " +
+            (separator == std::string::npos ? progress + "%" :
+             progress.substr(0, separator) + "% " + progress.substr(separator + 1));
         lv_label_set_text(status_, status.c_str());
     } else {
         lv_obj_add_flag(bar_, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(status_, result.message.c_str());
     }
     lv_obj_set_style_text_color(status_, result.state == "error" ? colors.error : colors.text, 0);
-    const char* warning = vm.c5_confirming() ?
-        (vm.c5_full_install() ? "ERASE ALL C5 DATA? Enter confirms / Esc cancels" :
-                                "Write app + OTA selector? Enter confirms / Esc cancels") :
+    const std::string warning = vm.c5_confirming() ?
+        std::string(vm.c5_full_install() ? "ERASE + flash " : "Update app ") +
+        vm.c5_version() + " to " + vm.c5_port() + "? Y / Esc" :
         vm.c5_full_install() ? "Full install deletes all C5 settings and logs." :
                                "App update needs a matching partition layout.";
-    lv_label_set_text(warning_, warning);
+    lv_label_set_text(warning_, warning.c_str());
     lv_obj_set_style_text_color(warning_, vm.c5_confirming() ? colors.error : colors.text_disabled, 0);
     set_key_guide(vm.c5_busy() ? "Working... keep C5 connected" :
-        vm.c5_confirming() ? "Enter Flash  Esc Cancel" :
-        "T Bd V Ver S USB M Md D DL C Upd R USB Enter Flash");
+        vm.c5_confirming() ? "Y Flash  Esc Cancel" :
+        "T Board V Ver S Port M Mode D Save C Check R Scan Enter Review");
 }
 }

@@ -1041,6 +1041,7 @@ void BaseViewModel::show_c5_firmware_page() {
     publish_navigation();
     c5_confirm_ = false;
     c5_progress_.clear();
+    c5_progress_job_ = false;
     if (!c5_job_.valid()) {
         c5_result_ = {"checking", "Looking for saved firmware..."};
         const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
@@ -1060,6 +1061,7 @@ void BaseViewModel::c5_check() {
     if (c5_job_.valid()) return;
     c5_confirm_ = false;
     c5_progress_.clear();
+    c5_progress_job_ = false;
     c5_result_.message = "Checking latest release...";
     const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
     c5_job_ = std::async(std::launch::async, [target] { return platform::c5firmware::run("check", target); });
@@ -1069,6 +1071,7 @@ void BaseViewModel::c5_refresh() {
     if (c5_job_.valid()) return;
     c5_confirm_ = false;
     c5_progress_.clear();
+    c5_progress_job_ = false;
     c5_result_.message = "Refreshing saved releases and USB ports...";
     const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
     c5_job_ = std::async(std::launch::async, [target] { return platform::c5firmware::run("status", target); });
@@ -1078,6 +1081,7 @@ void BaseViewModel::c5_download() {
     if (c5_job_.valid()) return;
     c5_confirm_ = false;
     c5_progress_.clear();
+    c5_progress_job_ = true;
     c5_result_.message = "Downloading verified firmware...";
     const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
     c5_job_ = std::async(std::launch::async, [target] {
@@ -1133,8 +1137,12 @@ void BaseViewModel::c5_enter() {
         c5_generation_.set(c5_generation_.value() + 1);
         return;
     }
+}
+void BaseViewModel::c5_confirm_flash() {
+    if (c5_job_.valid() || !c5_confirm_) return;
     c5_confirm_ = false;
     c5_progress_.clear();
+    c5_progress_job_ = true;
     c5_result_.message = "Flashing. Do not disconnect the C5...";
     const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
     const auto version = c5_version();

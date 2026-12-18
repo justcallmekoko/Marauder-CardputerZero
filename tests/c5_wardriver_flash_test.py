@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -56,6 +57,39 @@ class C5FlasherSafetyTest(unittest.TestCase):
             (directory / "application.bin").write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError, "wrong size"):
                 tool.verified_cache("v2.5.3", "jcmk-c5-wardriver")
+            (directory / "application.bin").write_bytes(b"x" * len(files["application"]))
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                tool.verified_cache("v2.5.3", "jcmk-c5-wardriver")
+
+    def test_malformed_cached_manifest_does_not_hide_ports(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(tool, "ROOT", Path(temp)), \
+                mock.patch.object(tool, "list_ports", return_value=["/dev/ttyUSB0"]):
+            directory = tool.cache_dir("v2.5.3", "jcmk-c5-wardriver")
+            directory.mkdir(parents=True)
+            (directory / "firmware-manifest.json").write_text("[]")
+            with mock.patch.object(tool, "emit") as emitted:
+                tool.status("jcmk-c5-wardriver")
+            self.assertIn(mock.call("PORT", "/dev/ttyUSB0"), emitted.call_args_list)
+            self.assertFalse(any(call.args[0] == "CACHED" for call in emitted.call_args_list))
+
+    def test_release_rejects_manifest_from_another_location(self):
+        data = {"draft": False, "prerelease": False, "tag_name": "v2.5.3",
+                "assets": [{"name": "firmware-manifest.json", "browser_download_url":
+                            "https://example.org/firmware-manifest.json"}]}
+        with mock.patch.object(tool, "fetch_json", return_value=data):
+            with self.assertRaisesRegex(ValueError, "Unexpected release manifest URL"):
+                tool.release()
+
+    def test_esptool_stays_in_bootloader_and_uses_bundled_module(self):
+        completed = SimpleNamespace(returncode=0, stdout="ok", stderr="")
+        with mock.patch.object(tool.subprocess, "run", return_value=completed) as called:
+            self.assertEqual(tool.tool("/dev/ttyUSB0", "write_flash", "--erase-all"), "ok")
+        command = called.call_args.args[0]
+        self.assertEqual(command[command.index("--before") + 1], "default_reset")
+        self.assertEqual(command[command.index("--after") + 1], "no_reset")
+        self.assertEqual(command[-2:], ["write_flash", "--erase-all"])
+        self.assertEqual(called.call_args.kwargs["cwd"], tool.ESPTOOL_VENDOR)
+        self.assertEqual(called.call_args.kwargs["timeout"], 600)
 
     def test_app_update_refuses_wrong_partition_before_writing(self):
         manifest, files = fixture()
@@ -69,7 +103,7 @@ class C5FlasherSafetyTest(unittest.TestCase):
             for name, content in files.items():
                 (directory / (name + ".bin")).write_bytes(content)
             calls = []
-            def fake_tool(port, *args):
+            def fake_tool(port, *args, **kwargs):
                 calls.append(args[0])
                 if args[0] == "flash_id":
                     return "Detected flash size: 4MB"
@@ -92,10 +126,12 @@ class C5FlasherSafetyTest(unittest.TestCase):
             for name, content in files.items():
                 (directory / (name + ".bin")).write_bytes(content)
             calls = []
+            before_modes = []
             offsets = {segment["offset"]: segment["role"] for segment in
                        manifest["targets"][0]["flash"]["factory"]["segments"]}
-            def fake_tool(port, *args):
+            def fake_tool(port, *args, **kwargs):
                 calls.append(args)
+                before_modes.append(kwargs.get("before", "default_reset"))
                 if args[0] == "flash_id":
                     return "Detected flash size: 4MB"
                 if args[0] == "read_flash":
@@ -103,9 +139,45 @@ class C5FlasherSafetyTest(unittest.TestCase):
             with mock.patch.object(tool, "tool", side_effect=fake_tool):
                 tool.flash("v2.5.3", "jcmk-c5-wardriver", "/dev/ttyUSB0", "app")
             writes = [call for call in calls if call[0] == "write_flash"]
-            self.assertEqual(len(writes), 2)
+            self.assertEqual(len(writes), 1)
             self.assertIn("application.bin", str(writes[0]))
-            self.assertIn("ota-data.bin", str(writes[1]))
+            self.assertIn("ota-data.bin", str(writes[0]))
+            self.assertEqual(writes[0][1:7], ("--flash_mode", "keep", "--flash_freq", "keep",
+                                               "--flash_size", "keep"))
+            self.assertFalse(any(call[0] == "erase_flash" for call in calls))
+            self.assertEqual(before_modes[0], "default_reset")
+            self.assertTrue(all(mode == "no_reset" for mode in before_modes[1:]))
+
+    def test_full_install_erases_writes_and_verifies_in_one_write_session(self):
+        manifest, files = fixture()
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(tool, "ROOT", Path(temp)), \
+                mock.patch.object(tool, "PROGRESS", Path(temp) / "progress.txt"), \
+                mock.patch.object(tool, "list_ports", return_value=["/dev/ttyUSB0"]), \
+                mock.patch.dict(sys.modules, {"esptool": mock.Mock()}):
+            directory = tool.cache_dir("v2.5.3", "jcmk-c5-wardriver")
+            directory.mkdir(parents=True)
+            (directory / "firmware-manifest.json").write_text(json.dumps(manifest))
+            for role, content in files.items():
+                (directory / (role + ".bin")).write_bytes(content)
+            calls = []
+            offsets = {segment["offset"]: segment["role"] for segment in
+                       manifest["targets"][0]["flash"]["factory"]["segments"]}
+            def fake_tool(port, *args, **kwargs):
+                calls.append(args)
+                if args[0] == "flash_id":
+                    return "Detected flash size: 4MB"
+                if args[0] == "read_flash":
+                    Path(args[-1]).write_bytes(files[offsets[args[1]]])
+            with mock.patch.object(tool, "tool", side_effect=fake_tool):
+                tool.flash("v2.5.3", "jcmk-c5-wardriver", "/dev/ttyUSB0", "full")
+            self.assertEqual(calls[0][0], "flash_id")
+            writes = [call for call in calls if call[0] == "write_flash"]
+            self.assertEqual(len(writes), 1)
+            self.assertIn("--erase-all", writes[0])
+            self.assertEqual(writes[0][2:8], ("--flash_mode", "keep", "--flash_freq", "keep",
+                                               "--flash_size", "keep"))
+            self.assertTrue(all(role + ".bin" in str(writes[0]) for role in files))
+            self.assertEqual(len([call for call in calls if call[0] == "read_flash"]), 4)
             self.assertFalse(any(call[0] == "erase_flash" for call in calls))
 
     def test_full_install_refuses_small_flash_before_erase(self):

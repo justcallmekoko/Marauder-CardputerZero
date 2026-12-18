@@ -719,11 +719,13 @@ public:
     void c5_cycle_version();
     void c5_toggle_mode();
     void c5_enter();
+    void c5_confirm_flash();
     void c5_cancel_confirm();
     bool c5_busy() const { return c5_job_.valid(); }
     bool c5_confirming() const { return c5_confirm_; }
     const platform::c5firmware::Result& c5_result() const { return c5_result_; }
     const std::string& c5_progress() const { return c5_progress_; }
+    bool c5_progress_active() const { return c5_progress_job_; }
     const char* c5_target() const { return c5_lilygo_ ? "LilyGo T-Dongle C5" : "JCMK C5 Wardriver"; }
     std::string c5_port() const;
     std::string c5_version() const;
@@ -1247,6 +1249,7 @@ private:
     std::future<platform::c5firmware::Result> c5_job_;
     reactive::IntSubject c5_generation_{0};
     std::string c5_progress_;
+    bool c5_progress_job_{};
     std::size_t c5_version_cursor_{}, c5_port_cursor_{};
     bool c5_lilygo_{}, c5_full_{}, c5_confirm_{};
     std::future<platform::update::Result> update_job_;
