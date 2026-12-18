@@ -54,6 +54,8 @@ def release():
         raise ValueError("Invalid release tag")
     assets = {asset["name"]: asset for asset in data.get("assets", [])
               if isinstance(asset.get("name"), str)}
+    if len(assets) != len(data.get("assets", [])):
+        raise ValueError("Ambiguous release asset list")
     if "firmware-manifest.json" not in assets:
         raise ValueError("Release has no authoritative firmware manifest")
     manifest = fetch_json(assets["firmware-manifest.json"]["browser_download_url"])
@@ -86,20 +88,26 @@ def target_plan(manifest, target):
             or factory.get("erase") is not True or update.get("erase") is not False):
         raise ValueError("Unsupported flash plan")
     segments = factory.get("segments", [])
-    if {s.get("role") for s in segments} != {"bootloader", "partition-table", "ota-data", "application"}:
+    required = {"bootloader", "partition-table", "ota-data", "application"}
+    if (not isinstance(segments, list) or any(not isinstance(s, dict) for s in segments) or
+            any(sum(s.get("role") == role for s in segments) != 1 for role in required) or
+            any(s.get("role") not in required | {"auxiliary"} for s in segments)):
         raise ValueError("Incomplete flash plan")
     if update.get("segments") != [next(s for s in segments if s["role"] == "application")]:
         raise ValueError("Update image differs from factory image")
     ranges = []
+    names = set()
     for segment in segments:
         name, size, offset, digest = (segment.get(k) for k in ("fileName", "size", "offset", "sha256"))
         if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,140}", name)
+                or name in names
                 or not isinstance(size, int) or not 0 < size <= MAX_ASSET
                 or not isinstance(offset, int) or offset < 0 or offset + size > flash["sizeBytes"]
                 or offset % 4096 != 0 or not isinstance(digest, str)
                 or not re.fullmatch(r"[a-f0-9]{64}", digest)):
             raise ValueError("Invalid flash segment")
         ranges.append((offset, offset + size))
+        names.add(name)
     if any(a[1] > b[0] for a, b in zip(sorted(ranges), sorted(ranges)[1:])):
         raise ValueError("Overlapping flash segments")
     return flash, segments
