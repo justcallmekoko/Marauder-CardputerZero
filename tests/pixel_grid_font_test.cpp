@@ -23,8 +23,10 @@ int main() {
             auto* original = assets.load_font("Marauder-Handheld.ttf", size);
             auto* crisp = assets.load_standard_font(size);
             CHECK(original && crisp);
-            CHECK(original->line_height == crisp->line_height);
-            CHECK(original->base_line == crisp->base_line);
+            CHECK(crisp->line_height >= original->line_height);
+            CHECK(crisp->base_line >= original->base_line);
+            CHECK(crisp->line_height - original->line_height <= 2);
+            CHECK(crisp->base_line - original->base_line <= 1);
 
             for (std::uint32_t letter = 0x20; letter <= 0x7e; ++letter) {
                 lv_font_glyph_dsc_t before{};

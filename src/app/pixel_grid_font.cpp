@@ -55,6 +55,12 @@ PixelGridFont::PixelGridFont(lv_font_t* metrics, const lv_font_t* fallback, std:
     font_.user_data = this;
     font_.static_bitmap = 0;
     font_.kerning = LV_FONT_KERNING_NONE;
+    // FreeType's fractional metrics can leave less than a full pixel for the
+    // top row or descender. Keep the original metrics unless the source grid
+    // needs one more row to remain inside the LVGL line box.
+    font_.base_line = std::max<int32_t>(font_.base_line, -edge(-1, size_));
+    font_.line_height = std::max<int32_t>(font_.line_height,
+                                          font_.base_line + edge(7, size_));
 
     // LVGL may draw on worker threads. Populate the small, fixed ASCII cache
     // on the UI thread so bitmap lookups are immutable during rendering.
