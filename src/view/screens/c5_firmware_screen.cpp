@@ -26,10 +26,10 @@ void C5FirmwareScreen::build_content(lv_obj_t* content) {
     port_ = label(53, 10);
     mode_ = label(68, 10);
     status_ = label(88, 10);
-    warning_ = label(106, 9);
+    warning_ = label(112, 9);
     bar_ = lv_bar_create(content);
-    lv_obj_set_pos(bar_, 9, 103);
-    lv_obj_set_size(bar_, 302, 10);
+    lv_obj_set_pos(bar_, 9, 102);
+    lv_obj_set_size(bar_, 302, 7);
     lv_bar_set_range(bar_, 0, 100);
     reactive::observe_obj(content, view_model().c5_subject(), [](lv_observer_t* observer, lv_subject_t*) {
         static_cast<C5FirmwareScreen*>(lv_observer_get_user_data(observer))->render();
