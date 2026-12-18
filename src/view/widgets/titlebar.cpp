@@ -101,16 +101,22 @@ void TitleBar::build() {
     auto* title = lv_label_create(core_obj_);
     lv_label_bind_text(title, view_model_.title_subject(), nullptr);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(title, 73);
+    constexpr int32_t kTitleX = 8;
+    constexpr int32_t kTitleWidth = 73;
+    constexpr int32_t kStatusGap = 4;
+    constexpr int32_t kStatusRightInset = 5;
+    lv_obj_set_width(title, kTitleWidth);
     const lv_font_t* title_font = assets_.load_standard_font(14);
     lv_obj_set_style_text_font(title, title_font ? title_font : &lv_font_montserrat_14, 0);
-    lv_obj_align(title, LV_ALIGN_LEFT_MID, 8, 0);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, kTitleX, 0);
     reactive::bind_theme(title, view_model_.dark_mode_subject(), reactive::ThemeRole::Text);
 
+    // The status strip starts after the title so right-packed items can never
+    // paint over it; anything that still overflows is clipped by this container.
     auto* status = lv_obj_create(core_obj_);
     lv_obj_remove_style_all(status);
-    lv_obj_set_size(status, 245, LV_PCT(100));
-    lv_obj_align(status, LV_ALIGN_RIGHT_MID, -5, 0);
+    lv_obj_set_size(status, kScreenWidth - kStatusRightInset - (kTitleX + kTitleWidth + kStatusGap), LV_PCT(100));
+    lv_obj_align(status, LV_ALIGN_RIGHT_MID, -kStatusRightInset, 0);
     lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(status, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(status, 3, 0);
@@ -127,7 +133,7 @@ void TitleBar::build() {
     }
     auto* gps = lv_label_create(status);
     const auto* small = assets_.load_standard_font(10);
-    configure_label(gps, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, 68);
+    configure_label(gps, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, LV_SIZE_CONTENT);
     reactive::observe_obj(gps, view_model_.gps_status_subject(), [](lv_observer_t* observer, lv_subject_t* subject) {
         auto* label = static_cast<lv_obj_t*>(lv_observer_get_target(observer));
         const std::string state = lv_subject_get_string(subject);
@@ -139,11 +145,13 @@ void TitleBar::build() {
         lv_obj_set_style_text_color(label, ink, 0);
     }, nullptr);
     activity_label_ = lv_label_create(status);
-    configure_label(activity_label_, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, 30);
+    configure_label(activity_label_, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(activity_label_, 3, 0);
     lv_obj_set_style_radius(activity_label_, 3, 0);
     lv_obj_set_style_bg_opa(activity_label_, LV_OPA_20, 0);
     pcap_label_ = lv_label_create(status);
-    configure_label(pcap_label_, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, 48);
+    configure_label(pcap_label_, view_model_.dark_mode_subject(), small ? small : &lv_font_montserrat_10, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(pcap_label_, 3, 0);
     lv_obj_set_style_bg_opa(pcap_label_, LV_OPA_20, 0);
     lv_obj_set_style_radius(pcap_label_, 3, 0);
     reactive::observe_obj(pcap_label_, view_model_.pcap_status_subject(), [](lv_observer_t* observer, lv_subject_t* subject) {
@@ -164,9 +172,9 @@ void TitleBar::build() {
     battery_icon_label_ = lv_label_create(status);
     configure_label(battery_icon_label_, view_model_.dark_mode_subject(), icon_font, 18);
     battery_percent_label_ = lv_label_create(status);
-    configure_label(battery_percent_label_, view_model_.dark_mode_subject(), status_font, 40);
+    configure_label(battery_percent_label_, view_model_.dark_mode_subject(), status_font, LV_SIZE_CONTENT);
     time_label_ = lv_label_create(status);
-    configure_label(time_label_, view_model_.dark_mode_subject(), status_font, 42);
+    configure_label(time_label_, view_model_.dark_mode_subject(), status_font, LV_SIZE_CONTENT);
 
     refresh_time();
     refresh_activity();

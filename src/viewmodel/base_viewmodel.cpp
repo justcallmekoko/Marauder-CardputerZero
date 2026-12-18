@@ -282,11 +282,10 @@ BaseViewModel::~BaseViewModel() {
                 ready = attack_job_.wait_for(std::chrono::milliseconds(
                     platform::kAttackShutdownMaxMs - platform::kMonitorTaskMaxMs -
                     platform::kMonitorRequestTimeoutMs));
-            // Safe object lifetime forbids abandoning a worker that references
-            // this instance. All worker I/O and reaping is bounded above; if
-            // that invariant is ever violated, terminate rather than perform
-            // an unbounded future destruction wait or allow use-after-free.
-            if (ready != std::future_status::ready) std::terminate();
+            // A late worker still owns references to this model. Wait for its
+            // bounded helper I/O to finish rather than terminating the entire
+            // app during an ordinary exit or leaving a dangling reference.
+            if (ready != std::future_status::ready) attack_job_.wait();
             try { (void)attack_job_.get(); } catch (...) {}
         }
         if (!attack_job_.valid()) {
@@ -307,6 +306,7 @@ BaseViewModel::~BaseViewModel() {
     if (pcap_mount_job_.valid()) pcap_mount_job_.wait();
     if (pcap_export_job_.valid()) pcap_export_job_.wait();
     if (map_job_.valid()) { map_progress_.cancel = true; map_job_.wait(); }
+    wardrive_progress_.cancel = true;
     if (wardrive_upload_job_.valid()) wardrive_upload_job_.wait();
     portal_import_cancel_ = true;
     if (portal_import_job_.valid()) portal_import_job_.wait();
@@ -4135,18 +4135,17 @@ void BaseViewModel::pcap_export_activate() {
         const auto files = pcap_export_files_;
         const auto cancel = pcap_export_cancel_;
         const auto conflict = pcap_export_conflict_;
-        const bool recording = pcap_capture_.active();
         pcap_export_progress_.completed.store(0);
         pcap_export_progress_.skipped.store(0);
         pcap_export_progress_.bytes.store(0);
         pcap_export_progress_.inflight_bytes.store(0);
-        pcap_export_job_ = std::async(std::launch::async, [this, device, files, cancel, recording, conflict] {
+        pcap_export_job_ = std::async(std::launch::async, [this, device, files, cancel, conflict] {
             std::size_t exported = 0;
             for (const auto& file : files) {
                 if (cancel->load()) return platform::portal::Result{false, "Export cancelled"};
                 pcap_export_progress_.inflight_bytes.store(0);
                 const auto result = platform::portal::export_pcap_isolated(
-                    device, platform::pcap::directory(), file.name, recording, {}, cancel.get(), 120,
+                    device, platform::pcap::directory(), file.name, false, {}, cancel.get(), 120,
                     conflict, &pcap_export_progress_.inflight_bytes);
                 pcap_export_progress_.inflight_bytes.store(0);
                 if (!result.ok) return platform::portal::Result{false,
@@ -5159,11 +5158,13 @@ std::string BaseViewModel::start_wardrive_upload(std::vector<std::pair<std::stri
     wardrive_progress_.total = 0;
     wardrive_progress_.phase = 0;
     wardrive_progress_.phase_started_ms = 0;
+    wardrive_progress_.cancel = false;
     try {
         wardrive_upload_job_ = std::async(std::launch::async, [this] {
             unsigned uploaded{}, queued{}, failed{};
             std::string last;
             for (std::size_t i = 0; i < wardrive_upload_tasks_.size(); ++i) {
+                if (wardrive_progress_.cancel) return std::string("Upload cancelled");
                 wardrive_upload_index_ = i;
                 wardrive_progress_.sent = 0;
                 wardrive_progress_.total = 0;
@@ -7633,9 +7634,19 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                 self->map_message_ = self->map_job_.get();
                 if (self->map_deleting_) {
                     if (self->map_message_ == "Map deleted" && self->model_.map_pack() == self->map_download_pack_) {
-                        const unsigned fallback = platform::maps::installed(0) ? 0 : platform::maps::installed(1) ? 1 : 0;
-                        if (self->model_.set_map_pack(fallback) && self->model_.set_map_zoom(6))
-                            self->map_message_ = "Map deleted; Remote ID reset";
+                        unsigned fallback = 0;
+                        bool has_fallback = false;
+                        for (unsigned i = 0; i < platform::maps::pack_count(); ++i)
+                            if (platform::maps::installed(i)) {
+                                fallback = i;
+                                has_fallback = true;
+                                break;
+                            }
+                        const auto fallback_zoom = has_fallback ? platform::maps::installed_zoom(fallback) : 6;
+                        if (self->model_.set_map_pack(fallback) &&
+                            self->model_.set_map_zoom(std::clamp(fallback_zoom, 1u, 6u)))
+                            self->map_message_ = has_fallback ? "Map deleted; Remote ID reset" :
+                                "Map deleted; Remote ID grid only";
                     }
                     self->map_deleting_ = false;
                 } else if ((self->map_message_ == "Map installed" || self->map_message_ == "Local map installed" || self->map_message_ == "Area map installed") &&
@@ -7848,8 +7859,7 @@ void BaseViewModel::finish_wifi_scan_if_ready() {
             if (gps_session_.position(lat, lon) && !geofence_blocks(lat, lon)) {
                 const auto frequency = frame.advertised_frequency_mhz ?
                     frame.advertised_frequency_mhz : frame.frequency_mhz;
-                if (!gps_log_.access_point(frame.bssid,
-                                           frame.ssid.empty() ? "[hidden/unknown]" : frame.ssid,
+                if (!gps_log_.access_point(frame.bssid, frame.raw_ssid,
                                            platform::wireless::channel_number(frequency),
                                            frequency,
                                            frame.has_rssi ? frame.rssi : -128, frame.security, lat, lon))

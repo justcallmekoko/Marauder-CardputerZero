@@ -127,7 +127,14 @@ bool fetch_tiles(std::vector<std::pair<std::filesystem::path, std::filesystem::p
         run(args, progress);
         std::vector<std::pair<std::filesystem::path, std::filesystem::path>> missing;
         for (const auto& [temp, final] : pending) {
-            if (!png(temp)) { missing.emplace_back(temp, final); continue; }
+            if (!png(temp)) {
+                // curl does not resume tile responses. Drop incomplete tiles
+                // before retry so they cannot accumulate as orphan .part files.
+                std::error_code cleanup_error;
+                std::filesystem::remove(temp, cleanup_error);
+                missing.emplace_back(temp, final);
+                continue;
+            }
             std::error_code error;
             std::filesystem::rename(temp, final, error);
             if (error) return false;
@@ -188,15 +195,22 @@ std::string install(unsigned index, Progress* progress) {
     if (error) return "Cannot create map folder";
     const auto temp = root() / (std::string(selected.directory) + ".part.zip");
     const auto stage = root() / (std::string(selected.directory) + ".staging");
-    std::filesystem::remove(temp, error);
+    const auto partial_size = std::filesystem::file_size(temp, error);
+    if (!error && partial_size > selected.archive_bytes) std::filesystem::remove(temp, error);
+    error.clear();
     std::filesystem::remove_all(stage, error);
     std::filesystem::create_directories(stage, error);
     if (error) return "Cannot prepare download";
-    const bool fetched = run({"curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2", "--max-time", "180", "--output", temp.string(), selected.url}, progress, temp);
+    const auto current_size = std::filesystem::file_size(temp, error);
+    const bool existing = !error;
+    const bool complete = existing && current_size == selected.archive_bytes;
+    error.clear();
+    if (progress && existing && !complete) progress->done = current_size;
+    const bool fetched = complete || run({"curl", "--fail", "--location", "--silent", "--show-error",
+        "--retry", "2", "--max-time", "180", "--continue-at", "-", "--output", temp.string(), selected.url}, progress, temp);
     if (!fetched || std::filesystem::file_size(temp, error) != selected.archive_bytes || error) {
-        std::filesystem::remove(temp, error);
         std::filesystem::remove_all(stage, error);
-        return progress && progress->cancel ? "Download paused" : "Map download failed";
+        return progress && progress->cancel ? "Download paused" : "Map download failed; retry to resume";
     }
     if (progress) progress->done = progress->total.load();
     const bool extracted = run({"unzip", "-q", temp.string(), "-d", stage.string()}, progress);

@@ -97,8 +97,9 @@ void GpsToolScreen::build_content(lv_obj_t* content) {
     auto* large = assets().load_standard_font(16);
     const auto colors = view::palette(view_model().is_dark_mode());
     heading_ = label(content, 9, 3, 116, medium);
-    geofence_badge_ = label(content, 126, 4, 106, assets().load_standard_font(9));
-    state_ = label(content, 235, 4, 76, small);
+    // Leave the right badge room for the longest state ("REC Wi+BT"/"GF PAUSE").
+    geofence_badge_ = label(content, 126, 4, 84, assets().load_standard_font(9));
+    state_ = label(content, 212, 4, 99, small);
     lv_obj_set_style_text_align(state_, LV_TEXT_ALIGN_RIGHT, 0);
     auto* card = summary_card_ = lv_obj_create(content);
     lv_obj_remove_style_all(card);

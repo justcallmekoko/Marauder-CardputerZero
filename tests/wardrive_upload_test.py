@@ -43,6 +43,28 @@ def test_conversion():
             row = next(csv.DictReader(file))
         assert row["SSID"] == "Old" and row["Frequency"] == "2462"
 
+        malformed = root / "malformed.csv"
+        malformed.write_bytes(
+            b"utc,bssid,ssid,channel,rssi_dbm,security,latitude,longitude\n"
+            b"2026-11-27T12:00:00Z,AA:BB:CC:DD:EE:FF,Bad\xffName,11,-60,WPA2,40.5,-73.5\n")
+        assert module["convert"](malformed, target) == 1
+        with target.open(newline="", encoding="utf-8") as file:
+            file.readline()
+            assert next(csv.DictReader(file))["SSID"] == "Bad\ufffdName"
+
+        protected = root / "protected.csv"
+        protected.write_text(
+            "utc,radio,address,name,channel,rssi_dbm,security,address_type,latitude,longitude,frequency_mhz,name_escaped\n"
+            "2026-11-27T12:00:00Z,WiFi,AA:BB:CC:DD:EE:FF,'-Guest,6,-55,WPA2,,40.5,-73.5,2437,1\n"
+            "2026-11-27T12:00:01Z,WiFi,AA:BB:CC:DD:EE:01,'-Literal,6,-56,WPA2,,40.5,-73.5,2437,0\n"
+            "2026-11-27T12:00:02Z,WiFi,AA:BB:CC:DD:EE:02,  '=Guest,6,-57,WPA2,,40.5,-73.5,2437,1\n")
+        assert module["convert"](protected, target) == 3
+        with target.open(newline="", encoding="utf-8") as file:
+            file.readline()
+            rows = list(csv.DictReader(file))
+        assert rows[0]["SSID"] == "-Guest" and rows[1]["SSID"] == "'-Literal"
+        assert rows[2]["SSID"] == "  =Guest"
+
 
 def test_server_status():
     with tempfile.TemporaryDirectory() as directory:

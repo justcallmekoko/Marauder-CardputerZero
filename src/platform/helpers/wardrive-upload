@@ -28,7 +28,9 @@ def app_version():
 
 def convert(source, target):
     count = 0
-    with source.open(newline="", encoding="utf-8") as src, target.open("w", newline="", encoding="utf-8") as dst:
+    # Older logs may contain raw, non-UTF-8 SSID bytes. A single such name
+    # must not abort conversion of the rest of the GPS-tagged observations.
+    with source.open(newline="", encoding="utf-8", errors="replace") as src, target.open("w", newline="", encoding="utf-8") as dst:
         reader = csv.DictReader(src)
         shared = {"utc", "channel", "rssi_dbm", "security", "latitude", "longitude"}
         modern = reader.fieldnames and shared.union({"radio", "address", "name"}).issubset(reader.fieldnames)
@@ -45,6 +47,10 @@ def convert(source, target):
                 continue
             address = row["address"] if modern else row["bssid"]
             name = row["name"] if modern else row["ssid"]
+            if modern and row.get("name_escaped") == "1" and name:
+                position = len(name) - len(name.lstrip(" "))
+                if name[position:position + 1] == "'":
+                    name = name[:position] + name[position + 1:]
             if not re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", address or ""):
                 continue
             latitude, longitude = row["latitude"], row["longitude"]
@@ -79,14 +85,20 @@ def convert(source, target):
 def credentials(service, home):
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "marauder-cardputerzero"
     if service == "wigle":
-        name = (config / "wigle-api-name").read_text().strip()
-        token = (config / "wigle-api-token").read_text().strip()
+        try:
+            name = (config / "wigle-api-name").read_text().strip()
+            token = (config / "wigle-api-token").read_text().strip()
+        except FileNotFoundError as error:
+            raise ValueError("Set WiGLE credentials first") from error
         if not name or not token:
             raise ValueError("Set WiGLE credentials first")
         auth = base64.b64encode((name + ":" + token).encode()).decode()
         return "api.wigle.net", {"Authorization": "Basic " + auth}
     else:
-        key = (config / "wdgwars-api-key").read_text().strip()
+        try:
+            key = (config / "wdgwars-api-key").read_text().strip()
+        except FileNotFoundError as error:
+            raise ValueError("Set WDGWars API key first") from error
         if not key:
             raise ValueError("Set WDGWars API key first")
         return "wdgwars.pl", {"X-API-Key": key}

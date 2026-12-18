@@ -176,7 +176,10 @@ void ActivitySession::stop() {
 #endif
     fd_ = -1;
     std::lock_guard guard(mutex_);
-    if (state_.running) { state_.running = false; state_.status = "Paused"; ++state_.generation; }
+    if (state_.running || state_.status == "Listening for LAN announcements" ||
+        state_.status.rfind("Starting ", 0) == 0) {
+        state_.running = false; state_.status = "Paused"; ++state_.generation;
+    }
 }
 ActivitySnapshot ActivitySession::snapshot() const {
     std::lock_guard guard(mutex_);
@@ -196,7 +199,6 @@ void ActivitySession::receive(int fd) {
         const auto length = recv(fd, buffer.data(), buffer.size(), 0);
         if (length <= 0) break;
         pending.append(buffer.data(), static_cast<std::size_t>(length));
-        if (pending.size() > 4096) pending.clear();
         for (;;) {
             const auto newline = pending.find('\n');
             if (newline == std::string::npos) break;
@@ -237,6 +239,9 @@ void ActivitySession::receive(int fd) {
             state_.devices = static_cast<unsigned>(seen_.size());
             ++state_.total; ++state_.generation;
         }
+        // Bound only an unterminated line. Complete events above must be
+        // consumed before any oversized fragment is discarded.
+        if (pending.size() > 4096) pending.clear();
     }
     std::lock_guard guard(mutex_);
     if (!cancel_ && state_.status.rfind("Starting", 0) == 0)

@@ -28,7 +28,9 @@ public:
     const std::filesystem::path& path() const { return path_; }
     static std::filesystem::path directory();
 private:
-    bool write_position(int32_t latitude_e7, int32_t longitude_e7, int frequency_mhz = 0);
+    bool append_row(const std::string& row);
+    static std::string coordinates(int32_t latitude_e7, int32_t longitude_e7,
+                                   int frequency_mhz = 0, bool with_frequency = false);
     std::ofstream file_;
     std::filesystem::path path_;
     std::unordered_set<std::string> seen_;
