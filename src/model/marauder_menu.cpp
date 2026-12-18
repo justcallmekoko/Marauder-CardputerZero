@@ -39,6 +39,9 @@ const std::vector<Item>& items_for(Id menu) {
     static const std::vector<Item> lan_toolkit = {
         {"Host Discovery", Color::Green, Action::OpenLanHosts, Id::Main, false, true},
         {"Service Search", Color::Blue, Action::OpenLanServices, Id::Main, false, true},
+        {"Live LAN", Color::Cyan, Action::OpenLanActivity, Id::Main, false, true},
+        {"UDP Services", Color::Purple, Action::OpenLanUdp, Id::Main, false, true},
+        {"Saved sessions", Color::Cyan, Action::OpenLanSessions, Id::Main, false, true},
     };
     static const std::vector<Item> wifi_monitor = {
         {"Raw Frames", Color::Orange, Action::OpenRawCapture, Id::Main, false, true, RadioRequirement::Monitor},
@@ -110,6 +113,7 @@ const std::vector<Item>& items_for(Id menu) {
         {"Activity", Color::Orange, Action::OpenActivity, Id::Main, false, true},
         {"System Info", Color::Purple, Action::OpenDiagnostics, Id::Main, false, true},
         {"App Updates", Color::Cyan, Action::OpenUpdates, Id::Main, false, true},
+        {"C5 Wardriver Flash", Color::Orange, Action::OpenC5Firmware, Id::Main, false, true},
     };
     static const std::vector<Item> wardrive_settings = {
         {"Channel dwell", Color::Green, Action::None, Id::WardriveDwell, true, true},
@@ -145,6 +149,8 @@ const std::vector<Item>& items_for(Id menu) {
         {"Screenshots", Color::Blue, Action::CycleStorage, Id::Main, false, true},
         {"Saved captures", Color::Red, Action::OpenPcapFiles, Id::Main, false, true},
         {"Recon sessions", Color::Cyan, Action::OpenReconSessions, Id::Main, false, true},
+        {"LAN sessions", Color::Blue, Action::OpenLanSessions, Id::Main, false, true},
+        {"Bluetooth evidence", Color::Cyan, Action::OpenBluetoothEvidence, Id::Main, false, true},
         {"Wardrive logs", Color::Green, Action::OpenWardriveFiles, Id::Main, false, true},
         {"Portal HTML", Color::Magenta, Action::OpenPortalFiles, Id::Main, false, true},
         {"Portal credentials", Color::Orange, Action::OpenPortalCredentials, Id::Main, false, true},

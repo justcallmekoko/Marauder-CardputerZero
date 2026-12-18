@@ -1,0 +1,157 @@
+#!/usr/bin/python3 -I
+"""Bounded passive LAN announcements over the existing radio service socket."""
+import re
+import select
+import socket
+import struct
+import sys
+import time
+
+
+def clean(value, limit=72):
+    return "".join(ch if 32 <= ord(ch) < 127 and ch not in "\t\\" else " "
+                   for ch in value)[:limit].strip()
+
+
+def mac(data):
+    return ":".join(f"{byte:02x}" for byte in data)
+
+
+def dns_name(data, offset):
+    labels = []
+    for _ in range(16):
+        if offset >= len(data):
+            return ""
+        length = data[offset]
+        offset += 1
+        if not length:
+            return clean(".".join(labels))
+        if length & 0xc0 or length > 63 or offset + length > len(data):
+            return ""
+        labels.append(data[offset:offset + length].decode("ascii", "replace"))
+        offset += length
+    return ""
+
+
+def udp_event(payload, source_port, dest_port):
+    ports = {source_port, dest_port}
+    if 67 in ports and 68 in ports and len(payload) >= 240 and payload[236:240] == b"\x63\x82\x53\x63":
+        message = {1: "Discover", 2: "Offer", 3: "Request", 4: "Decline", 5: "ACK", 6: "NAK", 7: "Release", 8: "Inform"}
+        kind, hostname = "Packet", ""
+        pos = 240
+        while pos < len(payload):
+            option = payload[pos]
+            pos += 1
+            if option == 255:
+                break
+            if option == 0:
+                continue
+            if pos >= len(payload) or pos + 1 + payload[pos] > len(payload):
+                break
+            length = payload[pos]
+            value = payload[pos + 1:pos + 1 + length]
+            pos += 1 + length
+            if option == 53 and length == 1:
+                kind = message.get(value[0], "Packet")
+            elif option == 12:
+                hostname = clean(value.decode("utf-8", "replace"), 32)
+        return "DHCP", kind + ("  " + hostname if hostname else "")
+    if 5353 in ports and len(payload) >= 12:
+        kind = "Response" if payload[2] & 0x80 else "Query"
+        name = dns_name(payload, 12)
+        return "mDNS", kind + ("  " + name if name else "")
+    if 1900 in ports and payload:
+        first = clean(payload.split(b"\r\n", 1)[0].decode("ascii", "replace"))
+        return "SSDP", first
+    return None
+
+
+def parse_frame(frame):
+    if len(frame) < 14:
+        return None
+    source_mac = mac(frame[6:12])
+    kind = int.from_bytes(frame[12:14], "big")
+    offset = 14
+    if kind in (0x8100, 0x88a8):
+        if len(frame) < 18:
+            return None
+        kind = int.from_bytes(frame[16:18], "big")
+        offset = 18
+    if kind == 0x0806:
+        data = frame[offset:]
+        if (len(data) < 28 or data[:6] != b"\x00\x01\x08\x00\x06\x04"):
+            return None
+        action = int.from_bytes(data[6:8], "big")
+        if action not in (1, 2):
+            return None
+        source = socket.inet_ntop(socket.AF_INET, data[14:18])
+        target = socket.inet_ntop(socket.AF_INET, data[24:28])
+        return "ARP", source, mac(data[8:14]), ("Who has " if action == 1 else "Reply for ") + target
+    if kind == 0x88cc:
+        data, pos, name, port = frame[offset:], 0, "", ""
+        while pos + 2 <= len(data):
+            header = int.from_bytes(data[pos:pos + 2], "big")
+            pos += 2
+            tag, length = header >> 9, header & 0x1ff
+            if not tag or pos + length > len(data):
+                break
+            value = data[pos:pos + length]
+            pos += length
+            if tag == 5:
+                name = clean(value.decode("utf-8", "replace"), 40)
+            elif tag == 2 and length > 1:
+                port = clean(value[1:].decode("utf-8", "replace"), 24)
+        return "LLDP", "", source_mac, name or ("Port " + port if port else "Link neighbor")
+    if kind == 0x86dd:
+        data = frame[offset:]
+        if len(data) < 44 or data[0] >> 4 != 6 or data[6] != 58:
+            return None
+        nd = {133: "Router solicitation", 134: "Router advertisement",
+              135: "Neighbor solicitation", 136: "Neighbor advertisement"}
+        label = nd.get(data[40])
+        if not label:
+            return None
+        source = socket.inet_ntop(socket.AF_INET6, data[8:24])
+        return "IPv6 ND", source, source_mac, label
+    if kind != 0x0800:
+        return None
+    data = frame[offset:]
+    if len(data) < 28 or data[0] >> 4 != 4 or data[9] != 17:
+        return None
+    header = (data[0] & 15) * 4
+    if header < 20 or len(data) < header + 8 or int.from_bytes(data[6:8], "big") & 0x1fff:
+        return None
+    source = socket.inet_ntop(socket.AF_INET, data[12:16])
+    source_port, dest_port, length = struct.unpack_from("!HHH", data, header)
+    if length < 8 or header + length > len(data):
+        return None
+    item = udp_event(data[header + 8:header + length], source_port, dest_port)
+    return (*item[:1], source, source_mac, item[1]) if item else None
+
+
+def main():
+    if (len(sys.argv) != 2 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", sys.argv[1])
+            or not socket.if_nametoindex(sys.argv[1]) or sys.argv[1] == "lo"
+            or __import__("os").environ.get("MARAUDER_RADIO_SERVICE") != "1"):
+        return 2
+    capture = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+    capture.bind((sys.argv[1], 0))
+    print("STATE\trunning", flush=True)
+    while True:
+        ready, _, _ = select.select([capture, sys.stdin], [], [], 1)
+        if sys.stdin in ready and not sys.stdin.buffer.read(1):
+            return 0
+        if capture not in ready:
+            continue
+        event = parse_frame(capture.recv(2048))
+        if event:
+            protocol, ip, address, summary = event
+            print(f"EVENT\t{int(time.time())}\t{protocol}\t{ip}\t{address}\t{clean(summary)}", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        print("STATE\terror\t" + clean(str(error)), flush=True)
+        sys.exit(1)

@@ -161,22 +161,25 @@ void BluetoothCaptureScreen::render() {
         devices ? "Bluetooth / devices" : actions ? "Device operations" :
         info ? "Device information" : fox ? "Fox hunt" : "Find My / play sound";
     lv_label_set_text(title_, title.c_str());
-    const std::string count = devices ? std::to_string(visible.size()) + "/" +
+    const std::string count = vm.bluetooth_evidence_active() ?
+        "REC " + std::to_string(vm.bluetooth_evidence_count()) : devices ? std::to_string(visible.size()) + "/" +
         std::to_string(records.size()) + (vm.bluetooth_list_full() ? " FULL" : "") :
         std::to_string(vm.bluetooth_total()) + " reports  " +
         std::to_string(visible.size()) + " devices";
     lv_label_set_text(counts_, count.c_str());
-    lv_obj_set_style_text_color(counts_, colors.info, 0);
+    lv_obj_set_style_text_color(counts_, vm.bluetooth_evidence_active() ? colors.error : colors.info, 0);
     const auto state = vm.bluetooth_running() ? "LIVE" : vm.bluetooth_starting() ? "STARTING" : "PAUSED";
     const auto filter = vm.bluetooth_filter() ? "FILTER" : "ALL";
     const auto sound_state = vm.bluetooth_sound_state();
     const std::string status = devices ? vm.bluetooth_search_editing() ?
         "FIND> " + vm.screen_name(vm.bluetooth_search()) + "_  Enter Apply  Esc Cancel" :
         std::string(state) + " " + vm.bluetooth_adapter_name() +
+        (vm.bluetooth_evidence_active() ? "  REC" : "") +
         (vm.bluetooth_builder() ? " BUILD" : " B OFF") + "  SORT " +
         model::recon_sort_label(vm.bluetooth_sort()) +
         (vm.bluetooth_search().empty() ? "" : "  FIND " + vm.screen_name(vm.bluetooth_search())) :
-        std::string(state) + "  " + vm.bluetooth_adapter_name() + "  " + filter + "  " +
+        std::string(state) + "  " + vm.bluetooth_adapter_name() + "  " + filter +
+        (vm.bluetooth_evidence_active() ? "  REC" : "") + "  " +
         (vm.bluetooth_builder() ? "BUILD ON" : "BUILD OFF") + "  " + vm.bluetooth_status();
     lv_label_set_text(status_, status.c_str());
     const auto status_color = vm.bluetooth_running() ? colors.success : colors.warning;
@@ -324,7 +327,7 @@ void BluetoothCaptureScreen::render() {
     }
     set_key_guide(devices && vm.bluetooth_search_editing() ?
         "Type Query  Backspace Delete  Enter Apply  Esc Cancel" :
-        feed ? "F/X Scroll  T Filter  B Build  I Keys" :
+        feed ? "F/X Scroll  T Filter  B Build  R Record  I Keys" :
         filters ? "F/X Choose  Enter Toggle  I Keys" :
         devices ? "F/X Browse  Enter Actions  D Scan  I Keys" :
         actions ? "F/X Choose  Enter Open  I Keys" :

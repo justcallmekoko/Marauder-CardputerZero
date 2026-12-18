@@ -1,0 +1,359 @@
+#!/usr/bin/python3
+"""Download verified C5 Wardriver release bundles and flash a selected serial port."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+API = "https://api.github.com/repos/justcallmekoko/ESP32DualBandWardriver/releases/latest"
+TARGETS = ("jcmk-c5-wardriver", "lilygo-t-dongle-c5")
+ROOT = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "marauder/c5-wardriver"
+PROGRESS = ROOT / "progress.txt"
+MAX_JSON = 1024 * 1024
+MAX_ASSET = 8 * 1024 * 1024
+AGENT = "Marauder-CardputerZero-C5-Installer"
+ESPTOOL_VENDOR = Path(__file__).resolve().parent / "esptool_4_11"
+sys.path.insert(0, str(ESPTOOL_VENDOR))
+RELEASE_DOWNLOADS = "https://github.com/justcallmekoko/ESP32DualBandWardriver/releases/download/"
+
+
+def emit(key, value):
+    print(f"{key} {str(value).replace(chr(10), ' ').replace(chr(13), ' ')[:180]}", flush=True)
+
+
+def progress(value, message):
+    ROOT.mkdir(parents=True, exist_ok=True)
+    temporary = PROGRESS.with_suffix(".tmp")
+    temporary.write_text(f"{max(0, min(int(value), 100))} {message[:100]}\n", encoding="utf-8")
+    temporary.replace(PROGRESS)
+
+
+def fetch_json(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT,
+                                                                   "Accept": "application/vnd.github+json"}), timeout=15) as response:
+        data = response.read(MAX_JSON + 1)
+    if len(data) > MAX_JSON:
+        raise ValueError("Release metadata exceeds limit")
+    return json.loads(data)
+
+
+def mapping(value, label):
+    if not isinstance(value, dict):
+        raise ValueError(f"Invalid {label}")
+    return value
+
+
+def release():
+    data = mapping(fetch_json(API), "release metadata")
+    if data.get("draft") or data.get("prerelease"):
+        raise ValueError("No stable release available")
+    tag = data.get("tag_name", "")
+    if not re.fullmatch(r"v[0-9][A-Za-z0-9._-]{0,40}", tag):
+        raise ValueError("Invalid release tag")
+    asset_list = data.get("assets")
+    if not isinstance(asset_list, list) or any(not isinstance(asset, dict) or
+           not isinstance(asset.get("name"), str) for asset in asset_list):
+        raise ValueError("Invalid release asset list")
+    assets = {asset["name"]: asset for asset in asset_list}
+    if len(assets) != len(asset_list):
+        raise ValueError("Ambiguous release asset list")
+    if "firmware-manifest.json" not in assets:
+        raise ValueError("Release has no authoritative firmware manifest")
+    manifest_url = assets["firmware-manifest.json"].get("browser_download_url")
+    if manifest_url != RELEASE_DOWNLOADS + tag + "/firmware-manifest.json":
+        raise ValueError("Unexpected release manifest URL")
+    manifest = mapping(fetch_json(manifest_url), "release manifest")
+    if (manifest.get("schemaVersion") != 1 or manifest.get("kind") != "esp32-c5-wardriver-installer-release"
+            or manifest.get("metadataStatus") != "authoritative"
+            or manifest.get("sourceRepository") != "justcallmekoko/ESP32DualBandWardriver"
+            or manifest.get("channel") != "stable" or manifest.get("version") != tag
+            or not re.fullmatch(r"[a-f0-9]{40}", manifest.get("sourceCommit", ""))):
+        raise ValueError("Release manifest identity mismatch")
+    targets = manifest.get("targets")
+    if (not isinstance(targets, list) or any(not isinstance(t, dict) for t in targets)
+            or len(targets) != len(TARGETS) or {t.get("id") for t in targets} != set(TARGETS)):
+        raise ValueError("Incomplete hardware target list")
+    return tag, assets, manifest
+
+
+def target_plan(manifest, target):
+    manifest = mapping(manifest, "firmware manifest")
+    if (manifest.get("schemaVersion") != 1 or manifest.get("kind") != "esp32-c5-wardriver-installer-release"
+            or manifest.get("metadataStatus") != "authoritative"
+            or manifest.get("sourceRepository") != "justcallmekoko/ESP32DualBandWardriver"
+            or manifest.get("channel") != "stable"):
+        raise ValueError("Untrusted firmware manifest")
+    if target not in TARGETS:
+        raise ValueError("Unknown hardware target")
+    targets = manifest.get("targets")
+    if not isinstance(targets, list) or any(not isinstance(t, dict) for t in targets):
+        raise ValueError("Invalid hardware target list")
+    item = next((t for t in targets if t.get("id") == target), None)
+    if item is None:
+        raise ValueError("Hardware target missing from manifest")
+    flash = mapping(item.get("flash"), "flash plan")
+    factory = mapping(flash.get("factory"), "factory plan")
+    update = mapping(flash.get("update"), "update plan")
+    if (item.get("chipFamily") != "ESP32-C5" or item.get("esptoolChip") != "esp32c5"
+            or flash.get("sizeBytes") != 4194304 or flash.get("mode") not in ("dio", "dout", "qio", "qout")
+            or flash.get("frequency") not in ("20m", "26m", "40m", "80m")
+            or factory.get("erase") is not True or update.get("erase") is not False):
+        raise ValueError("Unsupported flash plan")
+    segments = factory.get("segments", [])
+    required = {"bootloader", "partition-table", "ota-data", "application"}
+    if (not isinstance(segments, list) or any(not isinstance(s, dict) for s in segments) or
+            any(sum(s.get("role") == role for s in segments) != 1 for role in required) or
+            any(s.get("role") not in required | {"auxiliary"} for s in segments)):
+        raise ValueError("Incomplete flash plan")
+    if update.get("segments") != [next(s for s in segments if s["role"] == "application")]:
+        raise ValueError("Update image differs from factory image")
+    ranges = []
+    names = set()
+    for segment in segments:
+        name, size, offset, digest = (segment.get(k) for k in ("fileName", "size", "offset", "sha256"))
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,140}", name)
+                or name in names
+                or not isinstance(size, int) or not 0 < size <= MAX_ASSET
+                or not isinstance(offset, int) or offset < 0 or offset + size > flash["sizeBytes"]
+                or offset % 4096 != 0 or not isinstance(digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+            raise ValueError("Invalid flash segment")
+        ranges.append((offset, offset + size))
+        names.add(name)
+    if any(a[1] > b[0] for a, b in zip(sorted(ranges), sorted(ranges)[1:])):
+        raise ValueError("Overlapping flash segments")
+    return flash, segments
+
+
+def cache_dir(tag, target):
+    if not re.fullmatch(r"v[0-9][A-Za-z0-9._-]{0,40}", tag) or target not in TARGETS:
+        raise ValueError("Invalid cached release")
+    return ROOT / tag / target
+
+
+def verified_cache(tag, target):
+    directory = cache_dir(tag, target)
+    manifest = mapping(json.loads((directory / "firmware-manifest.json").read_text(encoding="utf-8")),
+                       "cached firmware manifest")
+    if manifest.get("version") != tag or not re.fullmatch(r"[a-f0-9]{40}", manifest.get("sourceCommit", "")):
+        raise ValueError("Cached release mismatch")
+    flash, segments = target_plan(manifest, target)
+    for segment in segments:
+        path = directory / segment["fileName"]
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != segment["size"]:
+            raise ValueError("Cached firmware file missing or wrong size")
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(131072), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != segment["sha256"]:
+            raise ValueError("Cached firmware hash mismatch")
+    return directory, flash, segments
+
+
+def cached(target):
+    if not ROOT.is_dir():
+        return []
+    found = []
+    for parent in ROOT.iterdir():
+        if parent.is_dir() and re.fullmatch(r"v[0-9][A-Za-z0-9._-]{0,40}", parent.name):
+            try:
+                verified_cache(parent.name, target)
+                found.append(parent.name)
+            except (OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
+                pass
+    def key(tag):
+        return tuple(int(x) for x in re.findall(r"\d+", tag)[:3])
+    return sorted(found, key=key, reverse=True)
+
+
+def list_ports():
+    result = []
+    for pattern in ("ttyUSB*", "ttyACM*"):
+        for path in sorted(Path("/dev").glob(pattern)):
+            if re.fullmatch(r"tty(?:USB|ACM)[0-9]{1,3}", path.name):
+                result.append(str(path))
+    return result[:16]
+
+
+def status(target, online=False):
+    versions = cached(target)
+    for version in versions:
+        emit("CACHED", version)
+    for port in list_ports():
+        emit("PORT", port)
+    if online:
+        tag, _, manifest = release()
+        target_plan(manifest, target)
+        emit("LATEST", tag)
+        emit("STATE", "current" if tag in versions else "available")
+        emit("MESSAGE", "Latest release saved" if tag in versions else f"New release {tag} available. Press D to save.")
+    else:
+        emit("STATE", "ready")
+        emit("MESSAGE", "Verified offline release ready" if versions else "Download a C5 Wardriver release")
+
+
+def download(target):
+    progress(0, "Checking release")
+    tag, assets, manifest = release()
+    _, segments = target_plan(manifest, target)
+    destination = cache_dir(tag, target)
+    try:
+        verified_cache(tag, target)
+        emit("VERSION", tag)
+        emit("STATE", "ready")
+        emit("MESSAGE", "Release already saved and verified")
+        return
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        pass
+    total = sum(s["size"] for s in segments)
+    if shutil.disk_usage(ROOT.parent if ROOT.parent.exists() else Path.home()).free < total + 32 * 1024 * 1024:
+        raise ValueError("Insufficient storage; keep 32 MB free")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".c5-", dir=destination.parent) as temporary:
+        stage = Path(temporary)
+        (stage / "firmware-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        done = 0
+        for segment in segments:
+            name = segment["fileName"]
+            asset = assets.get(name)
+            if not asset or asset.get("size") != segment["size"]:
+                raise ValueError(f"Release asset mismatch: {name}")
+            url = asset.get("browser_download_url", "")
+            if not url.startswith(RELEASE_DOWNLOADS + tag + "/"):
+                raise ValueError("Unexpected release download URL")
+            path = stage / name
+            command = ["/usr/bin/curl", "--location", "--fail", "--silent", "--show-error",
+                       "--proto", "=https", "--proto-redir", "=https", "--max-time", "180",
+                       "--output", str(path), url]
+            with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+                deadline = time.monotonic() + 190
+                while process.poll() is None:
+                    length = path.stat().st_size if path.exists() else 0
+                    if length > segment["size"] or time.monotonic() > deadline:
+                        process.kill()
+                        raise ValueError("Release download exceeded size or time limit")
+                    progress(100 * (done + length) // total, f"Downloading {segment['role']}")
+                    time.sleep(0.2)
+                error = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
+                if process.returncode:
+                    raise ValueError((error or "Release download failed").strip()[:160])
+            length = path.stat().st_size
+            if length != segment["size"] or hashlib.sha256(path.read_bytes()).hexdigest() != segment["sha256"]:
+                raise ValueError(f"Release asset failed SHA-256: {name}")
+            done += length
+        if destination.exists():
+            shutil.rmtree(destination)
+        stage.rename(destination)
+    progress(100, "Verified and saved")
+    emit("VERSION", tag)
+    emit("LATEST", tag)
+    emit("STATE", "ready")
+    emit("MESSAGE", "Release saved for offline flashing")
+
+
+def tool(port, *args, before="default_reset"):
+    command = [sys.executable, "-m", "esptool", "--chip", "esp32c5", "--port", port,
+               "--baud", "460800", "--before", before, "--after", "no_reset", *map(str, args)]
+    result = subprocess.run(command, capture_output=True, text=True,
+                            timeout=600 if args and args[0] == "write_flash" else 180,
+                            cwd=ESPTOOL_VENDOR, env={**os.environ, "PYTHONPATH": str(ESPTOOL_VENDOR)})
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        raise ValueError((detail[-1] if detail else "esptool failed")[:150])
+    return result.stdout
+
+
+def flash(tag, target, port, mode):
+    progress(0, "Preparing C5 flash")
+    if port not in list_ports() or Path(port).is_symlink():
+        raise ValueError("Select an attached serial port")
+    if mode not in ("full", "app"):
+        raise ValueError("Invalid install mode")
+    directory, spec, segments = verified_cache(tag, target)
+    try:
+        import esptool  # noqa: F401
+    except ImportError as error:
+        raise ValueError("Install the esptool package first") from error
+    progress(2, "Connecting to ESP32-C5")
+    identity = tool(port, "flash_id")  # Explicit chip argument rejects another ESP family.
+    capacity = re.search(r"Detected flash size:\s*(\d+)([KM]B)", identity)
+    if not capacity:
+        raise ValueError("Could not verify C5 flash capacity")
+    flash_bytes = int(capacity.group(1)) * (1048576 if capacity.group(2) == "MB" else 1024)
+    if flash_bytes < spec["sizeBytes"]:
+        raise ValueError("C5 flash is smaller than the selected firmware layout")
+    progress(10, "ESP32-C5 verified")
+    by_role = {s["role"]: s for s in segments}
+    # The first connection enters the ROM loader; keep it there across later steps.
+    def connected(*args):
+        return tool(port, *args, before="no_reset")
+    if mode == "app":
+        partition = by_role["partition-table"]
+        with tempfile.TemporaryDirectory() as temporary:
+            current = Path(temporary) / "partition.bin"
+            connected("read_flash", partition["offset"], partition["size"], current)
+            if current.read_bytes() != (directory / partition["fileName"]).read_bytes():
+                raise ValueError("Partition layout differs; use full install")
+        progress(25, "Partition layout verified")
+        application = by_role["application"]
+        # Write app and OTA selector together without booting the old selection between steps.
+        ota = by_role["ota-data"]
+        connected("write_flash", "--flash_mode", "keep", "--flash_freq", "keep",
+                  "--flash_size", "keep", application["offset"], directory / application["fileName"],
+                  ota["offset"], directory / ota["fileName"])
+        progress(85, "App and OTA selector written")
+        verify = (application, ota)
+    else:
+        progress(25, "Erasing and writing full firmware")
+        args = ["write_flash", "--erase-all", "--flash_mode", "keep", "--flash_freq", "keep",
+                "--flash_size", "keep"]
+        for segment in sorted(segments, key=lambda s: s["offset"]):
+            args.extend((segment["offset"], directory / segment["fileName"]))
+        connected(*args)
+        progress(85, "Full firmware written")
+        verify = segments
+    for index, segment in enumerate(verify):
+        with tempfile.TemporaryDirectory() as temporary:
+            current = Path(temporary) / "readback.bin"
+            connected("read_flash", segment["offset"], segment["size"], current)
+            if hashlib.sha256(current.read_bytes()).hexdigest() != segment["sha256"]:
+                raise ValueError(f"Flash verification failed: {segment['role']}")
+        progress(85 + 15 * (index + 1) // len(verify), f"Verified {segment['role']}")
+    emit("STATE", "ready")
+    emit("MESSAGE", "Flash verified. Power-cycle the C5 board.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("status", "check", "download", "flash"))
+    parser.add_argument("--target", choices=TARGETS, default=TARGETS[0])
+    parser.add_argument("--version", default="")
+    parser.add_argument("--port", default="")
+    parser.add_argument("--mode", choices=("full", "app"), default="app")
+    args = parser.parse_args()
+    if args.command in ("status", "check"):
+        status(args.target, args.command == "check")
+    elif args.command == "download":
+        download(args.target)
+    else:
+        flash(args.version, args.target, args.port, args.mode)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        progress(0, "Operation failed")
+        emit("STATE", "error")
+        emit("MESSAGE", str(error))
+        sys.exit(1)

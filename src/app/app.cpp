@@ -200,6 +200,7 @@ private:
         }
         const bool collection_help = view_model_.current_page() == model::AppPage::WifiScan ||
                                      view_model_.current_page() == model::AppPage::LanHosts ||
+                                     view_model_.current_page() == model::AppPage::LanTools ||
                                      view_model_.current_page() == model::AppPage::BluetoothCapture ||
                                      view_model_.current_page() == model::AppPage::WifiChannels ||
                                      view_model_.current_page() == model::AppPage::Pwnagotchi ||
@@ -224,6 +225,23 @@ private:
             const auto result = view_model_.save_recon_session();
             toast_->show(result, result == "Recon session saved" ?
                 view::widgets::ToastTone::Success : view::widgets::ToastTone::Warning, 3200);
+            return true;
+        }
+        if (!long_pressed && (key == 'v' || key == 'V') &&
+            view_model_.current_page() == model::AppPage::LanHosts && !view_model_.lan_offline() &&
+            (view_model_.lan_view() == viewmodel::BaseViewModel::LanView::Hosts ||
+             view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults)) {
+            const auto result = view_model_.save_lan_session();
+            toast_->show(result, result == "LAN session saved" ?
+                view::widgets::ToastTone::Success : view::widgets::ToastTone::Warning, 3200);
+            return true;
+        }
+        if (!long_pressed && (key == 'r' || key == 'R') &&
+            view_model_.current_page() == model::AppPage::BluetoothCapture &&
+            view_model_.bluetooth_view() == 0) {
+            const auto result = view_model_.toggle_bluetooth_evidence();
+            toast_->show(result, view_model_.bluetooth_evidence_active() ?
+                view::widgets::ToastTone::Success : view::widgets::ToastTone::Default, 3200);
             return true;
         }
         if (!long_pressed && (key == 's' || key == 'S')) {
@@ -266,6 +284,8 @@ private:
             return true;
         }
         if (key == 'p' || key == 'P') {
+            if (view_model_.current_page() == model::AppPage::C5Firmware &&
+                (view_model_.c5_busy() || view_model_.c5_confirming())) return true;
             if (!long_pressed) {
                 if (view_model_.pcap_storage_busy()) {
                     toast_->show("Wait for PCAP USB operation to finish", view::widgets::ToastTone::Warning, 3200);
@@ -314,8 +334,19 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::C5Firmware) {
+                if (view_model_.c5_busy()) return true;
+                if (view_model_.c5_confirming()) {
+                    view_model_.c5_cancel_confirm();
+                    return true;
+                }
+            }
             if (view_model_.current_page() == model::AppPage::LanHosts) {
                 view_model_.lan_back();
+                return true;
+            }
+            if (view_model_.current_page() == model::AppPage::LanTools) {
+                view_model_.lan_tools_back();
                 return true;
             }
             if (view_model_.current_page() == model::AppPage::BluetoothAttack) {
@@ -512,10 +543,47 @@ private:
             else if (action == NavigationAction::Back) view_model_.lan_back();
             return true;
         }
+        if (view_model_.current_page() == model::AppPage::LanTools) {
+            if (action == NavigationAction::Previous) view_model_.lan_tools_move(-1);
+            else if (action == NavigationAction::Next) view_model_.lan_tools_move(1);
+            else if (key == LV_KEY_ENTER) view_model_.lan_tools_select();
+            else if (key == 'c' || key == 'C') view_model_.lan_tools_cycle_interface();
+            else if (key == 'd' || key == 'D') view_model_.lan_tools_toggle();
+            else if (action == NavigationAction::Back) view_model_.lan_tools_back();
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::EvidenceFiles) {
+            if (action == NavigationAction::Previous) view_model_.evidence_move(-1);
+            else if (action == NavigationAction::Next) view_model_.evidence_move(1);
+            else if (key == LV_KEY_ENTER) view_model_.evidence_select();
+            else if (key == 'e' || key == 'E') view_model_.evidence_export();
+            else if (key == 'r' || key == 'R') view_model_.evidence_refresh();
+            else if (action == NavigationAction::Back) view_model_.evidence_back();
+            return true;
+        }
         if (view_model_.current_page() == model::AppPage::Updates) {
             if (action == NavigationAction::Previous) { view_model_.move_update_notes(-1); return true; }
             if (action == NavigationAction::Next) { view_model_.move_update_notes(1); return true; }
             if (key == 'd' || key == 'D') { view_model_.check_updates(); return true; }
+        }
+        if (view_model_.current_page() == model::AppPage::C5Firmware) {
+            if (view_model_.c5_busy()) return true;
+            if (long_pressed) return true;
+            if (view_model_.c5_confirming()) {
+                if (key == 'y' || key == 'Y') view_model_.c5_confirm_flash();
+                else if (action == NavigationAction::Back) view_model_.c5_cancel_confirm();
+                return true;
+            }
+            if (key == 't' || key == 'T') view_model_.c5_cycle_target();
+            else if (key == 'v' || key == 'V') view_model_.c5_cycle_version();
+            else if (key == 's' || key == 'S') view_model_.c5_cycle_port();
+            else if (key == 'm' || key == 'M') view_model_.c5_toggle_mode();
+            else if (key == 'd' || key == 'D') view_model_.c5_download();
+            else if (key == 'c' || key == 'C') view_model_.c5_check();
+            else if (key == 'r' || key == 'R') view_model_.c5_refresh();
+            else if (key == LV_KEY_ENTER) view_model_.c5_enter();
+            else if (action == NavigationAction::Back) return false;
+            return true;
         }
         if (view_model_.current_page() == model::AppPage::BluetoothCapture) {
             if ((key == 'd' || key == 'D') &&

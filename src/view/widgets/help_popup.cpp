@@ -379,6 +379,16 @@ void HelpPopup::update_rows(model::AppPage page) {
         entries = {{"F / X", "Browse devices or actions"}, {"ENTER", "Open actions / selected action"},
                    {"D", "Start a new scan"}, {"SPACE", "Pause / resume scan"},
                    {"P", "Start / stop PCAP"}, {"ESC", "Back one level"}};
+    } else if (page == model::AppPage::LanTools) {
+        badge = "LAN ACTIVITY / UDP";
+        entries = {{"F / X", "Browse announcements, services, or replies"},
+                   {"ENTER", "Details, check UDP service, or start search"},
+                   {"C", "Cycle connected LAN interface while stopped"},
+                   {"D", "Pause/resume activity or return to UDP setup"},
+                   {"ESC", "Back one level; stops active collection"},
+                   {"UDP", "R verified reply, N no reply, C closed"},
+                   {"U / E", "Unexpected reply / local error"},
+                   {"PASSIVE", "Only traffic delivered to this link is visible"}};
     } else if (page == model::AppPage::LanHosts) {
         badge = "LAN HOSTS";
         entries = {{"F / X", "Browse methods, hosts, actions, or ports"},
@@ -386,6 +396,7 @@ void HelpPopup::update_rows(model::AppPage page) {
                    {"C", "Cycle connected IPv4 interface"},
                    {"D", "Configure a new local subnet sweep"},
                    {"S", "Browse host filters with live match counts"},
+                   {"V", "Save current LAN evidence, including partial scans"},
                    {"FIND", "Search the local subnet for selected TCP ports"},
                    {"SERVICES", "Choose 23 important services or type ports"},
                    {"PORTS", "Important, first 1024, all 65535, or custom TCP"},
@@ -411,6 +422,7 @@ void HelpPopup::update_rows(model::AppPage page) {
                 badge = "BT FEED";
                 entries = {{"F / X", "Scroll advertisements"}, {"ENTER", "Pause / resume collection"},
                            {"T", "Advertisement filters"}, {"B", "Toggle list builder"},
+                           {"R", "Record received advertisement reports"},
                            {"L", "Observed devices"}, {"D", "Start a new scan"},
                            {"V", "Save observed lists"}, {"ESC", "Back to menu"}};
                 break;

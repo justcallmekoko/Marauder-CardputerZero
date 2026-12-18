@@ -66,7 +66,15 @@ def validate_package(package):
         assert helper.read_bytes() == (
             ROOT / "src/platform/helpers/raw-hci-advertise-session").read_bytes()
 
-        for name in ("radio-client", "radio-service"):
+        c5_helper = payload / "usr/lib/marauder/c5-wardriver-flash"
+        assert c5_helper.is_file() and not c5_helper.is_symlink() and mode(c5_helper) == 0o755
+        assert c5_helper.read_bytes() == (ROOT / "src/platform/helpers/c5-wardriver-flash").read_bytes()
+        c5_target = payload / "usr/lib/marauder/esptool_4_11/esptool/targets/esp32c5.py"
+        assert c5_target.is_file() and not c5_target.is_symlink()
+        assert (payload / "usr/lib/marauder/esptool_4_11/LICENSE").is_file()
+        assert "esptool (>= 4.7)" in (control / "control").read_text()
+
+        for name in ("radio-client", "radio-service", "lan-activity-session"):
             candidate = payload / "usr/lib/marauder" / name
             assert candidate.is_file() and not candidate.is_symlink() and mode(candidate) == 0o755
             assert candidate.read_bytes() == (ROOT / "src/platform/helpers" / name).read_bytes()

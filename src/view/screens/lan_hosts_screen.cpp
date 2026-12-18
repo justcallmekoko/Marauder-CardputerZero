@@ -74,7 +74,7 @@ void LanHostsScreen::render() {
     const auto filter_values = view == View::FilterValues ? vm.lan_filter_values() :
         std::vector<viewmodel::BaseViewModel::LanFilterValue>{};
     lv_label_set_text(title_, view == View::Methods ? "LAN / scan setup" :
-        view == View::Hosts ? "LAN / live hosts" :
+        view == View::Hosts ? (vm.lan_offline() ? "LAN / saved hosts" : "LAN / live hosts") :
         view == View::ServiceSetup ? "LAN / find services" :
         view == View::ServiceEditor ? "LAN / service ports" :
         view == View::ServiceResults ? "LAN / service results" :
@@ -105,11 +105,16 @@ void LanHostsScreen::render() {
     else lv_label_set_text_fmt(count_, "%u hosts", static_cast<unsigned>(scan.hosts.size()));
     lv_obj_set_style_text_color(count_, colors.success, 0);
     std::string status = iface ? iface->name + " " + iface->address : "No connected interface";
-    if (view == View::Methods && !vm.lan_setup_status().empty())
+    if (vm.lan_offline()) status = std::string("OFFLINE ") +
+        (vm.lan_archive_partial() ? "PARTIAL " : "COMPLETE ") + iface->name +
+        "  " + vm.lan_archive_label();
+    else if (view == View::Methods && !vm.lan_setup_status().empty())
         status = vm.lan_setup_status();
     else if (view == View::ServiceResults && iface) status = iface->name + " " +
         std::to_string(scan.tested) + "/" + std::to_string(scan.total) + " IP  " +
         std::to_string(scan.port_checked) + "/" + std::to_string(scan.port_total) + " TCP";
+    else if (view == View::Hosts && iface && scan.total == 0 &&
+             scan.status == "Passive LAN observations") status += "  PASSIVE";
     else if (view == View::Hosts && iface) status += "  " + std::to_string(scan.tested) + "/" +
         std::to_string(scan.total) +
         (scan.scanning ? " LIVE" : scan.tested < scan.total ? " STOP" : " DONE");
@@ -196,7 +201,8 @@ void LanHostsScreen::render() {
                 (host->ports_errors ? " / " + std::to_string(host->ports_errors) + " error" : "") :
                 "Not scanned") +
             (host->ports_observed_at.empty() ? "" :
-                "\nScan  " + host->ports_interface + " " + host->ports_observed_at) +
+                "\nScan  " + host->ports_interface + " " + host->ports_observed_at +
+                (host->ports_scope.empty() ? "" : "\nPorts  " + host->ports_scope)) +
             "\nType  " + host->device_type + " (hint)" +
             "\nOS  " + host->os_hint +
             (host->os_confidence ? "  " + std::to_string(host->os_confidence) + "%" : "");
@@ -243,7 +249,7 @@ void LanHostsScreen::render() {
                               view == View::PortSetup ? 4 :
                               view == View::ServiceSetup ? 2 :
                               host_list ? visible.size() :
-                              view == View::Actions ? 5 :
+                              view == View::Actions ? (vm.lan_offline() ? 4 : 5) :
                               view == View::Ports && host ? host->open_ports.size() : 0;
     const std::size_t cursor = view == View::Methods ? vm.lan_method_cursor() :
                                view == View::FilterCategories || view == View::FilterValues ?
@@ -313,8 +319,9 @@ void LanHostsScreen::render() {
             static constexpr const char* names[] = {
                 "Information", "Probe ports", "Open ports", "OS fingerprint", "Names & services"};
             static constexpr const char* tags[] = {"HOST", "TCP SETUP", "RESULTS", "EVIDENCE", "DNS / MDNS"};
-            lv_label_set_text(row.name, names[index]);
-            lv_label_set_text(row.meta, tags[index]);
+            const auto action = vm.lan_offline() && index ? index + 1 : index;
+            lv_label_set_text(row.name, names[action]);
+            lv_label_set_text(row.meta, tags[action]);
         } else {
             const auto& port = host->open_ports[index];
             lv_label_set_text_fmt(row.name, "TCP %u", port.number);
@@ -334,13 +341,15 @@ void LanHostsScreen::render() {
                                    (view == View::Methods && index >= 3) ?
                                    colors.success : colors.info, 0);
     }
-    set_key_guide(view == View::Methods ? "F/X Method  Enter Select  C Link  I Keys" :
-                  view == View::Hosts ? "F/X Host  Enter Actions  S Filter  D Scan  I Keys" :
+    set_key_guide(vm.lan_offline() && view == View::Hosts ?
+                      "F/X Host  Enter Evidence  S Filter  Esc Files" :
+                  view == View::Methods ? "F/X Method  Enter Select  C Link  I Keys" :
+                  view == View::Hosts ? "F/X Host  Enter Actions  V Save  I Keys" :
                   view == View::FilterCategories ? "F/X Type  Enter Browse  Esc Hosts" :
                   view == View::FilterValues ? "F/X Filter  Enter Apply  Esc Back" :
                   view == View::ServiceSetup ? "F/X Scope  Enter Search/Edit  C Link  Esc Back" :
                   view == View::ServiceEditor ? "Sym+V Comma  Bksp  Enter Search  Esc" :
-                  view == View::ServiceResults ? "F/X Host  Enter Actions  S Filter  D New  Esc" :
+                  view == View::ServiceResults ? "F/X Host  Enter Actions  V Save  D New  Esc" :
                   view == View::PortSetup ? "F/X Scope  Enter Probe/Edit  Esc Actions" :
                   view == View::PortEditor ? "Sym+V Comma  Bksp  Enter Probe  Esc" :
                   view == View::ServiceDetail ? "F/X Scroll  Enter Retry  Esc Ports" :

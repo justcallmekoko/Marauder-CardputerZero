@@ -634,6 +634,46 @@ Snapshot Session::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return state_;
 }
+bool Session::observe_passive(const Interface& iface, const std::string& ip,
+                              const std::string& mac, const std::string& protocol) {
+    std::uint32_t address{};
+    if (!ipv4(ip, address) || !address || address == 0xffffffff ||
+        mac.size() != 17 || iface.name.empty()) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (iface_.name != iface.name || iface_.address != iface.address) {
+        if (state_.scanning || state_.probing_ports) return false;
+        state_ = {};
+        iface_ = iface;
+    }
+    auto found = std::find_if(state_.hosts.begin(), state_.hosts.end(),
+        [&](const Host& host) { return host.ip == ip; });
+    bool changed = false;
+    if (found == state_.hosts.end()) {
+        if (state_.hosts.size() >= 254) return false;
+        Host host;
+        host.ip = ip;
+        host.mac = mac;
+        host.discovery = "Passive " + protocol;
+        state_.hosts.push_back(std::move(host));
+        changed = true;
+        std::sort(state_.hosts.begin(), state_.hosts.end(), [](const Host& left, const Host& right) {
+            std::uint32_t a{}, b{};
+            ipv4(left.ip, a); ipv4(right.ip, b);
+            return a < b;
+        });
+    } else {
+        if (found->mac.empty()) { found->mac = mac; changed = true; }
+        const auto evidence = "Passive " + protocol;
+        if (found->discovery.find(evidence) == std::string::npos) {
+            found->discovery += ", " + evidence;
+            changed = true;
+        }
+    }
+    if (!changed) return false;
+    state_.status = "Passive LAN observations";
+    ++state_.generation;
+    return true;
+}
 
 void Session::discover(Interface iface, unsigned methods) {
 #if defined(__linux__) && !USE_DESKTOP
@@ -843,6 +883,7 @@ bool Session::inspect(std::string ip, std::vector<unsigned> ports, std::string s
         found->ports_total = static_cast<unsigned>(ports.size());
         found->ports_interface = iface_.name;
         found->ports_observed_at = local_timestamp();
+        found->ports_scope = scope;
         found->os_hint = "Inconclusive";
         found->os_evidence = "Port scan in progress";
         found->os_confidence = 0;
