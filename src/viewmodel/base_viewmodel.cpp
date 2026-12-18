@@ -1023,7 +1023,8 @@ void BaseViewModel::c5_cancel_confirm() {
 void BaseViewModel::c5_enter() {
     if (c5_job_.valid()) return;
     if (c5_result_.cached.empty() || c5_result_.ports.empty()) {
-        c5_result_.message = "Save firmware and connect a C5 USB serial port first.";
+        c5_result_.message = c5_result_.cached.empty() ? "Download firmware first." :
+            "Connect C5 via USB, then press R.";
         c5_generation_.set(c5_generation_.value() + 1);
         return;
     }
