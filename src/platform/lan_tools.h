@@ -48,7 +48,7 @@ struct UdpResult {
 struct UdpSnapshot {
     std::vector<UdpResult> results;
     std::string status;
-    unsigned tested{}, total{}, closed{}, no_reply{}, errors{};
+    unsigned tested{}, total{}, closed{}, no_reply{}, unexpected{}, errors{};
     bool running{};
     std::uint64_t generation{};
 };

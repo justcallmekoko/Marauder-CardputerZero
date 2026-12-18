@@ -386,7 +386,8 @@ void HelpPopup::update_rows(model::AppPage page) {
                    {"C", "Cycle connected LAN interface while stopped"},
                    {"D", "Pause/resume activity or return to UDP setup"},
                    {"ESC", "Back one level; stops active collection"},
-                   {"UDP", "Reply confirms service; no reply is inconclusive"},
+                   {"UDP", "R verified reply, N no reply, C closed"},
+                   {"U / E", "Unexpected reply / local error"},
                    {"PASSIVE", "Only traffic delivered to this link is visible"}};
     } else if (page == model::AppPage::LanHosts) {
         badge = "LAN HOSTS";

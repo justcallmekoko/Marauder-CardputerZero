@@ -672,8 +672,10 @@ void BaseViewModel::lan_tools_move(int direction) {
 }
 void BaseViewModel::lan_tools_select() {
     if (lan_tools_view_ == LanToolsView::Activity) {
-        if (lan_tools_cursor_ < lan_activity_snapshot_.events.size())
+        if (lan_tools_cursor_ < lan_activity_snapshot_.events.size()) {
+            lan_tools_detail_event_ = lan_activity_snapshot_.events[lan_tools_cursor_];
             lan_tools_view_ = LanToolsView::ActivityDetail;
+        }
         else lan_tools_toggle();
     } else if (lan_tools_view_ == LanToolsView::UdpSetup) {
         if (lan_tools_cursor_ < 3) {

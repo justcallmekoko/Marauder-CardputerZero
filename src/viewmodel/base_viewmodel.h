@@ -427,6 +427,7 @@ public:
             &lan_tools_interfaces_[lan_tools_interface_index_] : nullptr;
     }
     const auto& lan_activity_snapshot() const { return lan_activity_snapshot_; }
+    const auto& lan_tools_detail_event() const { return lan_tools_detail_event_; }
     const auto& lan_udp_snapshot() const { return lan_udp_snapshot_; }
     std::size_t lan_tools_cursor() const { return lan_tools_cursor_; }
     unsigned lan_udp_services() const { return lan_udp_services_; }
@@ -1261,6 +1262,7 @@ private:
     platform::lantools::ActivitySession lan_activity_session_;
     platform::lantools::UdpSession lan_udp_session_;
     platform::lantools::ActivitySnapshot lan_activity_snapshot_;
+    platform::lantools::ActivityEvent lan_tools_detail_event_;
     platform::lantools::UdpSnapshot lan_udp_snapshot_;
     std::vector<platform::lan::Interface> lan_tools_interfaces_;
     reactive::IntSubject lan_tools_generation_{0};

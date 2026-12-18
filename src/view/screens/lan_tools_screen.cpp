@@ -75,6 +75,7 @@ void LanToolsScreen::render() {
     else summary = "R " + std::to_string(udp.results.size()) +
                    "  N " + std::to_string(udp.no_reply) +
                    "  C " + std::to_string(udp.closed) +
+                   "  U " + std::to_string(udp.unexpected) +
                    "  E " + std::to_string(udp.errors) + "  " +
                    std::to_string(udp.tested) + "/" + std::to_string(udp.total);
     lv_label_set_text(summary_, summary.c_str());
@@ -90,8 +91,8 @@ void LanToolsScreen::render() {
     const bool details = view == View::ActivityDetail || view == View::UdpDetail;
     if (details) {
         std::string text;
-        if (view == View::ActivityDetail && vm.lan_tools_cursor() < activity.events.size()) {
-            const auto& item = activity.events[vm.lan_tools_cursor()];
+        if (view == View::ActivityDetail) {
+            const auto& item = vm.lan_tools_detail_event();
             char when[20]{};
             const auto value = static_cast<std::time_t>(item.time);
             std::tm local{};

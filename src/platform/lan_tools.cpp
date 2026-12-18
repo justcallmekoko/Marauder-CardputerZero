@@ -73,7 +73,7 @@ unsigned service_port(unsigned service) {
     return service == Dns ? 53 : service == Ntp ? 123 : 5683;
 }
 
-enum class ProbeResult { Answer, Closed, NoReply, Error };
+enum class ProbeResult { Answer, Closed, NoReply, Unexpected, Error };
 #if defined(__linux__) && !USE_DESKTOP
 ProbeResult probe(const lan::Interface& iface, const std::string& ip, unsigned service,
                   std::string& detail) {
@@ -101,14 +101,15 @@ ProbeResult probe(const lan::Interface& iface, const std::string& ip, unsigned s
     if (send(fd, request.data(), request.size(), 0) != static_cast<ssize_t>(request.size()))
         return finish(ProbeResult::Error);
     pollfd waiting{fd, static_cast<short>(POLLIN | POLLERR), 0};
-    if (poll(&waiting, 1, 300) <= 0) return finish(ProbeResult::NoReply);
+    const auto ready = poll(&waiting, 1, 300);
+    if (ready <= 0) return finish(ready == 0 ? ProbeResult::NoReply : ProbeResult::Error);
     std::array<std::uint8_t, 512> buffer{};
     const auto length = recv(fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
     if (length < 0)
         return finish(errno == ECONNREFUSED ? ProbeResult::Closed :
                       (errno == EAGAIN || errno == EWOULDBLOCK) ? ProbeResult::NoReply : ProbeResult::Error);
     std::vector<std::uint8_t> reply(buffer.begin(), buffer.begin() + length);
-    return finish(valid_reply(service, reply, request, detail) ? ProbeResult::Answer : ProbeResult::NoReply);
+    return finish(valid_reply(service, reply, request, detail) ? ProbeResult::Answer : ProbeResult::Unexpected);
 }
 #else
 ProbeResult probe(const lan::Interface&, const std::string&, unsigned, std::string&) {
@@ -291,6 +292,7 @@ void UdpSession::scan(lan::Interface iface, unsigned services) {
                                               std::move(detail), service_port(tasks[item].service)});
                 else if (result == ProbeResult::Closed) ++state_.closed;
                 else if (result == ProbeResult::NoReply) ++state_.no_reply;
+                else if (result == ProbeResult::Unexpected) ++state_.unexpected;
                 else ++state_.errors;
                 ++state_.generation;
             }
