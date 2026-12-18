@@ -6,6 +6,8 @@
 
 #include "asset_manager.h"
 
+#include "pixel_grid_font.h"
+
 #include "logger.h"
 
 #if LV_USE_FREETYPE
@@ -83,6 +85,16 @@ struct AssetManager::LoadedFont {
     lv_font_t* font;
 };
 
+struct AssetManager::LoadedStandardFont {
+    uint32_t size;
+    StandardFontWeight weight;
+    PixelGridFont grid;
+
+    LoadedStandardFont(uint32_t requested_size, StandardFontWeight requested_weight,
+                       lv_font_t* metrics, const lv_font_t* fallback)
+        : size(requested_size), weight(requested_weight), grid(metrics, fallback) {}
+};
+
 AssetManager::AssetManager(std::string app_name, std::filesystem::path cmake_assets_root) {
     add_root_if_valid(std::move(cmake_assets_root));
     add_root_if_valid(default_cmake_assets_root());
@@ -91,6 +103,7 @@ AssetManager::AssetManager(std::string app_name, std::filesystem::path cmake_ass
 }
 
 AssetManager::~AssetManager() {
+    standard_fonts_.clear();
 #if LV_USE_FREETYPE
     for (auto& loaded_font : loaded_fonts_) {
         if (loaded_font && loaded_font->font) {
@@ -168,12 +181,13 @@ lv_font_t* AssetManager::load_font(const std::filesystem::path& file_name, uint3
 }
 
 lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight weight) {
+    auto existing = std::find_if(standard_fonts_.begin(), standard_fonts_.end(),
+        [size, weight](const auto& loaded) { return loaded->size == size && loaded->weight == weight; });
+    if (existing != standard_fonts_.end()) return (*existing)->grid.font();
+
     auto* pixel = load_font("Marauder-Handheld.ttf", size);
 #if USE_DESKTOP
-    if (pixel) pixel->fallback = &lv_font_montserrat_12;
-    LV_UNUSED(size);
-    LV_UNUSED(weight);
-    return pixel;
+    const lv_font_t* fallback = &lv_font_montserrat_12;
 #else
     const char* path = weight == StandardFontWeight::Regular
                            ? kNotoSansCjkRegular
@@ -182,9 +196,13 @@ lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight we
     if (font) {
         font->fallback = fallback_font(size);
     }
-    if (pixel) pixel->fallback = font ? font : fallback_font(size);
-    return pixel ? pixel : font;
+    const lv_font_t* fallback = font ? font : fallback_font(size);
 #endif
+    if (!pixel) return const_cast<lv_font_t*>(fallback);
+    auto standard = std::make_unique<LoadedStandardFont>(size, weight, pixel, fallback);
+    auto* result = standard->grid.font();
+    standard_fonts_.push_back(std::move(standard));
+    return result;
 }
 
 void AssetManager::add_root_if_valid(std::filesystem::path path) {
