@@ -42,6 +42,7 @@
 #include "karma.h"
 #include "recon_session.h"
 #include "app_update.h"
+#include "c5_firmware.h"
 #include "cluster_core.h"
 #include "cluster_crypto.h"
 #include "cluster_pn.h"
@@ -688,6 +689,24 @@ public:
     void next_system_info_page();
     void toggle_system_info_details();
     void show_updates_page();
+    void show_c5_firmware_page();
+    void c5_check();
+    void c5_download();
+    void c5_cycle_target();
+    void c5_cycle_port();
+    void c5_cycle_version();
+    void c5_toggle_mode();
+    void c5_enter();
+    void c5_cancel_confirm();
+    bool c5_busy() const { return c5_job_.valid(); }
+    bool c5_confirming() const { return c5_confirm_; }
+    const platform::c5firmware::Result& c5_result() const { return c5_result_; }
+    const std::string& c5_progress() const { return c5_progress_; }
+    const char* c5_target() const { return c5_lilygo_ ? "LilyGo T-Dongle C5" : "JCMK C5 Wardriver"; }
+    std::string c5_port() const;
+    std::string c5_version() const;
+    bool c5_full_install() const { return c5_full_; }
+    lv_subject_t* c5_subject() { return c5_generation_.native(); }
     void check_updates();
     void move_update_notes(int direction);
     bool update_busy() const { return update_job_.valid(); }
@@ -1202,6 +1221,12 @@ private:
     void start_credential_inspection();
     model::SystemInfoModel system_info_;
     platform::update::Result update_result_;
+    platform::c5firmware::Result c5_result_;
+    std::future<platform::c5firmware::Result> c5_job_;
+    reactive::IntSubject c5_generation_{0};
+    std::string c5_progress_;
+    std::size_t c5_version_cursor_{}, c5_port_cursor_{};
+    bool c5_lilygo_{}, c5_full_{}, c5_confirm_{};
     std::future<platform::update::Result> update_job_;
     reactive::IntSubject update_generation_{0};
     std::size_t update_note_offset_{};

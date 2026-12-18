@@ -543,6 +543,23 @@ private:
             if (action == NavigationAction::Next) { view_model_.move_update_notes(1); return true; }
             if (key == 'd' || key == 'D') { view_model_.check_updates(); return true; }
         }
+        if (view_model_.current_page() == model::AppPage::C5Firmware) {
+            if (view_model_.c5_busy()) return true;
+            if (view_model_.c5_confirming()) {
+                if (key == LV_KEY_ENTER) view_model_.c5_enter();
+                else if (action == NavigationAction::Back) view_model_.c5_cancel_confirm();
+                return true;
+            }
+            if (key == 't' || key == 'T') view_model_.c5_cycle_target();
+            else if (key == 'v' || key == 'V') view_model_.c5_cycle_version();
+            else if (key == 's' || key == 'S') view_model_.c5_cycle_port();
+            else if (key == 'm' || key == 'M') view_model_.c5_toggle_mode();
+            else if (key == 'd' || key == 'D') view_model_.c5_download();
+            else if (key == 'c' || key == 'C') view_model_.c5_check();
+            else if (key == LV_KEY_ENTER) view_model_.c5_enter();
+            else if (action == NavigationAction::Back) return false;
+            return true;
+        }
         if (view_model_.current_page() == model::AppPage::BluetoothCapture) {
             if ((key == 'd' || key == 'D') &&
                 (view_model_.bluetooth_view() == 0 || view_model_.bluetooth_view() == 2)) {

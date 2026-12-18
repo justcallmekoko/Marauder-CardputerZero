@@ -38,6 +38,7 @@ enum class AppPage {
     EvidenceFiles,
     Activity,
     Updates,
+    C5Firmware,
     WifiChannels,
     Pwnagotchi,
     BluetoothActivity,

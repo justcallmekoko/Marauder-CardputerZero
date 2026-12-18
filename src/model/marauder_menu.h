@@ -81,6 +81,7 @@ enum class MarauderMenuAction {
     OpenAdapters,
     OpenDiagnostics,
     OpenUpdates,
+    OpenC5Firmware,
     OpenActivity,
     CycleBatteryDisplay,
     CycleCensor,

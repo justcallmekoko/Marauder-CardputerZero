@@ -318,6 +318,7 @@ BaseViewModel::~BaseViewModel() {
     if (credential_import_job_.valid()) credential_import_job_.wait();
     if (credential_check_job_.valid()) credential_check_job_.wait();
     if (update_job_.valid()) update_job_.wait();
+    if (c5_job_.valid()) c5_job_.wait();
     bluetooth_advertise_session_.stop();
     bluetooth_raw_hci_session_.stop();
     (void)bluetooth_sound_session_.stop();
@@ -933,6 +934,110 @@ void BaseViewModel::show_updates_page() {
     model_.set_current_page(model::AppPage::Updates);
     publish_navigation();
     check_updates();
+}
+void BaseViewModel::show_c5_firmware_page() {
+    stop_wifi_capture();
+    model_.set_current_page(model::AppPage::C5Firmware);
+    publish_navigation();
+    c5_confirm_ = false;
+    c5_progress_.clear();
+    if (!c5_job_.valid()) {
+        c5_result_ = {"checking", "Looking for saved firmware..."};
+        const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
+        c5_job_ = std::async(std::launch::async, [target] { return platform::c5firmware::run("status", target); });
+    }
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+std::string BaseViewModel::c5_port() const {
+    return c5_result_.ports.empty() ? "No USB serial port" :
+        c5_result_.ports[std::min(c5_port_cursor_, c5_result_.ports.size() - 1)];
+}
+std::string BaseViewModel::c5_version() const {
+    return c5_result_.cached.empty() ? "None saved" :
+        c5_result_.cached[std::min(c5_version_cursor_, c5_result_.cached.size() - 1)];
+}
+void BaseViewModel::c5_check() {
+    if (c5_job_.valid()) return;
+    c5_confirm_ = false;
+    c5_progress_.clear();
+    c5_result_.message = "Checking latest release...";
+    const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
+    c5_job_ = std::async(std::launch::async, [target] { return platform::c5firmware::run("check", target); });
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+void BaseViewModel::c5_download() {
+    if (c5_job_.valid()) return;
+    c5_confirm_ = false;
+    c5_progress_.clear();
+    c5_result_.message = "Downloading verified firmware...";
+    const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
+    c5_job_ = std::async(std::launch::async, [target] {
+        auto outcome = platform::c5firmware::run("download", target);
+        if (outcome.state != "error") {
+            auto inventory = platform::c5firmware::run("status", target);
+            outcome.cached = std::move(inventory.cached);
+            outcome.ports = std::move(inventory.ports);
+        }
+        return outcome;
+    });
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+void BaseViewModel::c5_cycle_target() {
+    if (c5_job_.valid()) return;
+    c5_lilygo_ = !c5_lilygo_;
+    c5_version_cursor_ = 0;
+    c5_confirm_ = false;
+    show_c5_firmware_page();
+}
+void BaseViewModel::c5_cycle_port() {
+    if (c5_job_.valid() || c5_result_.ports.empty()) return;
+    c5_port_cursor_ = (c5_port_cursor_ + 1) % c5_result_.ports.size();
+    c5_confirm_ = false;
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+void BaseViewModel::c5_cycle_version() {
+    if (c5_job_.valid() || c5_result_.cached.empty()) return;
+    c5_version_cursor_ = (c5_version_cursor_ + 1) % c5_result_.cached.size();
+    c5_confirm_ = false;
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+void BaseViewModel::c5_toggle_mode() {
+    if (c5_job_.valid()) return;
+    c5_full_ = !c5_full_;
+    c5_confirm_ = false;
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+void BaseViewModel::c5_cancel_confirm() {
+    c5_confirm_ = false;
+    c5_generation_.set(c5_generation_.value() + 1);
+}
+void BaseViewModel::c5_enter() {
+    if (c5_job_.valid()) return;
+    if (c5_result_.cached.empty() || c5_result_.ports.empty()) {
+        c5_result_.message = "Save firmware and connect a C5 USB serial port first.";
+        c5_generation_.set(c5_generation_.value() + 1);
+        return;
+    }
+    if (!c5_confirm_) {
+        c5_confirm_ = true;
+        c5_generation_.set(c5_generation_.value() + 1);
+        return;
+    }
+    c5_confirm_ = false;
+    c5_progress_.clear();
+    c5_result_.message = "Flashing. Do not disconnect the C5...";
+    const std::string target = c5_lilygo_ ? "lilygo-t-dongle-c5" : "jcmk-c5-wardriver";
+    const auto version = c5_version();
+    const auto port = c5_port();
+    const std::string mode = c5_full_ ? "full" : "app";
+    c5_job_ = std::async(std::launch::async, [target, version, port, mode] {
+        auto outcome = platform::c5firmware::run("flash", target, version, port, mode);
+        auto inventory = platform::c5firmware::run("status", target);
+        outcome.cached = std::move(inventory.cached);
+        outcome.ports = std::move(inventory.ports);
+        return outcome;
+    });
+    c5_generation_.set(c5_generation_.value() + 1);
 }
 void BaseViewModel::check_updates() {
     if (update_job_.valid()) return;
@@ -5353,6 +5458,9 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::OpenUpdates:
             show_updates_page();
             break;
+        case Action::OpenC5Firmware:
+            show_c5_firmware_page();
+            break;
         case model::MarauderMenuAction::OpenActivity:
             model_.set_current_page(model::AppPage::Activity);
             publish_navigation();
@@ -7129,6 +7237,20 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
             catch (const std::exception&) { self->update_result_ = {"error", {}, {}, "Update check failed", {}}; }
             self->update_note_offset_ = 0;
             self->update_generation_.set(self->update_generation_.value() + 1);
+        }
+        if (self->c5_job_.valid()) {
+            const auto progress = platform::c5firmware::progress();
+            if (progress != self->c5_progress_) {
+                self->c5_progress_ = progress;
+                self->c5_generation_.set(self->c5_generation_.value() + 1);
+            }
+            if (self->c5_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                try { self->c5_result_ = self->c5_job_.get(); }
+                catch (const std::exception&) { self->c5_result_ = {"error", "C5 operation failed"}; }
+                self->c5_version_cursor_ = 0;
+                self->c5_port_cursor_ = 0;
+                self->c5_generation_.set(self->c5_generation_.value() + 1);
+            }
         }
         if (self->recon_job_.valid() &&
             self->recon_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {

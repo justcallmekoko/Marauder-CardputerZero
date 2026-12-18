@@ -31,6 +31,7 @@
 #include "bluetooth_capture_screen.h"
 #include "credential_import_screen.h"
 #include "updates_screen.h"
+#include "c5_firmware_screen.h"
 
 namespace app {
 namespace {
@@ -130,6 +131,11 @@ void ScreenManager::flush_requested_page() {
             return;
         case model::AppPage::Updates:
             load_screen(std::make_unique<screen::UpdatesScreen>(view_model_, assets_));
+            loaded_page_ = requested_page_;
+            has_loaded_page_ = true;
+            return;
+        case model::AppPage::C5Firmware:
+            load_screen(std::make_unique<screen::C5FirmwareScreen>(view_model_, assets_));
             loaded_page_ = requested_page_;
             has_loaded_page_ = true;
             return;

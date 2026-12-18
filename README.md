@@ -51,6 +51,8 @@ The [wiki](https://github.com/justcallmekoko/Marauder-CardputerZero/wiki) provid
 
 **Device → Expansion USB** switches the top expansion connector's HAT_P0/P1 pins between GPIO26/GPIO23 and the USB hub. USB mode also enables the expansion 5 V output so an attached USB peripheral can be powered. The choice is saved and applied when Marauder starts; on normal exit, Marauder restores the pin routing and expansion power states it found before launch. Expansion 5 V may remain on while the app is open if GPS or another function also uses it. The on-screen value shows the live routing. Other Cardputer USB ports are unaffected.
 
+**Device → C5 Wardriver Flash** checks the latest stable [C5 Wardriver release](https://github.com/justcallmekoko/ESP32DualBandWardriver/releases), downloads its authoritative manifest and complete image set for the chosen board, and keeps verified releases for offline use. Choose the exact JCMK C5 Wardriver or LilyGo T-Dongle C5 hardware, a connected USB serial port, a saved version, and either an app update or full install. App update first checks the connected C5's partition table, writes the application and app0 selector, and keeps other flash contents. Full install erases the entire C5 flash, including settings and logs, then writes and verifies the release's bootloader, partition table, OTA data, and application. The screen asks for confirmation before either flash. [Flashing guide](docs/C5-Wardriver-Flashing.md).
+
 ## Keyboard basics
 
 Use `F`/`X` for up/down and `Z`/`C` for left/right. `Enter` selects and `Esc` goes back; at the launcher, `Esc` asks for confirmation before exit. Menus wrap at their edges. The bottom strip shows screen-specific shortcuts; `I` or the printed **HELP** key opens a scrolling guide on collection screens.
@@ -94,4 +96,4 @@ Maintainers preparing a Store submission can follow the [release and submission 
 
 ## Use and license
 
-Use radio tools only on systems and networks you are authorized to test. The source is licensed under [AGPL-3.0](LICENSE); retained template code, the Remote ID adaptation, fonts, and icons carry their own notices in the repository.
+Use radio tools only on systems and networks you are authorized to test. The source is licensed under [AGPL-3.0](LICENSE); retained template code, the Remote ID adaptation, fonts, icons, and bundled Espressif esptool carry their own notices in the repository.

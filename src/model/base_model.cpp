@@ -382,6 +382,7 @@ void BaseModel::toggle_page() {
         case AppPage::ReconSessions:
         case AppPage::Activity:
         case AppPage::Updates:
+        case AppPage::C5Firmware:
         case AppPage::Diagnostics:
             current_page_ = AppPage::Dashboard;
             break;
