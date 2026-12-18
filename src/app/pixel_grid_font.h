@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
 #include "lvgl.h"
@@ -12,7 +12,7 @@ namespace app {
 // FreeType still supplies the requested size's advance, bearing and line metrics.
 class PixelGridFont {
 public:
-    PixelGridFont(lv_font_t* metrics, const lv_font_t* fallback);
+    PixelGridFont(lv_font_t* metrics, const lv_font_t* fallback, std::uint32_t size);
     ~PixelGridFont();
 
     PixelGridFont(const PixelGridFont&) = delete;
@@ -27,6 +27,7 @@ private:
 
     lv_font_t* metrics_;
     lv_font_t font_{};
+    std::uint32_t size_;
     std::array<lv_draw_buf_t*, 95> bitmaps_{};
 };
 

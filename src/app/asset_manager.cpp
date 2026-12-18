@@ -92,7 +92,7 @@ struct AssetManager::LoadedStandardFont {
 
     LoadedStandardFont(uint32_t requested_size, StandardFontWeight requested_weight,
                        lv_font_t* metrics, const lv_font_t* fallback)
-        : size(requested_size), weight(requested_weight), grid(metrics, fallback) {}
+        : size(requested_size), weight(requested_weight), grid(metrics, fallback, requested_size) {}
 };
 
 AssetManager::AssetManager(std::string app_name, std::filesystem::path cmake_assets_root) {
