@@ -33,6 +33,8 @@ int main() {
                 CHECK(lv_font_get_glyph_dsc(crisp, &after, letter, 0));
                 CHECK(after.adv_w >= before.adv_w);
                 CHECK(after.adv_w >= after.ofs_x + after.box_w);
+                CHECK(after.ofs_y >= -crisp->base_line);
+                CHECK(after.ofs_y + after.box_h <= crisp->line_height - crisp->base_line);
 
                 const auto& columns = app::handheld::kAsciiColumns[letter - 0x20];
                 int first_col = 5;
