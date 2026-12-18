@@ -284,6 +284,8 @@ private:
             return true;
         }
         if (key == 'p' || key == 'P') {
+            if (view_model_.current_page() == model::AppPage::C5Firmware &&
+                (view_model_.c5_busy() || view_model_.c5_confirming())) return true;
             if (!long_pressed) {
                 if (view_model_.pcap_storage_busy()) {
                     toast_->show("Wait for PCAP USB operation to finish", view::widgets::ToastTone::Warning, 3200);
