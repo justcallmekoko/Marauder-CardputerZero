@@ -62,6 +62,7 @@ void configure_label(lv_obj_t* label,
     lv_obj_set_width(label, width);
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, 0);
     reactive::bind_theme(label, dark_mode_subject, reactive::ThemeRole::Text);
 }
 
@@ -178,6 +179,7 @@ void TitleBar::build() {
 
     refresh_time();
     refresh_activity();
+    refresh_device_status();
     reactive::observe_obj(core_obj_, view_model_.battery_display_subject(), [](lv_observer_t* observer, lv_subject_t*) {
         static_cast<TitleBar*>(lv_observer_get_user_data(observer))->refresh_device_status();
     }, this);
