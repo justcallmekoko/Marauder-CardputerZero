@@ -200,6 +200,7 @@ private:
         }
         const bool collection_help = view_model_.current_page() == model::AppPage::WifiScan ||
                                      view_model_.current_page() == model::AppPage::LanHosts ||
+                                     view_model_.current_page() == model::AppPage::LanTools ||
                                      view_model_.current_page() == model::AppPage::BluetoothCapture ||
                                      view_model_.current_page() == model::AppPage::WifiChannels ||
                                      view_model_.current_page() == model::AppPage::Pwnagotchi ||
@@ -333,6 +334,10 @@ private:
         if (key == LV_KEY_ESC && !long_pressed) {
             if (view_model_.current_page() == model::AppPage::LanHosts) {
                 view_model_.lan_back();
+                return true;
+            }
+            if (view_model_.current_page() == model::AppPage::LanTools) {
+                view_model_.lan_tools_back();
                 return true;
             }
             if (view_model_.current_page() == model::AppPage::BluetoothAttack) {
@@ -527,6 +532,15 @@ private:
                       view_model_.lan_view() == viewmodel::BaseViewModel::LanView::ServiceResults))
                 view_model_.cycle_lan_interface();
             else if (action == NavigationAction::Back) view_model_.lan_back();
+            return true;
+        }
+        if (view_model_.current_page() == model::AppPage::LanTools) {
+            if (action == NavigationAction::Previous) view_model_.lan_tools_move(-1);
+            else if (action == NavigationAction::Next) view_model_.lan_tools_move(1);
+            else if (key == LV_KEY_ENTER) view_model_.lan_tools_select();
+            else if (key == 'c' || key == 'C') view_model_.lan_tools_cycle_interface();
+            else if (key == 'd' || key == 'D') view_model_.lan_tools_toggle();
+            else if (action == NavigationAction::Back) view_model_.lan_tools_back();
             return true;
         }
         if (view_model_.current_page() == model::AppPage::EvidenceFiles) {

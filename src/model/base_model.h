@@ -22,6 +22,7 @@ enum class AppPage {
     WifiScan = 2,
     Diagnostics = 3,
     LanHosts,
+    LanTools,
     RadioSetup,
     BluetoothAdapters,
     Traffic,

@@ -38,6 +38,8 @@ enum class MarauderMenuAction {
     OpenWifiScan,
     OpenLanHosts,
     OpenLanServices,
+    OpenLanActivity,
+    OpenLanUdp,
     OpenStations,
     OpenProbeRequests,
     OpenDeauth,

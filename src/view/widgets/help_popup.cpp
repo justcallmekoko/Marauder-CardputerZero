@@ -379,6 +379,15 @@ void HelpPopup::update_rows(model::AppPage page) {
         entries = {{"F / X", "Browse devices or actions"}, {"ENTER", "Open actions / selected action"},
                    {"D", "Start a new scan"}, {"SPACE", "Pause / resume scan"},
                    {"P", "Start / stop PCAP"}, {"ESC", "Back one level"}};
+    } else if (page == model::AppPage::LanTools) {
+        badge = "LAN ACTIVITY / UDP";
+        entries = {{"F / X", "Browse announcements, services, or replies"},
+                   {"ENTER", "Details, check UDP service, or start search"},
+                   {"C", "Cycle connected LAN interface while stopped"},
+                   {"D", "Pause/resume activity or return to UDP setup"},
+                   {"ESC", "Back one level; stops active collection"},
+                   {"UDP", "Reply confirms service; no reply is inconclusive"},
+                   {"PASSIVE", "Only traffic delivered to this link is visible"}};
     } else if (page == model::AppPage::LanHosts) {
         badge = "LAN HOSTS";
         entries = {{"F / X", "Browse methods, hosts, actions, or ports"},
