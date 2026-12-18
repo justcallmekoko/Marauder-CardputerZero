@@ -171,7 +171,10 @@ def account_stats(service, home):
             values = (rank, month_rank, wifi, bluetooth, wifi + bluetooth + cellular,
                       locations, gps_wifi)
         else:
-            values = (count(result.get("your_rank")), 0,
+            rank = result.get("your_rank")
+            if isinstance(rank, dict):
+                rank = rank.get("all_time")
+            values = (count(rank), 0,
                       required_count(result.get("wifi"), "Wi-Fi"),
                       required_count(result.get("ble"), "Bluetooth"),
                       required_count(result.get("total"), "total"),
