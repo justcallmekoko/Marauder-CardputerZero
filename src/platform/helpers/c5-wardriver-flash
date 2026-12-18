@@ -166,9 +166,10 @@ def status(target, online=False):
         target_plan(manifest, target)
         emit("LATEST", tag)
         emit("STATE", "current" if tag in versions else "available")
+        emit("MESSAGE", "Latest release saved" if tag in versions else f"New release {tag} available. Press D to save.")
     else:
         emit("STATE", "ready")
-    emit("MESSAGE", "Verified offline release ready" if versions else "Download a C5 Wardriver release")
+        emit("MESSAGE", "Verified offline release ready" if versions else "Download a C5 Wardriver release")
 
 
 def download(target):
