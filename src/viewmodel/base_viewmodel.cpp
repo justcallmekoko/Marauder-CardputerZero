@@ -7305,6 +7305,9 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                 const auto old_total = self->lan_activity_snapshot_.total;
                 const bool follow = self->lan_tools_view_ == LanToolsView::Activity &&
                     (previous == 0 || self->lan_tools_cursor_ >= previous - 1);
+                const auto old_udp_count = self->lan_udp_snapshot_.results.size();
+                const bool follow_udp = self->lan_tools_view_ == LanToolsView::UdpResults &&
+                    (old_udp_count == 0 || self->lan_tools_cursor_ >= old_udp_count - 1);
                 if (activity.total > old_total && self->lan_tools_interface()) {
                     const auto count = std::min<std::size_t>(activity.events.size(), activity.total - old_total);
                     for (auto index = activity.events.size() - count; index < activity.events.size(); ++index) {
@@ -7325,6 +7328,8 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                 self->lan_udp_snapshot_ = std::move(udp);
                 if (follow && !self->lan_activity_snapshot_.events.empty())
                     self->lan_tools_cursor_ = self->lan_activity_snapshot_.events.size() - 1;
+                if (follow_udp && !self->lan_udp_snapshot_.results.empty())
+                    self->lan_tools_cursor_ = self->lan_udp_snapshot_.results.size() - 1;
                 self->lan_tools_generation_.set(self->lan_tools_generation_.value() + 1);
             }
         }

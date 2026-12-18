@@ -157,7 +157,7 @@ void LanToolsScreen::render() {
         lv_obj_set_style_text_color(row.meta, colors.text_disabled, 0);
     }
     if (activity_list && activity.events.empty()) {
-        const auto message = vm.lan_tools_message().empty() ? activity.status : vm.lan_tools_message();
+        const auto message = activity.status.empty() ? vm.lan_tools_message() : activity.status;
         lv_label_set_text(detail_, (message.empty() ? "Waiting for LAN announcements" : message).c_str());
         lv_obj_remove_flag(detail_, LV_OBJ_FLAG_HIDDEN);
     } else if (results && udp.results.empty()) {

@@ -31,8 +31,15 @@ std::vector<std::uint8_t> request_for(unsigned service, std::uint16_t id) {
     if (service == Ntp) {
         std::vector<std::uint8_t> bytes(48);
         bytes[0] = 0x23; // NTP v4 client.
-        for (unsigned i = 0; i < 8; ++i)
-            bytes[40 + i] = static_cast<std::uint8_t>((id >> (i % 2 ? 0 : 8)) + i * 17);
+        const auto now = std::chrono::system_clock::now().time_since_epoch();
+        const auto seconds = static_cast<std::uint32_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(now).count() + 2208988800LL);
+        const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count() % 1000000000LL;
+        const auto fraction = static_cast<std::uint32_t>((nanos << 32) / 1000000000LL) ^ id;
+        for (unsigned i = 0; i < 4; ++i) {
+            bytes[40 + i] = static_cast<std::uint8_t>(seconds >> (24 - i * 8));
+            bytes[44 + i] = static_cast<std::uint8_t>(fraction >> (24 - i * 8));
+        }
         return bytes;
     }
     // CoAP confirmable GET / with a two-byte token.
@@ -146,7 +153,8 @@ bool ActivitySession::start(const lan::Interface& iface) {
         close(fd);
         return false;
     }
-    { std::lock_guard guard(mutex_); state_ = {}; seen_.clear(); state_.status = "Starting " + iface.name; }
+    { std::lock_guard guard(mutex_); state_ = {}; seen_.clear(); state_.running = true;
+      state_.status = "Starting " + iface.name; }
     cancel_ = false;
     fd_ = fd;
     thread_ = std::thread(&ActivitySession::receive, this, fd);
@@ -180,7 +188,9 @@ void ActivitySession::receive(int fd) {
     while (!cancel_) {
         pollfd waiting{fd, POLLIN, 0};
         const auto ready = poll(&waiting, 1, 250);
-        if (ready < 0 || (ready > 0 && waiting.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if (ready < 0) break;
+        if (ready > 0 && !(waiting.revents & POLLIN) &&
+            (waiting.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
         if (!ready || !(waiting.revents & POLLIN)) continue;
         const auto length = recv(fd, buffer.data(), buffer.size(), 0);
         if (length <= 0) break;
@@ -228,7 +238,10 @@ void ActivitySession::receive(int fd) {
         }
     }
     std::lock_guard guard(mutex_);
-    if (!cancel_) state_.status = state_.status.empty() ? "LAN listener stopped" : state_.status;
+    if (!cancel_ && state_.status.rfind("Starting", 0) == 0)
+        state_.status = "LAN listener could not start";
+    else if (!cancel_ && state_.status == "Listening for LAN announcements")
+        state_.status = "LAN listener ended";
     state_.running = false; ++state_.generation;
 #else
     (void)fd;
