@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.129 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.6.130 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
@@ -627,6 +627,10 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 if(BUILD_TESTING AND USE_DESKTOP)
+    add_executable(pixel_grid_font_test tests/pixel_grid_font_test.cpp)
+    target_link_libraries(pixel_grid_font_test PRIVATE ${PROJECT_NAME}_core)
+    add_test(NAME pixel_grid_font_test COMMAND pixel_grid_font_test)
+
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(expansion_usb_test tests/expansion_usb_test.cpp src/platform/expansion_usb.cpp)
         target_include_directories(expansion_usb_test PRIVATE src/platform)
