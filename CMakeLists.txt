@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(marauder_cardputerzero VERSION 0.6.130 LANGUAGES C CXX)
+project(marauder_cardputerzero VERSION 0.7.0 LANGUAGES C CXX)
 
 include(CTest)
 find_package(Threads REQUIRED)
