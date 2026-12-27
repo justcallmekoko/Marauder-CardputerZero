@@ -32,6 +32,7 @@
 #include "deauth_attack.h"
 #include "csa_attack.h"
 #include "remote_id_wifi.h"
+#include "rid_broadcast.h"
 #include "remote_id_ble.h"
 #include "pcap_capture.h"
 #include "gps_log.h"
@@ -656,6 +657,37 @@ public:
     void remote_move(int direction);
     void remote_open_details();
     void remote_back();
+
+    // Remote ID broadcast (fake fleet TX). Toolbar model: F/X browse tools,
+    // Enter runs one, Z/C zoom, Esc exits (place mode first). TX starts with
+    // the first drone and releases the monitor capture when the fleet empties.
+    enum class RidBcastTool { PlaceAtCursor = 0, AddFiveAtGps, DeleteLast, ToggleTx, ClearFleet, Count };
+    void show_rid_broadcast_page();
+    void rid_bcast_back();
+    void rid_bcast_stop_tx();
+    void rid_bcast_move_tool(int direction);
+    void rid_bcast_run_tool();
+    void rid_bcast_zoom(int direction);
+    void rid_bcast_move_cursor(int dx, int dy, bool fast);
+    void rid_bcast_place_drop();
+    size_t rid_bcast_tool_cursor() const { return rid_bcast_tool_cursor_; }
+    bool rid_bcast_placing() const { return rid_bcast_placing_; }
+    bool rid_bcast_active() const { return rid_bcast_tx_running_; }
+    bool rid_bcast_paused() const { return rid_bcast_paused_; }
+    uint64_t rid_bcast_frames_sent() const { return rid_bcast_frames_sent_.load(); }
+    uint64_t rid_bcast_frames_dropped() const { return rid_bcast_frames_dropped_.load(); }
+    uint32_t rid_bcast_clock_ms() const;  // fleet time base (steady clock)
+    const std::string& rid_bcast_message() const { return rid_bcast_message_; }
+    int rid_bcast_cursor_px() const { return rid_bcast_cursor_px_; }
+    int rid_bcast_cursor_py() const { return rid_bcast_cursor_py_; }
+    unsigned rid_bcast_zoom_level() const { return rid_bcast_zoom_; }
+    size_t rid_bcast_fleet_count() const { return rid_bcast_fleet_count_; }
+    const platform::ridtx::FakeDrone* rid_bcast_drone(size_t index) const {
+        return index < platform::ridtx::kMaxDrones && rid_bcast_fleet_[index].in_use
+            ? &rid_bcast_fleet_[index] : nullptr;
+    }
+    bool rid_bcast_position(int32_t& lat_e7, int32_t& lon_e7) const { return gps_session_.position(lat_e7, lon_e7); }
+    lv_subject_t* rid_bcast_subject() { return rid_bcast_generation_.native(); }
     const model::FoxHunt& fox_hunt() const { return fox_hunt_; }
     FoxTarget fox_target() const { return fox_target_; }
     const std::string& fox_label() const { return fox_label_; }
@@ -1429,6 +1461,26 @@ private:
     FoxTarget fox_target_{FoxTarget::None};
     std::string fox_label_, fox_vendor_;
     uint32_t fox_ui_tick_{};
+    // RID broadcast (fake fleet TX): fleet, toolbar/cursor state, TX thread.
+    std::array<platform::ridtx::FakeDrone, platform::ridtx::kMaxDrones> rid_bcast_fleet_{};
+    size_t rid_bcast_fleet_count_{};
+    std::mutex rid_bcast_fleet_mutex_;
+    std::thread rid_bcast_tx_thread_;
+    std::atomic<bool> rid_bcast_tx_stop_{false};
+    bool rid_bcast_tx_running_{};
+    bool rid_bcast_paused_{};
+    bool rid_bcast_placing_{};
+    size_t rid_bcast_tool_cursor_{};
+    int rid_bcast_cursor_px_{platform::ridtx::kMapViewport / 2};
+    int rid_bcast_cursor_py_{platform::ridtx::kMapViewport / 2};
+    unsigned rid_bcast_zoom_{16};
+    std::atomic<uint64_t> rid_bcast_frames_sent_{0};
+    std::atomic<uint64_t> rid_bcast_frames_dropped_{0};
+    std::string rid_bcast_message_;
+    reactive::IntSubject rid_bcast_generation_{0};
+    void rid_bcast_notify() { rid_bcast_generation_.set(rid_bcast_generation_.value() + 1); }
+    bool rid_bcast_start_tx();
+    void run_rid_bcast_tx(int fd);
     bool station_global_action_{};
     bool station_inventory_entry_{};
     std::vector<platform::wireless::StationRecord> stations_;

@@ -47,6 +47,7 @@ enum class AppPage {
     BluetoothAttack,
     EvilPortal,
     PortalCredentials,
+    RidBroadcast,
 };
 
 std::string saved_gps_id();

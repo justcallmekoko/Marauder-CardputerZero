@@ -82,8 +82,8 @@ int main() {
     menu.back();
     if (!select(menu, 2)) return 20;
     menu.activate();
-    if (menu.columns() != 2 || menu.item_count() != 5 || menu.item(2).available) return 21;
-    if (!select(menu, 4) || menu.activate() != MarauderMenuAction::OpenEvilPortal) return 22;
+    if (menu.columns() != 2 || menu.item_count() != 6 || !menu.item(2).available || menu.item(3).available) return 21;
+    if (!select(menu, 5) || menu.activate() != MarauderMenuAction::OpenEvilPortal) return 22;
 
     // Bluetooth Discover is intentionally a seven-item list; all rows remain reachable by wrap.
     menu.back();

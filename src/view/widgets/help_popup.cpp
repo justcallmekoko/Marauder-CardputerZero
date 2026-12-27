@@ -258,7 +258,18 @@ void HelpPopup::update_rows(model::AppPage page) {
         wifi_scan ? "WIFI DISCOVER" : diagnostics ? "SYSTEM INFO" : "MENU";
     std::vector<HelpRow> entries;
     const auto use = [&](const auto& source) { entries.assign(source.begin(), source.end()); };
-    if (karma) {
+    if (page == model::AppPage::RidBroadcast) {
+        badge = view_model_.rid_bcast_placing() ? "RID PLACE" : "RID BROADCAST";
+        if (view_model_.rid_bcast_placing()) {
+            entries = {{"F / X / Z / C", "Aim crosshair (hold = fast)"},
+                       {"ENTER", "Drop a fake drone at crosshair"},
+                       {"ESC", "Back to toolbar"}};
+        } else {
+            entries = {{"F / X", "Browse tools"}, {"ENTER / C", "Run selected tool"},
+                       {"Z / D", "Zoom out / in (crosshair keeps spot)"},
+                       {"ESC", "Stop TX and back to menu"}};
+        }
+    } else if (karma) {
         entries = {{"F / X", "Browse probe SSIDs, channels, or HTML"},
                    {"ENTER", "Select, explicitly start, or open capture"},
                    {"ESC", "Back one step or stop and restore radio"},
