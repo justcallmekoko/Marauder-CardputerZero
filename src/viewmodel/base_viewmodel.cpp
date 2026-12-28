@@ -341,7 +341,17 @@ BaseViewModel::~BaseViewModel() {
     if (monitor_job_.valid()) monitor_job_.wait();
     if (monitor_restore_job_.valid()) monitor_restore_job_.wait();
     for (auto& [id, session] : monitor_sessions_) session->stop();
+    if (gnss_power_job_.valid()) {
+        try {
+            const auto result = gnss_power_job_.get();
+            gnss_backup_ready_ = result.success;
+        } catch (...) {}
+    }
     gps_session_.stop();
+    if (model_.gnss_backup_on_exit() && !gps_id_.empty() && !gnss_backup_ready_) {
+        const auto result = platform::gps::prepare_backup();
+        if (!result.success) LOG_WARN("GNSS backup on exit: {}", result.message);
+    }
     platform::end_radio_session(radio_session_);
     (void)expansion_usb_.restore();
 }
@@ -3340,10 +3350,13 @@ void BaseViewModel::show_gps_tool(GpsTool tool) {
     wardrive_session_ = tool == GpsTool::Wardrive;
     gps_tool_message_ = gps_id_.empty() ? "Enable a GPS receiver in Device > Radio setup" :
                         tool == GpsTool::Info ? "Live receiver information" : "Enter to start recording";
+    if (gnss_backup_ready_)
+        gps_tool_message_ = tool == GpsTool::Info ? "GPS asleep; press W to wake" :
+                            "GPS asleep; GPS Status > W to wake";
     gps_file_name_.clear();
     bluetooth_message_.clear();
     gps_sample_tick_ = 0;
-    if (wardrive_session_) {
+    if (wardrive_session_ && !gnss_backup_ready_) {
         raw_session_ = false;
         remote_session_ = false;
         pineapple_session_ = false;
@@ -3355,7 +3368,7 @@ void BaseViewModel::show_gps_tool(GpsTool tool) {
     }
     model_.set_current_page(model::AppPage::GpsTool);
     publish_navigation();
-    if (wardrive_session_) toggle_gps_recording();
+    if (wardrive_session_ && !gnss_backup_ready_) toggle_gps_recording();
     gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 std::string BaseViewModel::gps_receiver_name() const {
@@ -3377,6 +3390,8 @@ void BaseViewModel::toggle_gps_recording() {
         gps_tool_message_ = "Saved " + std::to_string(count) + " records";
     } else if (gps_id_.empty()) {
         gps_tool_message_ = "Enable a GPS receiver in Device > Radio setup";
+    } else if (gnss_backup_ready_) {
+        gps_tool_message_ = "GPS asleep; GPS Status > W to wake";
     } else {
         if (wardrive_session_ && !wifi_scan_running_ && wardrive_wifi_warning().empty()) start_wifi_scan();
         if (wardrive_session_ && !wifi_scan_running_ && !bluetooth_available) {
@@ -3721,6 +3736,9 @@ void BaseViewModel::show_rid_broadcast_page() {
 
 bool BaseViewModel::rid_bcast_start_tx() {
     if (rid_bcast_tx_running_) return true;
+    // A failed worker has exited but remains joinable until the UI retries.
+    if (rid_bcast_tx_thread_.joinable()) rid_bcast_tx_thread_.join();
+    rid_bcast_tx_error_ = false;
     const auto warning = collection_warning(model::RadioRequirement::Monitor);
     if (!warning.empty()) { rid_bcast_message_ = warning; return false; }
     // The fake fleet owns the capture socket; any sniffer hop must stop first.
@@ -3733,6 +3751,8 @@ bool BaseViewModel::rid_bcast_start_tx() {
         return false;
     }
     rid_bcast_tx_stop_ = false;
+    rid_bcast_frames_sent_ = 0;
+    rid_bcast_frames_dropped_ = 0;
     rid_bcast_tx_running_ = true;
     try {
         rid_bcast_tx_thread_ = std::thread([this, fd = acquired.fd] { run_rid_bcast_tx(fd); });
@@ -3782,7 +3802,7 @@ void BaseViewModel::run_rid_bcast_tx(int fd) {
                         continue;
                     }
                     if (++hard_errors >= 5U) {
-                        rid_bcast_message_ = "TX failed: adapter gone? Stop and retry";
+                        rid_bcast_tx_error_ = true;
                         rid_bcast_tx_stop_ = true;
                     }
                 } else {
@@ -3802,6 +3822,7 @@ void BaseViewModel::run_rid_bcast_tx(int fd) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
     close(fd);
+    rid_bcast_tx_running_ = false;
 }
 
 void BaseViewModel::rid_bcast_stop_tx() {
@@ -3847,7 +3868,7 @@ void BaseViewModel::rid_bcast_run_tool() {
             if (!added) rid_bcast_message_ = "Fleet is full (8 drones)";
             else {
                 rid_bcast_message_ = "Added " + std::to_string(added) + " fake aircraft";
-                rid_bcast_start_tx();  // failure path sets its own message
+                if (!rid_bcast_paused_) rid_bcast_start_tx();  // failure path sets its own message
             }
             break;
         }
@@ -3865,20 +3886,32 @@ void BaseViewModel::rid_bcast_run_tool() {
                 }
             }
             rid_bcast_message_ = removed ? "Removed last drone" : "Fleet is empty";
-            if (removed && rid_bcast_fleet_count_ == 0) rid_bcast_stop_tx();
+            if (removed && rid_bcast_fleet_count_ == 0) {
+                rid_bcast_stop_tx();
+                rid_bcast_paused_ = false;
+            }
             break;
         }
-        case RidBcastTool::ToggleTx:
+        case RidBcastTool::ToggleTx: {
             if (!rid_bcast_fleet_count_) { rid_bcast_message_ = "Add a drone first"; break; }
-            if (!rid_bcast_tx_running_ && !rid_bcast_start_tx()) break;
-            rid_bcast_paused_ = !rid_bcast_paused_;
-            rid_bcast_message_ = rid_bcast_paused_ ? "TX paused (drones kept)" : "TX resumed";
+            const bool was_running = rid_bcast_tx_running_;
+            if (!rid_bcast_tx_running_) {
+                rid_bcast_paused_ = false;
+                if (!rid_bcast_start_tx()) break;
+            } else rid_bcast_paused_ = !rid_bcast_paused_;
+            rid_bcast_message_ = rid_bcast_paused_ ? "TX paused (drones kept)" :
+                                 was_running ? "TX resumed" : "TX started";
             break;
+        }
         case RidBcastTool::ClearFleet: {
-            std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
-            platform::ridtx::clear_fleet(rid_bcast_fleet_.data(), &rid_bcast_fleet_count_,
-                rid_bcast_fleet_.size());
             rid_bcast_stop_tx();
+            {
+                std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+                platform::ridtx::clear_fleet(rid_bcast_fleet_.data(), &rid_bcast_fleet_count_,
+                    rid_bcast_fleet_.size());
+            }
+            rid_bcast_paused_ = false;
+            rid_bcast_tx_error_ = false;
             rid_bcast_message_ = "Fleet cleared";
             break;
         }
@@ -3926,7 +3959,7 @@ void BaseViewModel::rid_bcast_place_drop() {
         }
     }
     rid_bcast_message_ = "Drone placed at crosshair";
-    rid_bcast_start_tx();
+    if (!rid_bcast_paused_) rid_bcast_start_tx();
     rid_bcast_notify();
 }
 
@@ -5772,6 +5805,12 @@ void BaseViewModel::marauder_menu_activate() {
             else resource_error_ = "Could not save expansion USB setting";
         }
     }
+    if (action == Action::ToggleGnssBackup) {
+        if (!model_.set_gnss_backup_on_exit(!model_.gnss_backup_on_exit()))
+            resource_error_ = "Could not save GNSS backup setting";
+        else resource_message_ = model_.gnss_backup_on_exit() ?
+            "ZeroHub GPS sleeps on exit; power off hub and J6" : "Automatic GNSS backup off";
+    }
     if (action == Action::CycleWardriveDwell && !model_.cycle_wardrive_dwell())
         resource_error_ = "Could not save channel dwell";
     if (action == Action::ToggleWardriveSmartWeighting && !model_.toggle_wardrive_smart_weighting())
@@ -5937,6 +5976,7 @@ void BaseViewModel::marauder_menu_activate() {
         case Action::CycleCache:
         case Action::CycleTrafficSource:
         case Action::ToggleExpansionUsb:
+        case Action::ToggleGnssBackup:
         case Action::CycleWardriveDwell:
         case Action::ToggleWardriveSmartWeighting:
         case Action::CycleWardrivePriority:
@@ -5952,7 +5992,8 @@ void BaseViewModel::marauder_menu_activate() {
 const char* BaseViewModel::settings_message() const {
     if (!resource_error_.empty()) return resource_error_.c_str();
     if (!pending_uuid_.empty()) return "Enter to trust WiFi";
-    if (marauder_menu_.current_menu() == model::MarauderMenuId::FilesAndMemory) return resource_message_.c_str();
+    if (marauder_menu_.current_menu() == model::MarauderMenuId::FilesAndMemory ||
+        marauder_menu_.current_menu() == model::MarauderMenuId::Device) return resource_message_.c_str();
     return "";
 }
 
@@ -5965,6 +6006,8 @@ std::string BaseViewModel::setting_value(model::MarauderMenuAction action) const
     if (action == Action::ToggleExpansionUsb)
         return expansion_usb_.available() ?
             (expansion_usb_.usb_enabled() ? "USB" : "GPIO") : "Unavailable";
+    if (action == Action::ToggleGnssBackup)
+        return model_.gnss_backup_on_exit() ? "On / ZeroHub" : "Off";
     if (action == Action::CycleWardriveDwell) return std::to_string(model_.wardrive_dwell_ms()) + " ms";
     if (action == Action::ToggleWardriveSmartWeighting)
         return model_.wardrive_smart_weighting() ? "On (local)" : "Off";
@@ -6026,6 +6069,10 @@ void BaseViewModel::toggle_radio() {
     const auto& radio = radios()[radio_cursor_];
     if (radio_busy()) return;
     if (radio.kind == "GPS") {
+        if (gnss_power_job_.valid()) {
+            radio_list_.message = "Wait for GNSS backup to finish";
+            return;
+        }
         const auto next = gps_id_ == radio.id ? std::string{} : radio.id;
         if (!model::save_gps_id(next)) {
             radio_list_.message = "Could not save GPS";
@@ -6055,7 +6102,61 @@ void BaseViewModel::update_gps_status() {
     if (!state.empty()) {
         gps_status_.set(state.c_str());
         if (model_.current_page() == model::AppPage::RemoteId) publish_remote();
+        if (model_.current_page() == model::AppPage::GpsTool)
+            gps_tool_generation_.set(gps_tool_generation_.value() + 1);
     }
+}
+
+void BaseViewModel::prepare_gnss_backup() {
+    if (gnss_power_job_.valid()) return;
+    if (gps_id_.empty()) {
+        gps_tool_message_ = "Select ZeroHub GPS in Device > Radio Setup";
+    } else if (std::none_of(radio_list_.devices.begin(), radio_list_.devices.end(), [&](const auto& radio) {
+                   return radio.kind == "GPS" && radio.id == gps_id_ && radio.location == "External UART";
+               })) {
+        gps_tool_message_ = "Backup requires the ZeroHub external UART GPS";
+    } else {
+        gps_session_.stop();
+        gps_status_.set("Wait");
+        gps_tool_message_ = "Preparing GNSS backup...";
+        try {
+            gnss_power_job_ = std::async(std::launch::async, [] { return platform::gps::prepare_backup(); });
+        } catch (const std::system_error&) {
+            gps_tool_message_ = "GNSS backup worker unavailable";
+            (void)gps_session_.start(gps_id_);
+        }
+    }
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
+
+void BaseViewModel::finish_gnss_power() {
+    if (!gnss_power_job_.valid() ||
+        gnss_power_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    try {
+        const auto result = gnss_power_job_.get();
+        gnss_backup_ready_ = result.success;
+        gps_tool_message_ = result.message;
+    } catch (const std::exception&) {
+        gnss_backup_ready_ = false;
+        gps_tool_message_ = "GNSS backup failed";
+    }
+    if (gnss_backup_ready_) gps_status_.set("Backup");
+    else if (!gps_id_.empty()) gps_status_.set(gps_session_.start(gps_id_) ? "Wait" : "Unavailable");
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
+}
+
+void BaseViewModel::wake_gnss() {
+    if (gnss_power_job_.valid()) return;
+    if (gps_id_.empty()) gps_tool_message_ = "Select ZeroHub GPS in Device > Radio Setup";
+    else if (std::none_of(radio_list_.devices.begin(), radio_list_.devices.end(), [&](const auto& radio) {
+                 return radio.kind == "GPS" && radio.id == gps_id_ && radio.location == "External UART";
+             })) gps_tool_message_ = "Wake requires the ZeroHub external UART GPS";
+    else {
+        gnss_backup_ready_ = false;
+        gps_status_.set(gps_session_.start(gps_id_, true) ? "Wait" : "Unavailable");
+        gps_tool_message_ = "Waking GNSS; waiting for receiver data";
+    }
+    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 
 void BaseViewModel::sync_gps_rows() {
@@ -8048,6 +8149,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                 self->refresh_pending_monitor_status();
             }
         }
+        self->finish_gnss_power();
         self->update_gps_status();
         self->update_attack_session();
         self->process_cluster_records();

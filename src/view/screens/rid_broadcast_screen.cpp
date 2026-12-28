@@ -141,9 +141,8 @@ void RidBroadcastScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_border_width(row.box, 1, 0);
         lv_obj_clear_flag(row.box, LV_OBJ_FLAG_SCROLLABLE);
         row.name = label(row.box, 5, 1, 188, 12);
-        row.meta = label(row.box, 5, 13, 188, 9);
     }
-    message_ = label(content, 8, 126, 304, 10);
+    message_ = label(content, 8, 111, 304, 10);
     reactive::observe_obj(content, view_model().rid_bcast_subject(), [](lv_observer_t* observer, lv_subject_t*) {
         static_cast<RidBroadcastScreen*>(lv_observer_get_user_data(observer))->render();
     }, this);
@@ -163,12 +162,11 @@ void RidBroadcastScreen::render() {
     lv_label_set_text(title_, placing ? "Place drone" : "RID broadcast");
     std::string status;
     if (vm.rid_bcast_active()) {
-        status = std::to_string(fleet) + " drone" + (fleet == 1 ? "" : "s") +
-            (vm.rid_bcast_paused() ? "  TX PAUSED" : "  TX 1Hz") +
-            "  " + std::to_string(vm.rid_bcast_frames_sent()) + " sent";
-        if (vm.rid_bcast_frames_dropped()) status += "  " + std::to_string(vm.rid_bcast_frames_dropped()) + " drop";
+        status = std::to_string(fleet) + "x " + (vm.rid_bcast_paused() ? "PAUSE" : "TX") +
+            " " + std::to_string(vm.rid_bcast_frames_sent());
+        if (vm.rid_bcast_frames_dropped()) status += "/" + std::to_string(vm.rid_bcast_frames_dropped()) + "d";
     } else {
-        status = fleet ? std::to_string(fleet) + " drone" + (fleet == 1 ? "" : "s") + "  TX OFF" : "No fleet";
+        status = fleet ? std::to_string(fleet) + "x TX OFF" : "No fleet";
     }
     lv_label_set_text(count_, status.c_str());
     lv_obj_set_style_text_color(count_, vm.rid_bcast_active() && !vm.rid_bcast_paused() ? colors.success : colors.text_disabled, 0);
@@ -236,27 +234,33 @@ void RidBroadcastScreen::render() {
         const auto telemetry = platform::ridtx::compute_telemetry(*drone, now_ms);
         if (have_tiles) {
             const auto craft = fleet_point(telemetry.latitude_e7, telemetry.longitude_e7, center, zoom);
-            lv_obj_set_pos(markers_[slot], std::clamp(static_cast<int>(std::lround(craft.x)) - 2, -4, 103),
-                                            std::clamp(static_cast<int>(std::lround(craft.y)) - 2, -4, 103));
+            lv_obj_set_pos(markers_[slot], static_cast<int>(std::lround(craft.x)) - 2,
+                                            static_cast<int>(std::lround(craft.y)) - 2);
             const auto home = fleet_point(drone->center_lat_e7, drone->center_lon_e7, center, zoom);
-            lv_obj_set_pos(centers_[slot], std::clamp(static_cast<int>(std::lround(home.x)) - 2, -4, 103),
-                                                  std::clamp(static_cast<int>(std::lround(home.y)) - 2, -4, 103));
+            lv_obj_set_pos(centers_[slot], static_cast<int>(std::lround(home.x)) - 2,
+                                                  static_cast<int>(std::lround(home.y)) - 2);
         } else {
             // Vector fallback around the live GPS fix at the labeled span.
             const double latitude = static_cast<double>(origin_lat) / 1e7 * 3.141592653589793 / 180.0;
             const double meters_per_pixel = 40075017.0 * std::max(0.05, std::cos(latitude)) / (256.0 * (1u << zoom));
             const double craft_east = (static_cast<double>(telemetry.longitude_e7) - origin_lon) / 1e7 * 111320.0 * std::cos(latitude);
             const double craft_north = (static_cast<double>(telemetry.latitude_e7) - origin_lat) / 1e7 * 110540.0;
-            lv_obj_set_pos(markers_[slot], std::clamp(static_cast<int>(std::lround(52 + craft_east / meters_per_pixel)) - 2, -4, 103),
-                                            std::clamp(static_cast<int>(std::lround(52 - craft_north / meters_per_pixel)) - 2, -4, 103));
+            lv_obj_set_pos(markers_[slot], static_cast<int>(std::lround(52 + craft_east / meters_per_pixel)) - 2,
+                                            static_cast<int>(std::lround(52 - craft_north / meters_per_pixel)) - 2);
             const double home_east = (static_cast<double>(drone->center_lon_e7) - origin_lon) / 1e7 * 111320.0 * std::cos(latitude);
             const double home_north = (static_cast<double>(drone->center_lat_e7) - origin_lat) / 1e7 * 110540.0;
-            lv_obj_set_pos(centers_[slot], std::clamp(static_cast<int>(std::lround(52 + home_east / meters_per_pixel)) - 2, -4, 103),
-                                                  std::clamp(static_cast<int>(std::lround(52 - home_north / meters_per_pixel)) - 2, -4, 103));
+            lv_obj_set_pos(centers_[slot], static_cast<int>(std::lround(52 + home_east / meters_per_pixel)) - 2,
+                                                  static_cast<int>(std::lround(52 - home_north / meters_per_pixel)) - 2);
         }
         lv_obj_set_style_bg_color(markers_[slot], colors.info, 0);
-        lv_obj_remove_flag(markers_[slot], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(centers_[slot], LV_OBJ_FLAG_HIDDEN);
+        const auto within_map = [](lv_obj_t* item) {
+            return lv_obj_get_x(item) >= -4 && lv_obj_get_x(item) <= 103 &&
+                   lv_obj_get_y(item) >= -4 && lv_obj_get_y(item) <= 103;
+        };
+        if (within_map(markers_[slot])) lv_obj_remove_flag(markers_[slot], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(markers_[slot], LV_OBJ_FLAG_HIDDEN);
+        if (within_map(centers_[slot])) lv_obj_remove_flag(centers_[slot], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(centers_[slot], LV_OBJ_FLAG_HIDDEN);
     }
 
     // Crosshair only exists in place mode.
@@ -283,33 +287,27 @@ void RidBroadcastScreen::render() {
     const auto cursor = vm.rid_bcast_tool_cursor();
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         auto& row = rows_[i];
-        lv_obj_set_pos(row.box, 114, 18 + static_cast<int>(i) * 22);
-        lv_obj_set_size(row.box, 201, 20);
+        lv_obj_set_pos(row.box, 114, 18 + static_cast<int>(i) * 18);
+        lv_obj_set_size(row.box, 201, 17);
         lv_obj_set_width(row.name, 188);
-        lv_obj_set_width(row.meta, 188);
         lv_obj_set_y(row.name, 1);
-        lv_obj_set_y(row.meta, 11);
         const bool selected = i == cursor && !placing;
         lv_obj_set_style_bg_color(row.box, selected ? colors.button : colors.surface, 0);
         lv_obj_set_style_border_color(row.box, selected ? colors.warning : colors.border, 0);
         const char* name = "";
-        const char* meta = "";
         switch (static_cast<Tool>(i)) {
-            case Tool::PlaceAtCursor: name = "Place @ crosshair"; meta = "Move in, F/X/Z/C aim, Enter drops"; break;
-            case Tool::AddFiveAtGps: name = "Add 5 at GPS"; meta = "Random fleet at your fix"; break;
-            case Tool::DeleteLast: name = "Delete last"; meta = "Remove newest drone"; break;
+            case Tool::PlaceAtCursor: name = "Place @ crosshair"; break;
+            case Tool::AddFiveAtGps: name = "Add 5 at GPS"; break;
+            case Tool::DeleteLast: name = "Delete last"; break;
             case Tool::ToggleTx:
                 name = vm.rid_bcast_paused() ? "TX paused - resume" :
                        vm.rid_bcast_active() ? "TX active - pause" : "TX off - start";
-                meta = "Beacon power toggle";
                 break;
-            case Tool::ClearFleet: name = "Clear fleet"; meta = "Stop TX and remove all"; break;
+            case Tool::ClearFleet: name = "Clear fleet"; break;
             case Tool::Count: break;
         }
         lv_label_set_text(row.name, name);
-        lv_label_set_text(row.meta, meta);
         lv_obj_set_style_text_color(row.name, colors.text, 0);
-        lv_obj_set_style_text_color(row.meta, colors.text_disabled, 0);
     }
     lv_label_set_text(message_, vm.rid_bcast_message().c_str());
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);

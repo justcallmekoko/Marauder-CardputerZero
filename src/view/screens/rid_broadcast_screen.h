@@ -20,7 +20,7 @@ protected:
     void build_content(lv_obj_t* content) override;
 
 private:
-    struct Row { lv_obj_t* box = nullptr; lv_obj_t* name = nullptr; lv_obj_t* meta = nullptr; };
+    struct Row { lv_obj_t* box = nullptr; lv_obj_t* name = nullptr; };
     void render();
 
     lv_obj_t* title_ = nullptr;

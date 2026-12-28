@@ -36,6 +36,7 @@
 #include "remote_id_ble.h"
 #include "pcap_capture.h"
 #include "gps_log.h"
+#include "gnss_power.h"
 #include "wardrive_files.h"
 #include "map_packs.h"
 #include "portal_storage.h"
@@ -609,6 +610,10 @@ public:
     std::string geofence_status_label() const;
     void show_gps_tool(GpsTool tool);
     void toggle_gps_recording();
+    void prepare_gnss_backup();
+    void wake_gnss();
+    bool gnss_power_busy() const { return gnss_power_job_.valid(); }
+    bool gnss_backup_ready() const { return gnss_backup_ready_; }
     GpsTool gps_tool() const { return gps_tool_; }
     bool gps_recording() const { return gps_log_.active(); }
     std::size_t gps_record_count() const { return gps_log_.count(); }
@@ -672,12 +677,14 @@ public:
     void rid_bcast_place_drop();
     size_t rid_bcast_tool_cursor() const { return rid_bcast_tool_cursor_; }
     bool rid_bcast_placing() const { return rid_bcast_placing_; }
-    bool rid_bcast_active() const { return rid_bcast_tx_running_; }
-    bool rid_bcast_paused() const { return rid_bcast_paused_; }
+    bool rid_bcast_active() const { return rid_bcast_tx_running_.load(); }
+    bool rid_bcast_paused() const { return rid_bcast_paused_.load(); }
     uint64_t rid_bcast_frames_sent() const { return rid_bcast_frames_sent_.load(); }
     uint64_t rid_bcast_frames_dropped() const { return rid_bcast_frames_dropped_.load(); }
     uint32_t rid_bcast_clock_ms() const;  // fleet time base (steady clock)
-    const std::string& rid_bcast_message() const { return rid_bcast_message_; }
+    std::string rid_bcast_message() const {
+        return rid_bcast_tx_error_.load() ? "TX failed: adapter gone? Stop and retry" : rid_bcast_message_;
+    }
     int rid_bcast_cursor_px() const { return rid_bcast_cursor_px_; }
     int rid_bcast_cursor_py() const { return rid_bcast_cursor_py_; }
     unsigned rid_bcast_zoom_level() const { return rid_bcast_zoom_; }
@@ -1011,6 +1018,9 @@ private:
     uint32_t monitor_started_tick_{};
     uint32_t monitor_status_tick_{};
     platform::GpsSession gps_session_;
+    std::future<platform::gps::PowerResult> gnss_power_job_;
+    bool gnss_backup_ready_{};
+    void finish_gnss_power();
     platform::BluetoothSession bluetooth_session_;
     platform::BluetoothHciSession bluetooth_hci_session_;
     platform::evidence::BleWriter bluetooth_evidence_;
@@ -1467,8 +1477,9 @@ private:
     std::mutex rid_bcast_fleet_mutex_;
     std::thread rid_bcast_tx_thread_;
     std::atomic<bool> rid_bcast_tx_stop_{false};
-    bool rid_bcast_tx_running_{};
-    bool rid_bcast_paused_{};
+    std::atomic<bool> rid_bcast_tx_running_{false};
+    std::atomic<bool> rid_bcast_paused_{false};
+    std::atomic<bool> rid_bcast_tx_error_{false};
     bool rid_bcast_placing_{};
     size_t rid_bcast_tool_cursor_{};
     int rid_bcast_cursor_px_{platform::ridtx::kMapViewport / 2};

@@ -319,6 +319,7 @@ void GpsToolScreen::render() {
         geofence ? colors.info : geofence_label == "GF OFF" ? colors.text_disabled : colors.warning, 0);
     lv_label_set_text(state_, record && geofence && geofence->inside ? "GF PAUSE" : record ? wardrive ?
         (vm.bluetooth_scanning() ? "REC Wi+BT" : "REC Wi") : "REC" :
+        vm.gnss_power_busy() ? "WORK" : vm.gnss_backup_ready() ? "SLEEP" :
         wardrive || track ? "IDLE" : "LIVE");
     const std::string fix = lv_subject_get_string(vm.gps_status_subject());
     const std::string top = vm.gps_receiver_id().empty() ? "No receiver selected" : "GPS  " + fix;
@@ -493,14 +494,15 @@ void GpsToolScreen::render() {
     lv_obj_set_style_text_color(status_, positioned ? colors.success : colors.warning, 0);
     lv_obj_set_style_text_color(position_, colors.text, 0);
     lv_obj_set_style_text_color(detail_, colors.info, 0);
-    lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
+    lv_obj_set_style_text_color(message_, vm.gnss_power_busy() || vm.gnss_backup_ready() ?
+                                colors.warning : colors.text_disabled, 0);
     lv_obj_set_style_text_color(file_, colors.text_disabled, 0);
     set_key_guide(wardrive ? (assignment_view ? "M Feed  F/X Ch  Z/C Radio  I Keys" :
                               channel_view ? "M Radios  F/X Scroll  I Keys" :
                               map_view ? "M Channels  Enter Log/Stop  I Keys" :
                               record ? "M Map  Enter Stop  I Keys" :
                                        "M Map  Enter New log  I Keys") :
-                  track ? "Enter Start/Stop  I Keys  Esc Save" : "I Keys  Esc Back");
+                  track ? "Enter Start/Stop  I Keys  Esc Save" : "B Backup  W Wake  I Keys");
 }
 void GpsToolScreen::render_wardrive_map() {
     auto& vm = view_model();

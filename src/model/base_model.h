@@ -91,6 +91,8 @@ public:
     bool cycle_traffic_source();
     bool expansion_usb_enabled() const { return expansion_usb_enabled_; }
     bool set_expansion_usb_enabled(bool enabled);
+    bool gnss_backup_on_exit() const { return gnss_backup_on_exit_; }
+    bool set_gnss_backup_on_exit(bool enabled);
     unsigned wardrive_dwell_ms() const { return wardrive_dwell_ms_; }
     bool wardrive_smart_weighting() const { return wardrive_smart_weighting_; }
     unsigned wardrive_priority() const { return wardrive_priority_; }
@@ -127,6 +129,7 @@ private:
     std::string selected_bluetooth_id_;
     bool traffic_monitor_source_{true};
     bool expansion_usb_enabled_{};
+    bool gnss_backup_on_exit_{};
     unsigned wardrive_dwell_ms_{650};
     bool wardrive_smart_weighting_{};
     unsigned wardrive_priority_{};

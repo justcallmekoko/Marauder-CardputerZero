@@ -113,7 +113,7 @@ public:
     GpsSession(const GpsSession&) = delete;
     GpsSession& operator=(const GpsSession&) = delete;
     ~GpsSession();
-    bool start(const std::string& id);
+    bool start(const std::string& id, bool force_wake = false);
     void stop();
     std::string poll();
     bool position(int32_t& latitude_e7, int32_t& longitude_e7) const;

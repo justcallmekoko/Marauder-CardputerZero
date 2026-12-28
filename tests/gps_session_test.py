@@ -4,15 +4,17 @@ from pathlib import Path
 import ast
 import contextlib
 import re
+import subprocess
 import tempfile
 import time
+from unittest.mock import patch
 
 source = Path(__file__).resolve().parents[1] / "src/platform/helpers/gps-session"
 tree = ast.parse(source.read_text())
 parts = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and
-         node.name in ("FixStatus", "nmea_coordinate", "fix", "supply")]
+         node.name in ("FixStatus", "nmea_coordinate", "fix", "supply", "wake_if_needed", "clear_backup_marker")]
 helper = {"re": re, "time": time, "contextlib": contextlib, "Path": Path,
-          "ready": lambda **_: None}
+          "subprocess": subprocess, "ready": lambda **_: None}
 exec(compile(ast.Module(body=parts, type_ignores=[]), str(source), "exec"), helper)
 status = helper["FixStatus"]()
 
@@ -35,6 +37,16 @@ assert helper["fix"](bytes(bad), status) is None
 
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
+    marker = root / "gnss-backup-pending"
+    helper["backup_marker"] = lambda: marker
+    marker.write_text("external-uart\n")
+    with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("wake", 4)):
+        assert helper["wake_if_needed"]("external-uart") == "Wake timeout"
+    assert marker.exists()  # A failed wake remains pending for the next session.
+    helper["clear_backup_marker"]("other-receiver")
+    assert marker.exists()
+    helper["clear_backup_marker"]("external-uart")
+    assert not marker.exists()
     for name in ("ext_5v_out", "grove_5v_out", "ext_usb_gpio_fun"):
         (root / name).mkdir()
         (root / name / "brightness").write_text("0")

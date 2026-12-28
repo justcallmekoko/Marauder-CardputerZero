@@ -77,7 +77,8 @@ public:
 private:
     enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters, OpenRadioSetup,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
-                              DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
+                              DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll,
+                              PrepareGnssBackup };
     DialogAction dialog_action_{DialogAction::Exit};
     std::string pending_portal_name_;
     void show_confirmation(const std::string& message, const char* accept, DialogAction action) {
@@ -137,6 +138,7 @@ private:
                     else if (dialog_action_ == DialogAction::OpenAdapters) view_model_.show_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenBluetoothAdapters) view_model_.show_bluetooth_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenRadioSetup) view_model_.show_radio_setup_page(true);
+                    else if (dialog_action_ == DialogAction::PrepareGnssBackup) view_model_.prepare_gnss_backup();
                     else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
                     else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
@@ -820,6 +822,15 @@ private:
         }
 
         if (view_model_.current_page() == model::AppPage::GpsTool) {
+            if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Info) {
+                if (key == 'b' || key == 'B') {
+                    if (!view_model_.gnss_power_busy())
+                        show_confirmation("Prepare ZeroHub GPS backup?\nPower off after", "Enter  Backup",
+                                          DialogAction::PrepareGnssBackup);
+                    return true;
+                }
+                if (key == 'w' || key == 'W') { view_model_.wake_gnss(); return true; }
+            }
             if (key == 'm' || key == 'M') view_model_.toggle_wardrive_view();
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 2 && action == NavigationAction::Previous)

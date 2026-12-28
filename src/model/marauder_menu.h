@@ -82,6 +82,7 @@ enum class MarauderMenuAction {
     OpenMapPacks,
     CycleTrafficSource,
     ToggleExpansionUsb,
+    ToggleGnssBackup,
     OpenAdapters,
     OpenDiagnostics,
     OpenUpdates,

@@ -202,16 +202,19 @@ int main() {
     // Maps and wardrive configuration are direct Device entries.
     select_index(menu, 4);
     menu.activate();
-    if (menu.columns() != 1 || menu.item_count() != 11) return 80;
+    if (menu.columns() != 1 || menu.item_count() != 12) return 80;
     if (menu.activate() != MarauderMenuAction::OpenRadioSetup) return 81;
     select_index(menu, 1);
     if (std::string(menu.item(1).label) != "Expansion USB" ||
         menu.activate() != MarauderMenuAction::ToggleExpansionUsb) return 82;
     select_index(menu, 2);
-    if (std::string(menu.item(2).label) != "Offline Maps" ||
-        menu.activate() != MarauderMenuAction::OpenMapPacks) return 82;
+    if (std::string(menu.item(2).label) != "GNSS Backup" ||
+        menu.activate() != MarauderMenuAction::ToggleGnssBackup) return 82;
     select_index(menu, 3);
-    if (std::string(menu.item(3).label) != "Wardrive Settings" ||
+    if (std::string(menu.item(3).label) != "Offline Maps" ||
+        menu.activate() != MarauderMenuAction::OpenMapPacks) return 82;
+    select_index(menu, 4);
+    if (std::string(menu.item(4).label) != "Wardrive Settings" ||
         menu.activate() != MarauderMenuAction::None || menu.depth() != 3 || menu.item_count() != 8) return 83;
     const MarauderMenuAction wardrive_actions[] = {
         MarauderMenuAction::None,
@@ -235,17 +238,17 @@ int main() {
         }
     }
     menu.back();
-    if (menu.selected_index() != 3) return 70;
+    if (menu.selected_index() != 4) return 70;
 
     // Device also contains presentation/privacy, files, accounts, activity, and diagnostics.
-    select_index(menu, 4);
+    select_index(menu, 5);
     menu.activate();
     int failure = 0;
     if (!expect_actions(menu, {MarauderMenuAction::Brightness, MarauderMenuAction::DimDelay,
                                MarauderMenuAction::CycleBatteryDisplay, MarauderMenuAction::CycleCensor},
                         failure, 82)) return failure;
     menu.back();
-    select_index(menu, 5);
+    select_index(menu, 6);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::CycleStorage, MarauderMenuAction::OpenPcapFiles,
                                MarauderMenuAction::OpenReconSessions, MarauderMenuAction::OpenLanSessions,
@@ -253,7 +256,7 @@ int main() {
                                MarauderMenuAction::OpenPortalFiles, MarauderMenuAction::OpenPortalCredentials,
                                MarauderMenuAction::Reserve, MarauderMenuAction::CycleCache}, failure, 90)) return failure;
     menu.back();
-    select_index(menu, 6);
+    select_index(menu, 7);
     menu.activate();
     if (!expect_actions(menu, {MarauderMenuAction::UploadPolicy, MarauderMenuAction::WigleName,
                                MarauderMenuAction::WigleToken, MarauderMenuAction::WdgKey,
@@ -261,13 +264,13 @@ int main() {
                                MarauderMenuAction::CheckWigle, MarauderMenuAction::CheckWdg},
                         failure, 100)) return failure;
     menu.back();
-    select_index(menu, 7);
-    if (menu.activate() != MarauderMenuAction::OpenActivity) return 109;
     select_index(menu, 8);
-    if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
+    if (menu.activate() != MarauderMenuAction::OpenActivity) return 109;
     select_index(menu, 9);
-    if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
+    if (menu.activate() != MarauderMenuAction::OpenDiagnostics) return 110;
     select_index(menu, 10);
+    if (menu.activate() != MarauderMenuAction::OpenUpdates) return 111;
+    select_index(menu, 11);
     if (menu.activate() != MarauderMenuAction::OpenC5Firmware) return 112;
 
     // Back restores the selected row in every parent frame.

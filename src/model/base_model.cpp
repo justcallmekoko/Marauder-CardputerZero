@@ -251,6 +251,13 @@ bool BaseModel::set_expansion_usb_enabled(bool enabled) {
     return true;
 }
 
+bool BaseModel::set_gnss_backup_on_exit(bool enabled) {
+    if (!replace_preference(preference_path("gnss-backup-on-exit"), enabled ? "on\n" : "off\n"))
+        return false;
+    gnss_backup_on_exit_ = enabled;
+    return true;
+}
+
 BaseModel::BaseModel() {
     for (std::size_t i = 0; i < geofences_.size(); ++i) geofences_[i] = load_geofence(i);
     std::ifstream selection(preference_path("wifi-adapter"));
@@ -279,6 +286,7 @@ BaseModel::BaseModel() {
     trusted_profile_ = read_value("trusted-wifi-uuid");
     traffic_monitor_source_ = read_value("traffic-graph-source") != "adapter";
     expansion_usb_enabled_ = read_value("expansion-usb") == "on";
+    gnss_backup_on_exit_ = read_value("gnss-backup-on-exit") == "on";
     documents_ = read_value("screenshot-folder") == "Documents";
     const auto cache = read_value("image-cache-kib");
     if (cache == "256") cache_kib_ = 256;

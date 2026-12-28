@@ -479,7 +479,9 @@ void HelpPopup::update_rows(model::AppPage page) {
                        {"P", "Start / stop PCAP"}};
         } else {
             badge = "GPS STATUS";
-            entries = {{"ESC", "Back to Location"}, {"P", "Start / stop PCAP"}};
+            entries = {{"B", "Prepare ZeroHub backup; power off after"},
+                       {"W", "Wake ZeroHub receiver with G22"},
+                       {"ESC", "Back to Location"}};
         }
     } else if (remote) {
         badge = view_model_.remote_view() == 0 ? "REMOTE ID MAP" : "AIRCRAFT";
