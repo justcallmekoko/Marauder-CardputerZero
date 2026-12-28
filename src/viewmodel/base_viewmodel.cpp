@@ -350,7 +350,7 @@ BaseViewModel::~BaseViewModel() {
     gps_session_.stop();
     if (model_.gnss_backup_on_exit() && !gps_id_.empty() && !gnss_backup_ready_) {
         const auto result = platform::gps::prepare_backup();
-        if (!result.success) LOG_WARN("GNSS backup on exit: {}", result.message);
+        if (!result.success) std::fprintf(stderr, "GNSS backup on exit: %s\n", result.message.c_str());
     }
     platform::end_radio_session(radio_session_);
     (void)expansion_usb_.restore();
