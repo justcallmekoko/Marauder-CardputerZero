@@ -551,22 +551,7 @@ void GpsSession::stop() {
     if (socket_ >= 0) {
         shutdown(socket_, SHUT_WR);
         if (child_ > 0) {
-            const auto wait_until = [&](std::chrono::steady_clock::time_point deadline) {
-                while (std::chrono::steady_clock::now() < deadline) {
-                    const auto result = waitpid(child_, nullptr, WNOHANG);
-                    if (result == child_ || (result < 0 && errno == ECHILD)) return true;
-                    if (result < 0 && errno != EINTR) return false;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                }
-                return false;
-            };
-            if (!wait_until(std::chrono::steady_clock::now() + std::chrono::seconds(1))) {
-                kill(child_, SIGTERM);
-                if (!wait_until(std::chrono::steady_clock::now() + std::chrono::seconds(1))) {
-                    kill(child_, SIGKILL);
-                    (void)waitpid(child_, nullptr, 0);
-                }
-            }
+            while (waitpid(child_, nullptr, 0) < 0 && errno == EINTR) {}
         }
         close(socket_);
     }
@@ -576,7 +561,7 @@ void GpsSession::stop() {
     position_valid_ = false;
 }
 
-bool GpsSession::start(const std::string& id, bool force_wake) {
+bool GpsSession::start(const std::string& id) {
     stop();
 #if defined(__linux__) && !USE_DESKTOP
     int ends[2];
@@ -587,8 +572,7 @@ bool GpsSession::start(const std::string& id, bool force_wake) {
         err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
         if (!err) err = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
         char program[] = "/usr/lib/marauder/gps-session";
-        char wake_arg[] = "wake-force";
-        char* args[] = {program, const_cast<char*>(id.c_str()), force_wake ? wake_arg : nullptr, nullptr};
+        char* args[] = {program, const_cast<char*>(id.c_str()), nullptr};
         if (!err) err = posix_spawn(&child_, program, &actions, nullptr, args, environ);
         posix_spawn_file_actions_destroy(&actions);
     }

@@ -36,7 +36,6 @@
 #include "remote_id_ble.h"
 #include "pcap_capture.h"
 #include "gps_log.h"
-#include "gnss_power.h"
 #include "wardrive_files.h"
 #include "map_packs.h"
 #include "portal_storage.h"
@@ -610,10 +609,6 @@ public:
     std::string geofence_status_label() const;
     void show_gps_tool(GpsTool tool);
     void toggle_gps_recording();
-    void prepare_gnss_backup();
-    void wake_gnss();
-    bool gnss_power_busy() const { return gnss_power_job_.valid(); }
-    bool gnss_backup_ready() const { return gnss_backup_ready_; }
     GpsTool gps_tool() const { return gps_tool_; }
     bool gps_recording() const { return gps_log_.active(); }
     std::size_t gps_record_count() const { return gps_log_.count(); }
@@ -1018,9 +1013,6 @@ private:
     uint32_t monitor_started_tick_{};
     uint32_t monitor_status_tick_{};
     platform::GpsSession gps_session_;
-    std::future<platform::gps::PowerResult> gnss_power_job_;
-    bool gnss_backup_ready_{};
-    void finish_gnss_power();
     platform::BluetoothSession bluetooth_session_;
     platform::BluetoothHciSession bluetooth_hci_session_;
     platform::evidence::BleWriter bluetooth_evidence_;
