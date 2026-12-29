@@ -162,14 +162,13 @@ void RidBroadcastScreen::render() {
     lv_label_set_text(title_, placing ? "Place drone" : "RID broadcast");
     std::string status;
     if (vm.rid_bcast_active()) {
-        status = std::to_string(fleet) + "x " + (vm.rid_bcast_paused() ? "PAUSE" : "TX") +
-            " " + std::to_string(vm.rid_bcast_frames_sent());
+        status = std::to_string(fleet) + "x TX " + std::to_string(vm.rid_bcast_frames_sent());
         if (vm.rid_bcast_frames_dropped()) status += "/" + std::to_string(vm.rid_bcast_frames_dropped()) + "d";
     } else {
         status = fleet ? std::to_string(fleet) + "x TX OFF" : "No fleet";
     }
     lv_label_set_text(count_, status.c_str());
-    lv_obj_set_style_text_color(count_, vm.rid_bcast_active() && !vm.rid_bcast_paused() ? colors.success : colors.text_disabled, 0);
+    lv_obj_set_style_text_color(count_, vm.rid_bcast_active() ? colors.success : colors.text_disabled, 0);
 
     int32_t origin_lat{}, origin_lon{};
     const bool have_gps = vm.rid_bcast_position(origin_lat, origin_lon);
@@ -300,8 +299,7 @@ void RidBroadcastScreen::render() {
             case Tool::AddFiveAtGps: name = "Add 5 at GPS"; break;
             case Tool::DeleteLast: name = "Delete last"; break;
             case Tool::ToggleTx:
-                name = vm.rid_bcast_paused() ? "TX paused - resume" :
-                       vm.rid_bcast_active() ? "TX active - pause" : "TX off - start";
+                name = vm.rid_bcast_active() ? "Stop TX" : "Start TX";
                 break;
             case Tool::ClearFleet: name = "Clear fleet"; break;
             case Tool::Count: break;

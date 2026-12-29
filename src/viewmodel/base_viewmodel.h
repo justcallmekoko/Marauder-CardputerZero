@@ -659,8 +659,8 @@ public:
     void remote_back();
 
     // Remote ID broadcast (fake fleet TX). Toolbar model: F/X browse tools,
-    // Enter runs one, Z/C zoom, Esc exits (place mode first). TX starts with
-    // the first drone and releases the monitor capture when the fleet empties.
+    // Enter runs one, Z/C zoom, Esc exits (place mode first). TX starts only
+    // when selected explicitly and releases the monitor socket on stop.
     enum class RidBcastTool { PlaceAtCursor = 0, AddFiveAtGps, DeleteLast, ToggleTx, ClearFleet, Count };
     void show_rid_broadcast_page();
     void rid_bcast_back();
@@ -673,13 +673,10 @@ public:
     size_t rid_bcast_tool_cursor() const { return rid_bcast_tool_cursor_; }
     bool rid_bcast_placing() const { return rid_bcast_placing_; }
     bool rid_bcast_active() const { return rid_bcast_tx_running_.load(); }
-    bool rid_bcast_paused() const { return rid_bcast_paused_.load(); }
     uint64_t rid_bcast_frames_sent() const { return rid_bcast_frames_sent_.load(); }
     uint64_t rid_bcast_frames_dropped() const { return rid_bcast_frames_dropped_.load(); }
     uint32_t rid_bcast_clock_ms() const;  // fleet time base (steady clock)
-    std::string rid_bcast_message() const {
-        return rid_bcast_tx_error_.load() ? "TX failed: adapter gone? Stop and retry" : rid_bcast_message_;
-    }
+    std::string rid_bcast_message() const;
     int rid_bcast_cursor_px() const { return rid_bcast_cursor_px_; }
     int rid_bcast_cursor_py() const { return rid_bcast_cursor_py_; }
     unsigned rid_bcast_zoom_level() const { return rid_bcast_zoom_; }
@@ -1470,8 +1467,8 @@ private:
     std::thread rid_bcast_tx_thread_;
     std::atomic<bool> rid_bcast_tx_stop_{false};
     std::atomic<bool> rid_bcast_tx_running_{false};
-    std::atomic<bool> rid_bcast_paused_{false};
     std::atomic<bool> rid_bcast_tx_error_{false};
+    std::atomic<int> rid_bcast_tx_errno_{0};
     bool rid_bcast_placing_{};
     size_t rid_bcast_tool_cursor_{};
     int rid_bcast_cursor_px_{platform::ridtx::kMapViewport / 2};
