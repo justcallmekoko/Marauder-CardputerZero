@@ -5,7 +5,9 @@
  */
 
 #include "app.h"
+#include <chrono>
 #include <csignal>
+#include <thread>
 
 #include "asset_manager.h"
 #include "help_popup.h"
@@ -1108,7 +1110,7 @@ int Application::run() {
 #endif
     ) {
         lv_timer_handler();
-        lv_delay_ms(5);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 
     platform::reset_key_input_state();
