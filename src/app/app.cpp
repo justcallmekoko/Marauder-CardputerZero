@@ -77,7 +77,7 @@ public:
     }
 
 private:
-    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenWardriveAdapters, OpenBluetoothAdapters, OpenRadioSetup,
+    enum class DialogAction { Exit, SelectAdapter, EnableMonitor, OpenAdapters, OpenWardriveAdapters, OpenBluetoothAdapters, OpenRadioSetup,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
                               DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
@@ -140,6 +140,12 @@ private:
                     else if (dialog_action_ == DialogAction::OpenWardriveAdapters) view_model_.show_wardrive_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenBluetoothAdapters) view_model_.show_bluetooth_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenRadioSetup) view_model_.show_radio_setup_page(true);
+                    else if (dialog_action_ == DialogAction::EnableMonitor) {
+                        const auto& radios = view_model_.adapters();
+                        const auto cursor = view_model_.adapter_cursor();
+                        if (cursor < radios.size() && radios[cursor].stable_id == pending_adapter_)
+                            view_model_.toggle_monitor();
+                    }
                     else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
                     else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
@@ -918,7 +924,27 @@ private:
         }
 
         if (view_model_.current_page() == model::AppPage::Adapters) {
-            if (key == 'm' || key == 'M') { view_model_.toggle_monitor(); return true; }
+            if (key == 'm' || key == 'M') {
+                const auto& radios = view_model_.adapters();
+                const auto cursor = view_model_.adapter_cursor();
+                if (cursor >= radios.size()) return true;
+                const auto& radio = radios[cursor];
+                if (radio.monitor_status != "On") {
+                    using platform::wireless::ConnectionUse;
+                    const auto use = platform::wireless::connection_use(radio.interface_name);
+                    if (use != ConnectionUse::Idle &&
+                        (use != ConnectionUse::Unknown || radio.operstate != "down")) {
+                        pending_adapter_ = radio.stable_id;
+                        const auto message = use == ConnectionUse::Connected ? " carries WiFi" :
+                            use == ConnectionUse::Hotspot ? " hosts a hotspot" : " link unknown";
+                        show_confirmation(radio.interface_name + message + "\nEnable monitor mode?",
+                                          "Enter  Enable", DialogAction::EnableMonitor);
+                        return true;
+                    }
+                }
+                view_model_.toggle_monitor();
+                return true;
+            }
             if (action == NavigationAction::Previous) { view_model_.previous_adapter(); return true; }
             if (action == NavigationAction::Next) { view_model_.next_adapter(); return true; }
             if (action == NavigationAction::Primary) {

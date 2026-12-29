@@ -30,6 +30,7 @@ private:
     std::string assignment_rendered_id_;
     std::vector<unsigned> assignment_rendered_supported_, assignment_rendered_assigned_;
     bool assignment_grid_valid_{}, assignment_rendered_dark_{};
+    std::size_t assignment_hidden_channels_{};
     std::array<lv_obj_t*, 6> map_tiles_{};
     std::array<std::string, 6> map_tile_paths_{};
     double map_center_x_{}, map_center_y_{};

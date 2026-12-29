@@ -220,7 +220,8 @@ BaseViewModel::BaseViewModel()
                         if (use == platform::wireless::ConnectionUse::Connected ||
                             use == platform::wireless::ConnectionUse::Hotspot) continue;
                         auto identity = monitor_identity(*live, live->monitor_status == "On");
-                        if (session->start(identity) == "Monitor on") result.started.push_back(id);
+                        if (session->start(identity, platform::kMonitorStartupTimeoutMs) == "Monitor on")
+                            result.started.push_back(id);
                     }
                 }
                 auto verified = platform::wireless::enumerate_identity();
@@ -6218,7 +6219,8 @@ void BaseViewModel::toggle_monitor() {
         try {
             monitor_job_ = std::async(std::launch::async, [session, identity, start] {
                 MonitorJobResult result;
-                result.message = start ? session->start(identity) : session->stop();
+                result.message = start ? session->start(identity, platform::kMonitorStartupTimeoutMs) :
+                    session->stop(platform::kMonitorRestoreGraceMs);
                 auto live = platform::wireless::enumerate_identity();
                 const auto adapter = std::find_if(live.adapters.begin(), live.adapters.end(), [&](const auto& item) {
                     return item.stable_id == identity.stable_id && monitor_identity(item, start) == identity;
@@ -6550,14 +6552,14 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         else {
             radio.lease = std::make_unique<platform::MonitorSession>();
             auto identity = monitor_identity(adapter, adapter.monitor_status == "On");
-            if (radio.lease->start(identity) != "Monitor on") continue;
+            if (radio.lease->start(identity, platform::kMonitorStartupTimeoutMs) != "Monitor on") continue;
             radio.session = radio.lease.get();
         }
         radio.capture = radio.session->capture_socket();
         if (radio.capture < 0 && !radio.lease) {
             radio.lease = std::make_unique<platform::MonitorSession>();
             auto identity = monitor_identity(adapter, adapter.monitor_status == "On");
-            if (radio.lease->start(identity) == "Monitor on") {
+            if (radio.lease->start(identity, platform::kMonitorStartupTimeoutMs) == "Monitor on") {
                 radio.session = radio.lease.get();
                 radio.capture = radio.session->capture_socket();
             }

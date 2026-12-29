@@ -381,6 +381,7 @@ void GpsToolScreen::render() {
                     for (auto* band : assignment_band_labels_) lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN);
                     assignment_grid_valid_ = false;
                 }
+                assignment_hidden_channels_ = 0;
                 lv_label_set_text(assignment_name_, "No active Wi-Fi radios");
                 lv_label_set_text(assignment_meta_, record ? "This log has no Wi-Fi channel plan" :
                                                            "Start a log to build the channel plan");
@@ -400,14 +401,13 @@ void GpsToolScreen::render() {
                 auto assigned = assignment.frequencies;
                 std::sort(assigned.begin(), assigned.end());
                 assigned.erase(std::unique(assigned.begin(), assigned.end()), assigned.end());
-                const auto meta = "Radio " + std::to_string(index + 1) + "/" +
+                auto meta = "Radio " + std::to_string(index + 1) + "/" +
                     std::to_string(assignments.size()) + "  " +
                     std::to_string(assigned.size()) + "/" + std::to_string(supported.size()) +
                     " channels  " + (assignment.role == "NOT ACTIVE" ?
                         assignment.state + "  A Setup" :
                         assignment.role == "CORE LINK" ? vm.screen_mac(assignment.state) :
                         assignment.product.empty() ? assignment.state : assignment.product);
-                lv_label_set_text(assignment_meta_, meta.c_str());
                 lv_label_set_text(assignment_empty_, supported.empty() ? "No supported channels" : "");
                 if (!assignment_grid_valid_ || assignment_rendered_id_ != assignment.interface_name ||
                     assignment_rendered_supported_ != supported || assignment_rendered_assigned_ != assigned ||
@@ -440,7 +440,9 @@ void GpsToolScreen::render() {
                                              band_channels.begin() + static_cast<std::ptrdiff_t>(end)}});
                         }
                     }
-                    const int row_height = rows.empty() ? 14 : std::min<int>(15, 70 / static_cast<int>(rows.size()));
+                    const int row_height = rows.empty() ? 14 : std::min<int>(15, 68 / static_cast<int>(rows.size()));
+                    const bool dense = row_height < 11 || columns > 16;
+                    const auto* dense_chip_font = assets().load_standard_font(6);
                     const auto* compact_chip_font = assets().load_standard_font(7);
                     const auto* regular_chip_font = assets().load_standard_font(8);
                     for (const auto& band_row : rows) {
@@ -460,13 +462,14 @@ void GpsToolScreen::render() {
                             lv_obj_set_pos(chip.box, 30 + static_cast<int>(col) * pitch,
                                            34 + static_cast<int>(row) * row_height);
                             lv_obj_set_size(chip.box, pitch - 2, std::min(13, row_height - 1));
+                            lv_obj_set_style_border_width(chip.box, dense ? 0 : 1, 0);
                             lv_obj_set_style_bg_color(chip.box, active ? accent : colors.surface, 0);
                             lv_obj_set_style_border_color(chip.box, active ? accent : colors.border, 0);
                             const auto channel = platform::wireless::channel_number(mhz);
                             const auto number = channel ? std::to_string(channel) : "?";
                             lv_obj_set_style_text_font(chip.box,
-                                channel >= 100 || columns > 16 || row_height < 12 ?
-                                compact_chip_font : regular_chip_font, 0);
+                                dense ? dense_chip_font :
+                                channel >= 100 ? compact_chip_font : regular_chip_font, 0);
                             lv_label_set_text(chip.box, number.c_str());
                             lv_obj_set_style_text_color(chip.box, active ? colors.background :
                                                         colors.text_disabled, 0);
@@ -474,12 +477,16 @@ void GpsToolScreen::render() {
                         }
                         ++row;
                     }
+                    assignment_hidden_channels_ = supported.size() - chip_index;
                     assignment_rendered_id_ = assignment.interface_name;
                     assignment_rendered_supported_ = std::move(supported);
                     assignment_rendered_assigned_ = std::move(assigned);
                     assignment_rendered_dark_ = vm.is_dark_mode();
                     assignment_grid_valid_ = true;
                 }
+                if (assignment_hidden_channels_)
+                    meta += "  +" + std::to_string(assignment_hidden_channels_) + " hidden";
+                lv_label_set_text(assignment_meta_, meta.c_str());
             }
         }
     } else if (track) detail = std::to_string(vm.gps_record_count()) + " positions saved";

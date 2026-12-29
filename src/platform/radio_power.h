@@ -17,6 +17,7 @@ inline constexpr int kMonitorRequestTimeoutMs = 3000;
 inline constexpr unsigned kHandshakeArmDeadlineMarginMs = kMonitorRequestTimeoutMs + 500;
 inline constexpr int kMonitorStartupTimeoutMs = 15000;
 inline constexpr int kMonitorReapGraceMs = 500;
+inline constexpr int kMonitorRestoreGraceMs = 5000;
 // Longest attack worker path is tune + begin + cleanup (3 requests).
 inline constexpr int kMonitorTaskMaxMs = 10000;
 inline constexpr int kAttackShutdownMaxMs = 14000;
@@ -77,8 +78,8 @@ public:
     MonitorSession& operator=(const MonitorSession&) = delete;
     ~MonitorSession();
     std::string start(const std::string& name);
-    std::string start(MonitorIdentity identity);
-    std::string stop();
+    std::string start(MonitorIdentity identity, int startup_timeout_ms = kMonitorRequestTimeoutMs);
+    std::string stop(int graceful_wait_ms = kMonitorReapGraceMs);
     MonitorHealth health();
     std::string tune(unsigned mhz);
     std::string begin_attack(unsigned seconds, unsigned frame_budget);
@@ -99,8 +100,8 @@ private:
     friend struct MonitorSessionTestPeer;
     std::string request_line(const std::string& command, int timeout_ms = kMonitorRequestTimeoutMs);
     void poison_channel() noexcept;
-    std::string stop_locked();
-    bool reap_child_bounded(int& status) noexcept;
+    std::string stop_locked(int graceful_wait_ms = kMonitorReapGraceMs);
+    bool reap_child_bounded(int& status, int graceful_wait_ms) noexcept;
     int channel_{-1}, child_{-1};
     MonitorIdentity identity_;
     std::uint64_t generation_{};
