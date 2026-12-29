@@ -307,8 +307,7 @@ def lease(name, expected_ifindex, expected_mac, expected_device, expected_phy, r
                     raise ValueError("Radio already in use")
         if run(IW, "dev", name, "link") != "Not connected.":
             raise ValueError("Active WiFi connection")
-        state = ("10" if os.environ.get("MARAUDER_RADIO_SERVICE") == "1" else
-                 run(NM, "-g", "GENERAL.STATE", "dev", "show", name).split()[0])
+        state = run(NM, "-g", "GENERAL.STATE", "dev", "show", name).split()[0]
         if state not in ("10", "30"):
             raise ValueError("Adapter busy or unavailable")
         managed = change_mode and state == "30"

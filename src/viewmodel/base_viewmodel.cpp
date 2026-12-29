@@ -341,7 +341,8 @@ BaseViewModel::~BaseViewModel() {
     if (radio_job_.valid()) radio_job_.wait();
     if (monitor_job_.valid()) monitor_job_.wait();
     if (monitor_restore_job_.valid()) monitor_restore_job_.wait();
-    for (auto& [id, session] : monitor_sessions_) session->stop();
+    for (auto& [id, session] : monitor_sessions_)
+        session->stop(platform::kMonitorRestoreGraceMs);
     gps_session_.stop();
     platform::end_radio_session(radio_session_);
     (void)expansion_usb_.restore();
@@ -6751,6 +6752,8 @@ void BaseViewModel::run_wardrive_capture(std::vector<platform::wireless::Adapter
         if (mode == model::WardriveMode::Cluster && link.capture < 0) break;
     }
     for (auto& radio : radios) if (radio.capture >= 0) close(radio.capture);
+    for (auto& radio : radios)
+        if (radio.lease) radio.lease->stop(platform::kMonitorRestoreGraceMs);
     if (link.capture >= 0) close(link.capture);
     cluster_link_active_ = false;
     {

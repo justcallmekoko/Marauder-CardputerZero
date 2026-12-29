@@ -75,8 +75,6 @@ def main(args):
             html_fd = os.open(html_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
             credentials_fd, credentials_path = tempfile.mkstemp(
                 prefix="evil-portal-", suffix=".jsonl", dir=credentials_dir)
-        elif args[0] == "monitor":
-            interface = args[1]
         else:
             interface = None
         if interface and handoff(interface):
