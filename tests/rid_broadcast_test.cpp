@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 using namespace platform::ridtx;
 
@@ -18,6 +19,8 @@ uint32_t rng_next() {
     static uint32_t state = 1;
     return state = state * 1664525u + 1013904223u;
 }
+
+uint32_t rng_zero() { return 0; }
 
 bool is_alnum_upper(char c) {
     return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
@@ -115,6 +118,28 @@ int main() {
     assert(east.valid && east.longitude_e7 > back.longitude_e7);
     const auto north = pixel_to_lat_lon(center_x, center_y, kMapViewport / 2, kMapViewport / 2 - 40, 16);
     assert(north.valid && north.latitude_e7 > back.latitude_e7);
+
+    // Scatter points stay within the current 104 px map viewport. A tighter
+    // zoom produces a smaller geographic spread for the same pixel draw.
+    std::set<std::pair<int32_t, int32_t>> scattered;
+    for (int i = 0; i < 5; ++i) {
+        const auto spot = random_visible_point(center_x, center_y, 16, rng_next);
+        assert(spot.valid);
+        const double spot_lon = static_cast<double>(spot.longitude_e7) / 1e7;
+        const double spot_lat = static_cast<double>(spot.latitude_e7) / 1e7 *
+                                3.141592653589793 / 180.0;
+        const double px = world * (spot_lon + 180.0) / 360.0 - center_x + 52.0;
+        const double py = world * (1.0 - std::asinh(std::tan(spot_lat)) /
+                          3.141592653589793) / 2.0 - center_y + 52.0;
+        assert(px >= 7.5 && px <= 95.5 && py >= 7.5 && py <= 95.5);
+        scattered.emplace(spot.latitude_e7, spot.longitude_e7);
+    }
+    assert(scattered.size() == 5);
+    const auto wide = random_visible_point(center_x / 8.0, center_y / 8.0, 13, rng_zero);
+    const auto tight = random_visible_point(center_x * 8.0, center_y * 8.0, 19, rng_zero);
+    assert(wide.valid && tight.valid);
+    assert(std::abs(wide.latitude_e7 - 400000000) >
+           32 * std::abs(tight.latitude_e7 - 400000000));
 
     // --- Beacon layout ------------------------------------------------------
     const FakeDrone drone = make_drone(407397500, -74008700);

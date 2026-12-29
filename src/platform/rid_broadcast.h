@@ -86,4 +86,8 @@ inline constexpr int kMapViewport = 104;
 LatLng pixel_to_lat_lon(double center_x, double center_y, int px, int py,
                         unsigned zoom);
 
+// Pick an orbit center inside the visible map, leaving a small edge inset.
+// The map center is the current GPS position projected at the selected zoom.
+LatLng random_visible_point(double center_x, double center_y, unsigned zoom, RngFn rng);
+
 }  // namespace platform::ridtx

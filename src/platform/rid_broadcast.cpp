@@ -311,7 +311,6 @@ LatLng pixel_to_lat_lon(double center_x, double center_y, int px, int py,
                         unsigned zoom) {
     LatLng result;
     const double world = 256.0 * static_cast<double>(1u << zoom);
-    const double half = world / 2.0;
     double x = center_x + (static_cast<double>(px) - kMapViewport / 2.0);
     // Wrap world-x so cursor math survives the antimeridian.
     x = std::fmod(x, world);
@@ -331,6 +330,15 @@ LatLng pixel_to_lat_lon(double center_x, double center_y, int px, int py,
         result.longitude_e7 = 0;
     }
     return result;
+}
+
+LatLng random_visible_point(double center_x, double center_y, unsigned zoom, RngFn rng) {
+    if (!rng) return {};
+    constexpr int kInset = 8;
+    constexpr uint32_t kSpan = kMapViewport - 2 * kInset;
+    const int px = kInset + static_cast<int>(rng() % kSpan);
+    const int py = kInset + static_cast<int>(rng() % kSpan);
+    return pixel_to_lat_lon(center_x, center_y, px, py, zoom);
 }
 
 }  // namespace platform::ridtx

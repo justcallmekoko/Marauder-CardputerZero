@@ -296,7 +296,7 @@ void RidBroadcastScreen::render() {
         const char* name = "";
         switch (static_cast<Tool>(i)) {
             case Tool::PlaceAtCursor: name = "Place @ crosshair"; break;
-            case Tool::AddFiveAtGps: name = "Add 5 at GPS"; break;
+            case Tool::ScatterFive: name = "Scatter 5 on map"; break;
             case Tool::DeleteLast: name = "Delete last"; break;
             case Tool::ToggleTx:
                 name = vm.rid_bcast_active() ? "Stop TX" : "Start TX";

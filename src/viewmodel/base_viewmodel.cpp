@@ -3718,7 +3718,7 @@ void BaseViewModel::show_rid_broadcast_page() {
     stop_wifi_capture();
     rid_bcast_message_ = rid_bcast_fleet_count_
         ? "Fleet ready; select Start TX to broadcast"
-        : "Place drones or add 5 at your GPS position";
+        : "Place drones or scatter 5 on the map";
     model_.set_current_page(model::AppPage::RidBroadcast);
     publish_navigation();
     rid_bcast_notify();
@@ -3843,24 +3843,30 @@ void BaseViewModel::rid_bcast_run_tool() {
             rid_bcast_placing_ = true;
             rid_bcast_message_ = "Move the crosshair, Enter drops a drone";
             break;
-        case RidBcastTool::AddFiveAtGps: {
+        case RidBcastTool::ScatterFive: {
             int32_t lat{}, lon{};
-            if (!rid_bcast_position(lat, lon)) { rid_bcast_message_ = "GPS fix needed first"; break; }
+            if (!rid_bcast_position(lat, lon)) { rid_bcast_message_ = "GPS fix needed to scatter"; break; }
+            double center_x = 0.0, center_y = 0.0;
+            rid_bcast_center_pixels(lat, lon, rid_bcast_zoom_, center_x, center_y);
             size_t added = 0;
             {
                 std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
                 for (unsigned i = 0; i < 5; ++i) {
+                    const auto spot = platform::ridtx::random_visible_point(
+                        center_x, center_y, rid_bcast_zoom_, rid_bcast_rng);
+                    if (!spot.valid) continue;
                     size_t index = 0;
                     if (!platform::ridtx::add_drone(rid_bcast_fleet_.data(), &rid_bcast_fleet_count_,
-                            rid_bcast_fleet_.size(), lat, lon, rid_bcast_now_ms(),
+                            rid_bcast_fleet_.size(), spot.latitude_e7, spot.longitude_e7, rid_bcast_now_ms(),
                             rid_bcast_rng, &index))
                         break;
                     ++added;
                 }
             }
-            if (!added) rid_bcast_message_ = "Fleet is full (8 drones)";
+            if (!added) rid_bcast_message_ = rid_bcast_fleet_count_ == rid_bcast_fleet_.size() ?
+                "Fleet is full (8 drones)" : "No valid map points";
             else {
-                rid_bcast_message_ = "Added " + std::to_string(added) + " fake aircraft";
+                rid_bcast_message_ = "Scattered " + std::to_string(added) + " aircraft on map";
                 if (rid_bcast_tx_running_) rid_bcast_message_ = "Fleet updated; TX active";
             }
             break;

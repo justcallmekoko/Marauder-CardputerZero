@@ -661,7 +661,7 @@ public:
     // Remote ID broadcast (fake fleet TX). Toolbar model: F/X browse tools,
     // Enter runs one, Z/C zoom, Esc exits (place mode first). TX starts only
     // when selected explicitly and releases the monitor socket on stop.
-    enum class RidBcastTool { PlaceAtCursor = 0, AddFiveAtGps, DeleteLast, ToggleTx, ClearFleet, Count };
+    enum class RidBcastTool { PlaceAtCursor = 0, ScatterFive, DeleteLast, ToggleTx, ClearFleet, Count };
     void show_rid_broadcast_page();
     void rid_bcast_back();
     void rid_bcast_stop_tx();
