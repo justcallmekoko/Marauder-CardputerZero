@@ -3382,8 +3382,12 @@ void BaseViewModel::show_wardrive_adapters_page() {
     wardrive_adapter_return_ = true;
 }
 void BaseViewModel::return_to_wardrive() {
-    if (!wardrive_adapter_return_ || model_.current_page() != model::AppPage::Adapters ||
-        !monitor_pending_name_.empty()) return;
+    if (!wardrive_adapter_return_ || model_.current_page() != model::AppPage::Adapters) return;
+    if (!monitor_pending_name_.empty()) {
+        adapter_error_ = "Radio mode is changing; wait";
+        publish_adapter_detail();
+        return;
+    }
     const bool resume = wardrive_adapter_resume_;
     const auto view = wardrive_adapter_view_;
     wardrive_adapter_return_ = false;
@@ -6198,14 +6202,14 @@ void BaseViewModel::toggle_monitor() {
         return;
     }
     const auto& adapter = adapters_[highlighted_adapter_];
+    const bool start = !active_monitor_ids_.count(adapter.stable_id);
     if (wifi_scan_running_ && wifi_scan_interface_ == adapter.interface_name)
         adapter_error_ = "Stop collection on this radio";
     else if (pcap_capture_.active() && monitor_owner_ == adapter.stable_id)
         adapter_error_ = "Stop PCAP capture first";
-    else if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported)
+    else if (start && adapter.monitor_mode != platform::wireless::CapabilityState::Supported)
         adapter_error_ = "Monitor support unavailable";
     else {
-        const bool start = !active_monitor_ids_.count(adapter.stable_id);
         const auto name = adapter.interface_name;
         const auto id = adapter.stable_id;
         auto identity = monitor_identity(adapter, false);

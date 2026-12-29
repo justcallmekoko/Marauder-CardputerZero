@@ -25,7 +25,7 @@ private:
     lv_obj_t *channels_{}, *channels_meta_{};
     std::array<ChannelRow, 5> channel_rows_{};
     lv_obj_t *assignments_{}, *assignment_name_{}, *assignment_meta_{}, *assignment_empty_{};
-    std::array<AssignmentChip, 144> assignment_chips_{};
+    std::array<AssignmentChip, 160> assignment_chips_{};
     std::array<lv_obj_t*, 8> assignment_band_labels_{};
     std::string assignment_rendered_id_;
     std::vector<unsigned> assignment_rendered_supported_, assignment_rendered_assigned_;

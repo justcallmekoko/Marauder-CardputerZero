@@ -213,7 +213,7 @@ void GpsToolScreen::build_content(lv_obj_t* content) {
     assignment_empty_ = label(assignments_, 8, 45, 292, small);
     lv_obj_set_style_text_color(assignment_empty_, colors.text_disabled, 0);
     for (auto*& band : assignment_band_labels_) {
-        band = label(assignments_, 5, 38, 23, assets().load_standard_font(8));
+        band = label(assignments_, 5, 34, 23, assets().load_standard_font(8));
         lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN);
     }
     for (auto& chip : assignment_chips_) {
@@ -415,7 +415,18 @@ void GpsToolScreen::render() {
                     for (auto& chip : assignment_chips_) lv_obj_add_flag(chip.box, LV_OBJ_FLAG_HIDDEN);
                     for (auto* band : assignment_band_labels_) lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN);
                     std::size_t row = 0, chip_index = 0;
-                    constexpr std::size_t columns = 15;
+                    std::size_t columns = 15;
+                    const auto row_count = [&](std::size_t width) {
+                        std::size_t count = 0;
+                        for (const char* band : {"2G", "4G", "5G", "6G", "60G", "?"}) {
+                            const auto channels = std::count_if(supported.begin(), supported.end(),
+                                [band](unsigned mhz) { return std::string(wardrive_band(mhz)) == band; });
+                            count += (static_cast<std::size_t>(channels) + width - 1) / width;
+                        }
+                        return count;
+                    };
+                    while (columns < 20 && row_count(columns) > assignment_band_labels_.size()) ++columns;
+                    const int pitch = 270 / static_cast<int>(columns);
                     struct BandRow { std::string name; std::vector<unsigned> channels; };
                     std::vector<BandRow> rows;
                     for (const char* band : {"2G", "4G", "5G", "6G", "60G", "?"}) {
@@ -429,12 +440,12 @@ void GpsToolScreen::render() {
                                              band_channels.begin() + static_cast<std::ptrdiff_t>(end)}});
                         }
                     }
-                    const int row_height = rows.empty() ? 14 : std::min<int>(15, 64 / static_cast<int>(rows.size()));
-                    const auto* chip_font = assets().load_standard_font(rows.size() > 5 ? 7 : 8);
+                    const int row_height = rows.empty() ? 14 : std::min<int>(15, 70 / static_cast<int>(rows.size()));
+                    const auto* chip_font = assets().load_standard_font(rows.size() > 5 || columns > 16 ? 7 : 8);
                     for (const auto& band_row : rows) {
                         if (row >= assignment_band_labels_.size()) break;
                         auto* band_label = assignment_band_labels_[row];
-                        lv_obj_set_pos(band_label, 5, 38 + static_cast<int>(row) * row_height);
+                        lv_obj_set_pos(band_label, 5, 34 + static_cast<int>(row) * row_height);
                         lv_label_set_text(band_label, band_row.name.c_str());
                         lv_obj_set_style_text_color(band_label, colors.text_disabled, 0);
                         lv_obj_remove_flag(band_label, LV_OBJ_FLAG_HIDDEN);
@@ -445,9 +456,9 @@ void GpsToolScreen::render() {
                             const auto mhz = band_row.channels[col];
                             const bool active = std::binary_search(assigned.begin(), assigned.end(), mhz);
                             auto& chip = assignment_chips_[chip_index++];
-                            lv_obj_set_pos(chip.box, 30 + static_cast<int>(col) * 18,
-                                           38 + static_cast<int>(row) * row_height);
-                            lv_obj_set_size(chip.box, 17, std::min(13, row_height - 1));
+                            lv_obj_set_pos(chip.box, 30 + static_cast<int>(col) * pitch,
+                                           34 + static_cast<int>(row) * row_height);
+                            lv_obj_set_size(chip.box, pitch - 1, std::min(13, row_height - 1));
                             lv_obj_set_style_text_font(chip.box, chip_font, 0);
                             lv_obj_set_style_bg_color(chip.box, active ? accent : colors.surface, 0);
                             lv_obj_set_style_border_color(chip.box, active ? accent : colors.border, 0);
