@@ -3735,7 +3735,10 @@ bool BaseViewModel::rid_bcast_start_tx() {
     // The fake fleet owns the capture socket; any sniffer hop must stop first.
     if (wifi_scan_running_) stop_wifi_capture();
     const auto tune = tune_monitor_recoverable(platform::ridtx::kRidFrequencyMhz);
-    if (!tune.empty()) { rid_bcast_message_ = "Tune RID channel failed"; return false; }
+    if (tune != "OK") {
+        rid_bcast_message_ = "RID channel tune: " + tune;
+        return false;
+    }
     const auto acquired = acquire_monitor_capture();
     if (acquired.fd < 0) {
         rid_bcast_message_ = acquired.error.empty() ? "Monitor capture unavailable" : acquired.error;
