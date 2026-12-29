@@ -75,7 +75,7 @@ public:
     }
 
 private:
-    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters, OpenRadioSetup,
+    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenWardriveAdapters, OpenBluetoothAdapters, OpenRadioSetup,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
                               DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
@@ -135,6 +135,7 @@ private:
                 if (key == LV_KEY_ENTER) {
                     if (dialog_action_ == DialogAction::Exit) view_model_.request_quit();
                     else if (dialog_action_ == DialogAction::OpenAdapters) view_model_.show_adapters_page();
+                    else if (dialog_action_ == DialogAction::OpenWardriveAdapters) view_model_.show_wardrive_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenBluetoothAdapters) view_model_.show_bluetooth_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenRadioSetup) view_model_.show_radio_setup_page(true);
                     else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
@@ -334,6 +335,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::Adapters && view_model_.can_return_to_wardrive()) {
+                view_model_.return_to_wardrive();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::RidBroadcast) {
                 view_model_.rid_bcast_back();
                 return true;
@@ -821,6 +826,13 @@ private:
 
         if (view_model_.current_page() == model::AppPage::GpsTool) {
             if (key == 'm' || key == 'M') view_model_.toggle_wardrive_view();
+            else if ((key == 'a' || key == 'A') &&
+                     view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive) {
+                if (view_model_.gps_recording())
+                    show_confirmation("Save this log and open\nWi-Fi adapter setup?", "Enter  Setup",
+                                      DialogAction::OpenWardriveAdapters);
+                else view_model_.show_wardrive_adapters_page();
+            }
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 2 && action == NavigationAction::Previous)
                 view_model_.scroll_wardrive_channels(-1);
@@ -829,10 +841,10 @@ private:
                 view_model_.scroll_wardrive_channels(1);
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Previous)
-                view_model_.scroll_wardrive_assignment_channels(-1);
+                view_model_.scroll_wardrive_assignment(-1);
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Next)
-                view_model_.scroll_wardrive_assignment_channels(1);
+                view_model_.scroll_wardrive_assignment(1);
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Back)
                 view_model_.scroll_wardrive_assignment(-1);

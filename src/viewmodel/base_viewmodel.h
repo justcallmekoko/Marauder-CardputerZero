@@ -97,6 +97,7 @@ public:
         std::string interface_name;
         std::string product;
         std::vector<unsigned> frequencies;
+        std::vector<unsigned> supported_frequencies;
         std::string role{"LOCAL"};
         std::string state;
         int rssi{-128};
@@ -607,7 +608,10 @@ public:
     lv_subject_t* geofence_subject() { return geofence_generation_.native(); }
     std::optional<model::GeofenceHit> current_geofence() const;
     std::string geofence_status_label() const;
-    void show_gps_tool(GpsTool tool);
+    void show_gps_tool(GpsTool tool, bool start_wardrive = true);
+    void show_wardrive_adapters_page();
+    bool can_return_to_wardrive() const { return wardrive_adapter_return_; }
+    void return_to_wardrive();
     void toggle_gps_recording();
     GpsTool gps_tool() const { return gps_tool_; }
     bool gps_recording() const { return gps_log_.active(); }
@@ -630,9 +634,7 @@ public:
     std::string wardrive_link_state() const;
     unsigned wardrive_node_count() const;
     void scroll_wardrive_assignment(int direction);
-    void scroll_wardrive_assignment_channels(int direction);
     std::size_t wardrive_assignment_index() const;
-    std::size_t wardrive_assignment_channel_page() const;
     bool bluetooth_scanning() const { return bluetooth_session_.active(); }
     const std::string& gps_tool_message() const { return gps_tool_message_; }
     const std::string& gps_file_name() const { return gps_file_name_; }
@@ -1087,7 +1089,9 @@ private:
     unsigned wardrive_view_{};
     std::size_t wardrive_channel_offset_{};
     std::size_t wardrive_assignment_index_{};
-    std::size_t wardrive_assignment_channel_page_{};
+    bool wardrive_adapter_return_{}, wardrive_adapter_resume_{};
+    unsigned wardrive_adapter_view_{};
+    std::size_t wardrive_adapter_assignment_index_{};
     mutable std::mutex wardrive_plan_mutex_;
     std::vector<WardriveRadioAssignment> wardrive_radio_assignments_;
     mutable std::mutex cluster_mutex_;
