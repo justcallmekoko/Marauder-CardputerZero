@@ -441,7 +441,8 @@ void GpsToolScreen::render() {
                         }
                     }
                     const int row_height = rows.empty() ? 14 : std::min<int>(15, 70 / static_cast<int>(rows.size()));
-                    const auto* chip_font = assets().load_standard_font(rows.size() > 5 || columns > 16 ? 7 : 8);
+                    const auto* compact_chip_font = assets().load_standard_font(7);
+                    const auto* regular_chip_font = assets().load_standard_font(8);
                     for (const auto& band_row : rows) {
                         if (row >= assignment_band_labels_.size()) break;
                         auto* band_label = assignment_band_labels_[row];
@@ -458,12 +459,14 @@ void GpsToolScreen::render() {
                             auto& chip = assignment_chips_[chip_index++];
                             lv_obj_set_pos(chip.box, 30 + static_cast<int>(col) * pitch,
                                            34 + static_cast<int>(row) * row_height);
-                            lv_obj_set_size(chip.box, pitch - 1, std::min(13, row_height - 1));
-                            lv_obj_set_style_text_font(chip.box, chip_font, 0);
+                            lv_obj_set_size(chip.box, pitch - 2, std::min(13, row_height - 1));
                             lv_obj_set_style_bg_color(chip.box, active ? accent : colors.surface, 0);
                             lv_obj_set_style_border_color(chip.box, active ? accent : colors.border, 0);
                             const auto channel = platform::wireless::channel_number(mhz);
                             const auto number = channel ? std::to_string(channel) : "?";
+                            lv_obj_set_style_text_font(chip.box,
+                                channel >= 100 || columns > 16 || row_height < 12 ?
+                                compact_chip_font : regular_chip_font, 0);
                             lv_label_set_text(chip.box, number.c_str());
                             lv_obj_set_style_text_color(chip.box, active ? colors.background :
                                                         colors.text_disabled, 0);
