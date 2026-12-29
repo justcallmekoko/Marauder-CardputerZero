@@ -3361,8 +3361,21 @@ void BaseViewModel::show_wardrive_adapters_page() {
     if (model_.current_page() != model::AppPage::GpsTool || gps_tool_ != GpsTool::Wardrive) return;
     const auto view = wardrive_view_;
     const bool resume = gps_log_.active();
+    std::string highlighted_name;
+    if (view == 3) {
+        const auto assignments = wardrive_radio_assignments();
+        if (wardrive_assignment_index_ < assignments.size())
+            highlighted_name = assignments[wardrive_assignment_index_].interface_name;
+    }
     if (resume) toggle_gps_recording();
     show_adapters_page();
+    const auto highlighted = std::find_if(adapters_.begin(), adapters_.end(), [&](const auto& adapter) {
+        return adapter.interface_name == highlighted_name;
+    });
+    if (highlighted != adapters_.end()) {
+        highlighted_adapter_ = static_cast<std::size_t>(highlighted - adapters_.begin());
+        publish_adapter_detail();
+    }
     wardrive_adapter_view_ = view;
     wardrive_adapter_assignment_index_ = wardrive_assignment_index_;
     wardrive_adapter_resume_ = resume;
@@ -3502,7 +3515,6 @@ void BaseViewModel::add_wardrive_map_point(bool bluetooth, const std::string& ad
     if (!wardrive_plotted_.insert((bluetooth ? "bt:" : "wifi:") + address).second) return;
     if (wardrive_map_points_.size() == 1024) wardrive_map_points_.pop_front();
     wardrive_map_points_.push_back({lat, lon, bluetooth});
-    gps_tool_generation_.set(gps_tool_generation_.value() + 1);
 }
 void BaseViewModel::process_cluster_records() {
     std::vector<platform::cluster::PendingRecord> incoming;
@@ -3648,8 +3660,7 @@ unsigned BaseViewModel::wardrive_node_count() const {
     return cluster_link_active_ ? static_cast<unsigned>(cluster_nodes_.size()) : 0;
 }
 std::size_t BaseViewModel::wardrive_assignment_index() const {
-    const auto assignments = wardrive_radio_assignments();
-    return assignments.empty() ? 0 : std::min(wardrive_assignment_index_, assignments.size() - 1);
+    return wardrive_assignment_index_;
 }
 void BaseViewModel::scroll_wardrive_assignment(int direction) {
     if (gps_tool_ != GpsTool::Wardrive || wardrive_view_ != 3 || !direction) return;
@@ -6180,12 +6191,18 @@ void BaseViewModel::toggle_monitor() {
         publish_adapter_detail();
         return;
     }
-    if (monitor_busy() || highlighted_adapter_ >= adapters_.size()) return;
+    if (highlighted_adapter_ >= adapters_.size()) return;
+    if (monitor_busy()) {
+        adapter_error_ = "Radio mode is changing; wait";
+        publish_adapter_detail();
+        return;
+    }
     const auto& adapter = adapters_[highlighted_adapter_];
-    if (adapter.stable_id != model_.selected_adapter_id()) adapter_error_ = "Select adapter first";
-    else if (wifi_scan_running_) adapter_error_ = "Leave Access Points first";
-    else if (pcap_capture_.active() && !monitor_owner_.empty()) adapter_error_ = "Stop PCAP capture first";
-    else if (monitor_owner_.empty() && adapter.monitor_mode != platform::wireless::CapabilityState::Supported)
+    if (wifi_scan_running_ && wifi_scan_interface_ == adapter.interface_name)
+        adapter_error_ = "Stop collection on this radio";
+    else if (pcap_capture_.active() && monitor_owner_ == adapter.stable_id)
+        adapter_error_ = "Stop PCAP capture first";
+    else if (adapter.monitor_mode != platform::wireless::CapabilityState::Supported)
         adapter_error_ = "Monitor support unavailable";
     else {
         const bool start = !active_monitor_ids_.count(adapter.stable_id);
@@ -6193,7 +6210,7 @@ void BaseViewModel::toggle_monitor() {
         const auto id = adapter.stable_id;
         auto identity = monitor_identity(adapter, false);
         auto* session = &monitor_session_for(id);
-        monitor_owner_ = adapter.stable_id;
+        if (model_.selected_adapter_id() == id) monitor_owner_ = id;
         try {
             monitor_job_ = std::async(std::launch::async, [session, identity, start] {
                 MonitorJobResult result;
@@ -6219,7 +6236,7 @@ void BaseViewModel::toggle_monitor() {
             monitor_status_tick_ = 0;
             adapter_error_ = "Switching radio mode...";
         } catch (const std::system_error&) {
-            if (start) monitor_owner_.clear();
+            if (start && monitor_owner_ == id) monitor_owner_.clear();
             monitor_pending_name_.clear();
             monitor_pending_ifindex_.clear();
             adapter_error_ = "Cannot switch mode now";
@@ -8069,7 +8086,7 @@ void BaseViewModel::wifi_scan_timer_cb(lv_timer_t* timer) {
                     self->active_monitor_ids_.insert(self->monitor_pending_id_);
                     if (!self->model_.set_monitor_preference(self->monitor_pending_id_, true))
                         self->adapter_error_ = "Monitor on; preference not saved";
-                } else if (completed.message == "Monitor off" && confirmed) {
+                } else if (!self->monitor_target_on_ && confirmed) {
                     self->active_monitor_ids_.erase(self->monitor_pending_id_);
                     if (!self->model_.set_monitor_preference(self->monitor_pending_id_, false))
                         self->adapter_error_ = "Monitor off; preference not saved";

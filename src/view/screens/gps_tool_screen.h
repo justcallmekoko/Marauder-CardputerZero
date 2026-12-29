@@ -3,6 +3,7 @@
 #include "base_screen.h"
 #include <array>
 #include <string>
+#include <vector>
 
 namespace screen {
 class GpsToolScreen : public BaseScreen {
@@ -11,7 +12,7 @@ public:
 private:
     struct FeedRow { lv_obj_t *box{}, *type{}, *name{}, *address{}; };
     struct ChannelRow { lv_obj_t *label{}, *track{}, *bar{}, *count{}; };
-    struct AssignmentChip { lv_obj_t *box{}, *number{}; };
+    struct AssignmentChip { lv_obj_t *box{}; };
     void build_content(lv_obj_t* content) override;
     void render();
     void render_wardrive_map();
@@ -26,6 +27,9 @@ private:
     lv_obj_t *assignments_{}, *assignment_name_{}, *assignment_meta_{}, *assignment_empty_{};
     std::array<AssignmentChip, 144> assignment_chips_{};
     std::array<lv_obj_t*, 8> assignment_band_labels_{};
+    std::string assignment_rendered_id_;
+    std::vector<unsigned> assignment_rendered_supported_, assignment_rendered_assigned_;
+    bool assignment_grid_valid_{}, assignment_rendered_dark_{};
     std::array<lv_obj_t*, 6> map_tiles_{};
     std::array<std::string, 6> map_tile_paths_{};
     double map_center_x_{}, map_center_y_{};

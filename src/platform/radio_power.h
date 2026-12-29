@@ -15,8 +15,8 @@ inline constexpr unsigned kMaxAttackFrames = 4096;
 inline constexpr unsigned kHandshakeAttackFrames = 1440;
 inline constexpr int kMonitorRequestTimeoutMs = 3000;
 inline constexpr unsigned kHandshakeArmDeadlineMarginMs = kMonitorRequestTimeoutMs + 500;
-inline constexpr int kMonitorStartupTimeoutMs = 3000;
-inline constexpr int kMonitorReapGraceMs = 500;
+inline constexpr int kMonitorStartupTimeoutMs = 15000;
+inline constexpr int kMonitorReapGraceMs = 1500;
 // Longest attack worker path is tune + begin + cleanup (3 requests).
 inline constexpr int kMonitorTaskMaxMs = 10000;
 inline constexpr int kAttackShutdownMaxMs = 14000;
