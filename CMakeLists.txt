@@ -670,6 +670,9 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_include_directories(cluster_protocol_test PRIVATE src/platform)
     target_link_libraries(cluster_protocol_test PRIVATE OpenSSL::Crypto)
     add_test(NAME cluster_protocol_test COMMAND cluster_protocol_test)
+    add_executable(rid_broadcast_test tests/rid_broadcast_test.cpp src/platform/rid_broadcast.cpp)
+    target_include_directories(rid_broadcast_test PRIVATE src/platform)
+    add_test(NAME rid_broadcast_test COMMAND rid_broadcast_test)
     add_executable(cluster_core_test tests/cluster_core_test.cpp
         src/platform/cluster_protocol.cpp src/platform/cluster_crypto.cpp
         src/platform/cluster_core.cpp)

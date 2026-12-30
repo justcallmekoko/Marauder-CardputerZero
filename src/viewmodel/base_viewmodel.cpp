@@ -12,6 +12,8 @@
 #include "remote_id_channels.h"
 #include "wardrive_plan.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
+#include <sys/socket.h>
+#include <unistd.h>
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -268,6 +270,7 @@ BaseViewModel::BaseViewModel()
 }
 
 BaseViewModel::~BaseViewModel() {
+    rid_bcast_stop_tx();
     lan_session_.stop();
     if (attack_kind_ != AttackKind::None) {
         // Every monitor request is deadline-bound and start/stop/recovery use
@@ -3670,6 +3673,291 @@ void BaseViewModel::remote_back() {
     remote_message_.clear();
     publish_remote();
 }
+
+// ---------------------------------------------------------------------------
+// Remote ID broadcast (fake fleet TX)
+// ---------------------------------------------------------------------------
+namespace {
+uint32_t rid_bcast_rng(void) {
+    static thread_local std::mt19937 engine{std::random_device{}()};
+    return engine();
+}
+uint64_t rid_bcast_now_us() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+uint32_t rid_bcast_now_ms() { return static_cast<uint32_t>(rid_bcast_now_us() / 1000ULL); }
+// Forward Web Mercator, matching the tile math on the Remote ID screens.
+void rid_bcast_center_pixels(int32_t lat_e7, int32_t lon_e7, unsigned zoom,
+                             double& x, double& y) {
+    const double world = 256.0 * (1u << zoom);
+    const double latitude = std::clamp(static_cast<double>(lat_e7) / 1e7, -85.05112878, 85.05112878) *
+                            3.141592653589793 / 180.0;
+    x = world * (static_cast<double>(lon_e7) / 1e7 + 180.0) / 360.0;
+    y = world * (1.0 - std::asinh(std::tan(latitude)) / 3.141592653589793) / 2.0;
+}
+}  // namespace
+
+uint32_t BaseViewModel::rid_bcast_clock_ms() const { return rid_bcast_now_ms(); }
+
+std::string BaseViewModel::rid_bcast_message() const {
+    if (!rid_bcast_tx_error_.load()) return rid_bcast_message_;
+    return "TX failed: " + std::error_code(rid_bcast_tx_errno_.load(),
+                                             std::generic_category()).message();
+}
+
+void BaseViewModel::show_rid_broadcast_page() {
+    bluetooth_session_.stop();
+    bluetooth_hci_session_.stop();
+    bluetooth_hci_retries_ = 0;
+    remote_session_ = false;
+    raw_session_ = false;
+    pineapple_session_ = false;
+    deauth_entry_ = false;
+    csa_entry_ = false;
+    stop_wifi_capture();
+    rid_bcast_message_ = rid_bcast_fleet_count_
+        ? "Fleet ready; select Start TX to broadcast"
+        : "Place drones or scatter 5 on the map";
+    model_.set_current_page(model::AppPage::RidBroadcast);
+    publish_navigation();
+    rid_bcast_notify();
+}
+
+bool BaseViewModel::rid_bcast_start_tx() {
+    if (rid_bcast_tx_running_) return true;
+    // A failed worker has exited but remains joinable until the UI retries.
+    if (rid_bcast_tx_thread_.joinable()) rid_bcast_tx_thread_.join();
+    rid_bcast_tx_error_ = false;
+    rid_bcast_tx_errno_ = 0;
+    const auto warning = collection_warning(model::RadioRequirement::Monitor);
+    if (!warning.empty()) { rid_bcast_message_ = warning; return false; }
+    // The fake fleet owns the capture socket; any sniffer hop must stop first.
+    if (wifi_scan_running_) stop_wifi_capture();
+    const auto tune = tune_monitor_recoverable(platform::ridtx::kRidFrequencyMhz);
+    if (tune != "OK") {
+        rid_bcast_message_ = "RID channel tune: " + tune;
+        return false;
+    }
+    const auto acquired = acquire_monitor_capture();
+    if (acquired.fd < 0) {
+        rid_bcast_message_ = acquired.error.empty() ? "Monitor capture unavailable" : acquired.error;
+        return false;
+    }
+    rid_bcast_tx_stop_ = false;
+    rid_bcast_frames_sent_ = 0;
+    rid_bcast_frames_dropped_ = 0;
+    rid_bcast_tx_running_ = true;
+    try {
+        rid_bcast_tx_thread_ = std::thread([this, fd = acquired.fd] { run_rid_bcast_tx(fd); });
+    } catch (const std::system_error&) {
+        close(acquired.fd);
+        rid_bcast_tx_running_ = false;
+        rid_bcast_message_ = "Unable to start RID broadcast";
+        return false;
+    }
+    rid_bcast_message_ = "Broadcasting on channel " + std::to_string(platform::ridtx::kRidChannel);
+    return true;
+}
+
+void BaseViewModel::run_rid_bcast_tx(int fd) {
+    // Each drone emits one RID beacon per second; slot phase staggers fleets
+    // so 8 drones do not burst in the same tick. The helper's TX scheduler
+    // owns the radio, so a short chunked sleep keeps stop latency low.
+    std::array<platform::ridtx::FakeDrone, platform::ridtx::kMaxDrones> fleet{};
+    std::array<uint32_t, platform::ridtx::kMaxDrones> next_due{};
+    std::array<uint32_t, platform::ridtx::kMaxDrones> seen_start{};
+    uint8_t frame[platform::ridtx::kRadiotapLength + platform::ridtx::kMaxFrameLength];
+    unsigned hard_errors = 0;
+    while (!rid_bcast_tx_stop_.load()) {
+        {
+            std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+            fleet = rid_bcast_fleet_;
+        }
+        const uint32_t now_ms = rid_bcast_now_ms();
+        for (size_t slot = 0; slot < fleet.size(); ++slot) {
+            auto& drone = fleet[slot];
+            if (!drone.in_use) { seen_start[slot] = 0; continue; }
+            if (seen_start[slot] != drone.started_ms) {
+                seen_start[slot] = drone.started_ms;
+                next_due[slot] = drone.started_ms + static_cast<uint32_t>(slot) * 125U;
+            }
+            if (now_ms < next_due[slot]) continue;
+            next_due[slot] = now_ms + 1000U;
+            const auto telemetry = platform::ridtx::compute_telemetry(drone, now_ms);
+            const size_t length = platform::ridtx::build_monitor_frame(
+                drone, telemetry, rid_bcast_now_us(), frame, sizeof(frame));
+            if (!length) continue;
+            const ssize_t sent = ::send(fd, frame, length, MSG_DONTWAIT);
+            if (sent != static_cast<ssize_t>(length)) {
+                const int send_error = sent < 0 ? errno : EIO;
+                rid_bcast_frames_dropped_.fetch_add(1);
+                if (send_error == EAGAIN || send_error == EWOULDBLOCK || send_error == ENOBUFS)
+                    continue;
+                rid_bcast_tx_errno_ = send_error;
+                if (++hard_errors >= 5U) {
+                    rid_bcast_tx_error_ = true;
+                    rid_bcast_tx_stop_ = true;
+                }
+            } else {
+                hard_errors = 0;
+                rid_bcast_frames_sent_.fetch_add(1);
+                drone.sequence = static_cast<uint16_t>((drone.sequence + 1) & 0x0FFF);
+                drone.message_counter = static_cast<uint8_t>((drone.message_counter + 1) & 0x0F);
+                std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+                if (rid_bcast_fleet_[slot].in_use &&
+                    rid_bcast_fleet_[slot].started_ms == drone.started_ms) {
+                    rid_bcast_fleet_[slot].sequence = drone.sequence;
+                    rid_bcast_fleet_[slot].message_counter = drone.message_counter;
+                }
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+    close(fd);
+    rid_bcast_tx_running_ = false;
+}
+
+void BaseViewModel::rid_bcast_stop_tx() {
+    rid_bcast_tx_stop_ = true;
+    if (rid_bcast_tx_thread_.joinable()) rid_bcast_tx_thread_.join();
+    rid_bcast_tx_running_ = false;
+}
+
+void BaseViewModel::rid_bcast_back() {
+    if (rid_bcast_placing_) { rid_bcast_placing_ = false; rid_bcast_notify(); return; }
+    rid_bcast_stop_tx();
+    show_dashboard_page();
+}
+
+void BaseViewModel::rid_bcast_move_tool(int direction) {
+    const auto count = static_cast<size_t>(RidBcastTool::Count);
+    rid_bcast_tool_cursor_ = (rid_bcast_tool_cursor_ + (direction < 0 ? count - 1 : 1)) % count;
+    rid_bcast_notify();
+}
+
+void BaseViewModel::rid_bcast_run_tool() {
+    const auto tool = static_cast<RidBcastTool>(rid_bcast_tool_cursor_);
+    switch (tool) {
+        case RidBcastTool::PlaceAtCursor:
+            rid_bcast_placing_ = true;
+            rid_bcast_message_ = "Move the crosshair, Enter drops a drone";
+            break;
+        case RidBcastTool::ScatterFive: {
+            int32_t lat{}, lon{};
+            if (!rid_bcast_position(lat, lon)) { rid_bcast_message_ = "GPS fix needed to scatter"; break; }
+            double center_x = 0.0, center_y = 0.0;
+            rid_bcast_center_pixels(lat, lon, rid_bcast_zoom_, center_x, center_y);
+            size_t added = 0;
+            {
+                std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+                for (unsigned i = 0; i < 5; ++i) {
+                    const auto spot = platform::ridtx::random_visible_point(
+                        center_x, center_y, rid_bcast_zoom_, rid_bcast_rng);
+                    if (!spot.valid) continue;
+                    size_t index = 0;
+                    if (!platform::ridtx::add_drone(rid_bcast_fleet_.data(), &rid_bcast_fleet_count_,
+                            rid_bcast_fleet_.size(), spot.latitude_e7, spot.longitude_e7, rid_bcast_now_ms(),
+                            rid_bcast_rng, &index))
+                        break;
+                    ++added;
+                }
+            }
+            if (!added) rid_bcast_message_ = rid_bcast_fleet_count_ == rid_bcast_fleet_.size() ?
+                "Fleet is full (8 drones)" : "No valid map points";
+            else {
+                rid_bcast_message_ = "Scattered " + std::to_string(added) + " aircraft on map";
+                if (rid_bcast_tx_running_) rid_bcast_message_ = "Fleet updated; TX active";
+            }
+            break;
+        }
+        case RidBcastTool::DeleteLast: {
+            bool removed = false;
+            {
+                std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+                for (size_t slot = rid_bcast_fleet_.size(); slot-- > 0;) {
+                    if (rid_bcast_fleet_[slot].in_use) {
+                        platform::ridtx::remove_drone_at(rid_bcast_fleet_.data(),
+                            &rid_bcast_fleet_count_, rid_bcast_fleet_.size(), slot);
+                        removed = true;
+                        break;
+                    }
+                }
+            }
+            rid_bcast_message_ = removed ? "Removed last drone" : "Fleet is empty";
+            if (removed && rid_bcast_fleet_count_ == 0) rid_bcast_stop_tx();
+            break;
+        }
+        case RidBcastTool::ToggleTx: {
+            if (!rid_bcast_fleet_count_) { rid_bcast_message_ = "Add a drone first"; break; }
+            if (rid_bcast_tx_running_) {
+                rid_bcast_stop_tx();
+                rid_bcast_message_ = "TX off; fleet kept";
+            } else if (rid_bcast_start_tx()) {
+                rid_bcast_message_ = "TX on; channel " +
+                    std::to_string(platform::ridtx::kRidChannel);
+            }
+            break;
+        }
+        case RidBcastTool::ClearFleet: {
+            rid_bcast_stop_tx();
+            {
+                std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+                platform::ridtx::clear_fleet(rid_bcast_fleet_.data(), &rid_bcast_fleet_count_,
+                    rid_bcast_fleet_.size());
+            }
+            rid_bcast_tx_error_ = false;
+            rid_bcast_message_ = "Fleet cleared";
+            break;
+        }
+        case RidBcastTool::Count:
+            break;
+    }
+    rid_bcast_notify();
+}
+
+void BaseViewModel::rid_bcast_zoom(int direction) {
+    const int next = static_cast<int>(rid_bcast_zoom_) + (direction < 0 ? -1 : 1);
+    rid_bcast_zoom_ = static_cast<unsigned>(std::clamp(next, 13, 19));
+    rid_bcast_notify();
+}
+
+void BaseViewModel::rid_bcast_move_cursor(int dx, int dy, bool fast) {
+    const int step = fast ? 6 : 1;
+    const int limit = platform::ridtx::kMapViewport - 1;
+    rid_bcast_cursor_px_ = std::clamp(rid_bcast_cursor_px_ + dx * step, 0, limit);
+    rid_bcast_cursor_py_ = std::clamp(rid_bcast_cursor_py_ + dy * step, 0, limit);
+    rid_bcast_notify();
+}
+
+void BaseViewModel::rid_bcast_place_drop() {
+    int32_t lat{}, lon{};
+    if (!rid_bcast_position(lat, lon)) {
+        rid_bcast_message_ = "GPS fix needed to place";
+        rid_bcast_notify();
+        return;
+    }
+    double center_x = 0.0, center_y = 0.0;
+    rid_bcast_center_pixels(lat, lon, rid_bcast_zoom_, center_x, center_y);
+    const auto spot = platform::ridtx::pixel_to_lat_lon(center_x, center_y,
+        rid_bcast_cursor_px_, rid_bcast_cursor_py_, rid_bcast_zoom_);
+    if (!spot.valid) { rid_bcast_message_ = "Spot off the map"; rid_bcast_notify(); return; }
+    size_t index = 0;
+    {
+        std::lock_guard<std::mutex> lock(rid_bcast_fleet_mutex_);
+        if (!platform::ridtx::add_drone(rid_bcast_fleet_.data(), &rid_bcast_fleet_count_,
+                rid_bcast_fleet_.size(), spot.latitude_e7, spot.longitude_e7,
+                rid_bcast_now_ms(), rid_bcast_rng, &index)) {
+            rid_bcast_message_ = "Fleet is full (8 drones)";
+            rid_bcast_notify();
+            return;
+        }
+    }
+    rid_bcast_message_ = "Drone placed at crosshair";
+    if (rid_bcast_tx_running_) rid_bcast_message_ = "Fleet updated; TX active";
+    rid_bcast_notify();
+}
+
 void BaseViewModel::begin_remote_fox_hunt() {
     const auto* aircraft = remote_store_.at(remote_cursor_);
     if (!aircraft) return;
@@ -5582,6 +5870,9 @@ void BaseViewModel::marauder_menu_activate() {
             break;
         case model::MarauderMenuAction::OpenChannelSwitch:
             show_csa_page();
+            break;
+        case model::MarauderMenuAction::OpenRidBroadcast:
+            show_rid_broadcast_page();
             break;
         case model::MarauderMenuAction::OpenKarma:
             show_karma_page();

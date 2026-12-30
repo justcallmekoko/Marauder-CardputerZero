@@ -334,6 +334,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::RidBroadcast) {
+                view_model_.rid_bcast_back();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::C5Firmware) {
                 if (view_model_.c5_busy()) return true;
                 if (view_model_.c5_confirming()) {
@@ -850,6 +854,24 @@ private:
             return true;
         }
 
+        if (view_model_.current_page() == model::AppPage::RidBroadcast) {
+            if (view_model_.rid_bcast_placing()) {
+                // F/X/Z/C form the d-pad cross (matches the joystick axes of
+                // the ESP32 port); Enter drops a drone at the crosshair.
+                if (action == NavigationAction::Previous) { view_model_.rid_bcast_move_cursor(0, -1, long_pressed); return true; }
+                if (action == NavigationAction::Next) { view_model_.rid_bcast_move_cursor(0, 1, long_pressed); return true; }
+                if (action == NavigationAction::Back) { view_model_.rid_bcast_move_cursor(-1, 0, long_pressed); return true; }
+                if (action == NavigationAction::Primary && key != LV_KEY_ENTER) { view_model_.rid_bcast_move_cursor(1, 0, long_pressed); return true; }
+                if (key == LV_KEY_ENTER) view_model_.rid_bcast_place_drop();
+                return true;
+            }
+            if (action == NavigationAction::Previous) { view_model_.rid_bcast_move_tool(-1); return true; }
+            if (action == NavigationAction::Next) { view_model_.rid_bcast_move_tool(1); return true; }
+            if (action == NavigationAction::Back) { view_model_.rid_bcast_zoom(-1); return true; }
+            if (action == NavigationAction::Details) { view_model_.rid_bcast_zoom(1); return true; }
+            if (key == LV_KEY_ENTER || action == NavigationAction::Primary) view_model_.rid_bcast_run_tool();
+            return true;
+        }
         if (view_model_.current_page() == model::AppPage::RemoteId) {
             if ((key == 'd' || key == 'D') && view_model_.remote_view() == 0) {
                 const auto wifi = view_model_.collection_warning(model::RadioRequirement::Monitor);

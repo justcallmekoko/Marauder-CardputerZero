@@ -44,6 +44,7 @@ enum class MarauderMenuAction {
     OpenProbeRequests,
     OpenDeauth,
     OpenChannelSwitch,
+    OpenRidBroadcast,
     OpenKarma,
     OpenEvilPortal,
     OpenRawCapture,
