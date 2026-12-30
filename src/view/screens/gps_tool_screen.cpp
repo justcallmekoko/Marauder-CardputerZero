@@ -29,64 +29,12 @@ std::string coordinate(int32_t e7) {
     return text;
 }
 const char* wardrive_band(unsigned mhz) {
-    if (mhz >= 58320 && mhz <= 70200) return "60 GHz";
-    if (mhz >= 5935 && mhz <= 7115) return "6 GHz";
-    if (mhz >= 5000 && mhz < 5935) return "5 GHz";
-    if (mhz >= 4910 && mhz <= 4980) return "4.9 GHz";
-    if (mhz >= 2400 && mhz <= 2500) return "2.4 GHz";
-    return "Other";
-}
-std::string wardrive_channel_label(unsigned mhz) {
-    const auto channel = platform::wireless::channel_number(mhz);
-    return channel ? std::to_string(channel) : std::to_string(mhz) + " MHz";
-}
-std::string wardrive_channel_blocks(std::vector<unsigned> frequencies) {
-    const auto scheduled = frequencies;
-    std::sort(frequencies.begin(), frequencies.end());
-    frequencies.erase(std::unique(frequencies.begin(), frequencies.end()), frequencies.end());
-    std::string result;
-    for (const char* band : {"2.4 GHz", "4.9 GHz", "5 GHz", "6 GHz", "60 GHz", "Other"}) {
-        std::vector<unsigned> values;
-        for (const auto mhz : frequencies) if (std::string(wardrive_band(mhz)) == band) values.push_back(mhz);
-        if (values.empty()) continue;
-        if (!result.empty()) result += "\n";
-        result += band;
-        result += "  ";
-        const unsigned spacing = std::string(band) == "2.4 GHz" || std::string(band) == "4.9 GHz" ? 5 :
-                                 std::string(band) == "5 GHz" || std::string(band) == "6 GHz" ? 20 :
-                                 std::string(band) == "60 GHz" ? 2160 : 0;
-        const unsigned channel_step = std::string(band) == "5 GHz" || std::string(band) == "6 GHz" ? 4 : 1;
-        for (std::size_t i = 0; i < values.size();) {
-            std::size_t end = i;
-            while (spacing && end + 1 < values.size() && values[end + 1] - values[end] == spacing &&
-                   platform::wireless::channel_number(values[end + 1]) ==
-                       platform::wireless::channel_number(values[end]) + channel_step) ++end;
-            if (i) result += ", ";
-            const auto first = wardrive_channel_label(values[i]);
-            const auto last = wardrive_channel_label(values[end]);
-            if (end >= i + 2) result += first + "-" + last;
-            else {
-                result += first;
-                if (end > i) result += ", " + last;
-            }
-            i = end + 1;
-        }
-    }
-    std::string priority;
-    for (const char* band : {"2G", "5G", "6G"}) {
-        std::string channels;
-        for (const auto mhz : frequencies) {
-            const char* current = mhz >= 5935 ? "6G" : mhz >= 5000 ? "5G" : "2G";
-            if (std::string(current) != band || std::count(scheduled.begin(), scheduled.end(), mhz) < 2) continue;
-            if (!channels.empty()) channels += ",";
-            channels += std::to_string(platform::wireless::channel_number(mhz));
-        }
-        if (channels.empty()) continue;
-        if (!priority.empty()) priority += " / ";
-        priority += std::string(band) + " " + channels;
-    }
-    if (!priority.empty()) result += "\nPriority repeat  " + priority;
-    return result.empty() ? "No channels assigned" : result;
+    if (mhz >= 58320 && mhz <= 70200) return "60G";
+    if (mhz >= 5935 && mhz <= 7115) return "6G";
+    if (mhz >= 5000 && mhz < 5935) return "5G";
+    if (mhz >= 4910 && mhz <= 4980) return "4G";
+    if (mhz >= 2400 && mhz <= 2500) return "2G";
+    return "?";
 }
 }
 GpsToolScreen::GpsToolScreen(viewmodel::BaseViewModel& vm, app::AssetManager& assets)
@@ -260,12 +208,25 @@ void GpsToolScreen::build_content(lv_obj_t* content) {
     lv_obj_clear_flag(assignments_, LV_OBJ_FLAG_SCROLLABLE);
     assignment_name_ = label(assignments_, 8, 4, 292, medium);
     lv_obj_set_style_text_color(assignment_name_, colors.info, 0);
-    assignment_meta_ = label(assignments_, 8, 23, 292, small);
+    assignment_meta_ = label(assignments_, 8, 20, 292, small);
     lv_obj_set_style_text_color(assignment_meta_, colors.text_disabled, 0);
-    assignment_channels_ = label(assignments_, 8, 41, 292, small);
-    lv_obj_set_height(assignment_channels_, 58);
-    lv_label_set_long_mode(assignment_channels_, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_color(assignment_channels_, colors.text, 0);
+    assignment_empty_ = label(assignments_, 8, 45, 292, small);
+    lv_obj_set_style_text_color(assignment_empty_, colors.text_disabled, 0);
+    for (auto*& band : assignment_band_labels_) {
+        band = label(assignments_, 5, 34, 23, assets().load_standard_font(8));
+        lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN);
+    }
+    for (auto& chip : assignment_chips_) {
+        chip.box = lv_label_create(assignments_);
+        lv_obj_remove_style_all(chip.box);
+        lv_obj_set_style_radius(chip.box, 2, 0);
+        lv_obj_set_style_border_width(chip.box, 1, 0);
+        lv_obj_set_style_bg_opa(chip.box, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_font(chip.box, assets().load_standard_font(8), 0);
+        lv_obj_set_style_text_align(chip.box, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(chip.box, LV_LABEL_LONG_CLIP);
+        lv_obj_add_flag(chip.box, LV_OBJ_FLAG_HIDDEN);
+    }
     message_ = label(content, 9, 96, 302, small);
     file_ = label(content, 9, 110, 302, small);
     reactive::observe_obj(content, view_model().gps_tool_subject(), [](lv_observer_t* observer, lv_subject_t*) {
@@ -394,7 +355,7 @@ void GpsToolScreen::render() {
                     continue;
                 }
                 const auto& item = distribution[offset + i];
-                const char* band = item.frequency_mhz >= 5955 ? "6G" :
+                const char* band = item.frequency_mhz >= 5935 ? "6G" :
                                    item.frequency_mhz >= 5000 ? "5G" :
                                    item.frequency_mhz >= 2400 ? "2G" : "?";
                 const auto name = item.channel ?
@@ -405,7 +366,7 @@ void GpsToolScreen::render() {
                 lv_label_set_text(row.count, metric.c_str());
                 lv_obj_set_width(row.bar, static_cast<int>(std::max<std::size_t>(2,
                     item.access_points * 137 / maximum)));
-                const auto accent = item.frequency_mhz >= 5955 ? colors.warning :
+                const auto accent = item.frequency_mhz >= 5935 ? colors.warning :
                     item.frequency_mhz >= 5000 ? colors.info : colors.success;
                 lv_obj_set_style_bg_color(row.bar, accent, 0);
                 lv_obj_set_style_text_color(row.label, accent, 0);
@@ -415,69 +376,117 @@ void GpsToolScreen::render() {
         if (assignment_view) {
             const auto assignments = vm.wardrive_radio_assignments();
             if (assignments.empty()) {
+                if (assignment_grid_valid_) {
+                    for (auto& chip : assignment_chips_) lv_obj_add_flag(chip.box, LV_OBJ_FLAG_HIDDEN);
+                    for (auto* band : assignment_band_labels_) lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN);
+                    assignment_grid_valid_ = false;
+                }
+                assignment_hidden_channels_ = 0;
                 lv_label_set_text(assignment_name_, "No active Wi-Fi radios");
                 lv_label_set_text(assignment_meta_, record ? "This log has no Wi-Fi channel plan" :
-                                                           "Start a wardrive log to build channel blocks");
-                lv_label_set_text(assignment_channels_, record ?
+                                                           "Start a log to build the channel plan");
+                lv_label_set_text(assignment_empty_, record ?
                     (vm.bluetooth_scanning() ? "Bluetooth collection continues without Wi-Fi" :
                                                "No monitor-capable Wi-Fi adapter joined this log") :
-                    "Enable monitor-capable adapters in Wardrive Settings");
+                    "Press A for Wi-Fi adapter setup");
             } else {
                 const auto index = std::min(vm.wardrive_assignment_index(), assignments.size() - 1);
                 const auto& assignment = assignments[index];
                 const auto name = assignment.role + "  " + assignment.interface_name;
                 lv_label_set_text(assignment_name_, name.c_str());
-                auto unique = assignment.frequencies;
-                std::sort(unique.begin(), unique.end());
-                unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
-                const auto repeats = assignment.frequencies.size() - unique.size();
-                const auto pages = std::max<std::size_t>(1, (unique.size() + 2) / 3);
-                const auto page = std::min(vm.wardrive_assignment_channel_page(), pages - 1);
-                const auto begin = unique.begin() + static_cast<std::ptrdiff_t>(page * 3);
-                const auto end = unique.begin() + static_cast<std::ptrdiff_t>(std::min(unique.size(), page * 3 + 3));
-                const std::vector<unsigned> visible(begin, end);
-                std::vector<unsigned> scheduled;
-                for (const auto mhz : assignment.frequencies)
-                    if (std::find(visible.begin(), visible.end(), mhz) != visible.end()) scheduled.push_back(mhz);
-                const auto meta = "Radio " + std::to_string(index + 1) + "/" +
+                auto supported = assignment.supported_frequencies;
+                if (supported.empty()) supported = assignment.frequencies;
+                std::sort(supported.begin(), supported.end());
+                supported.erase(std::unique(supported.begin(), supported.end()), supported.end());
+                auto assigned = assignment.frequencies;
+                std::sort(assigned.begin(), assigned.end());
+                assigned.erase(std::unique(assigned.begin(), assigned.end()), assigned.end());
+                auto meta = "Radio " + std::to_string(index + 1) + "/" +
                     std::to_string(assignments.size()) + "  " +
-                    (assignment.role == "CORE LINK" ?
-                        ("CH6 " + assignment.product + "  " + vm.screen_mac(assignment.state)) :
-                     assignment.role == "LOCAL" ?
-                        (assignment.product.empty() ? std::string("LOCAL") : assignment.product) :
-                        assignment.state + (assignment.rssi > -128 ?
-                            " " + std::to_string(assignment.rssi) + "dBm" : "") +
-                        " " + std::to_string(assignment.observations) + " seen") +
-                    (pages > 1 ? "  " + std::to_string(page + 1) + "/" +
-                                 std::to_string(pages) : "") +
-                    (repeats ? "  priority" : "");
-                lv_label_set_text(assignment_meta_, meta.c_str());
-                const auto blocks = wardrive_channel_blocks(std::move(scheduled));
-                if (assignment.role == "C5 NODE" && !unique.empty()) {
-                    const auto band_span = [&](bool five_ghz) {
-                        std::vector<unsigned> band;
-                        for (const auto mhz : unique)
-                            if ((mhz >= 5000) == five_ghz) band.push_back(mhz);
-                        if (band.empty()) return std::string{};
-                        const auto first = wardrive_channel_label(band.front());
-                        const auto last = wardrive_channel_label(band.back());
-                        return std::string(five_ghz ? "5G " : "2.4G ") + first +
-                            (first == last ? "" : ".." + last) +
-                            " (" + std::to_string(band.size()) + ")";
+                    std::to_string(assigned.size()) + "/" + std::to_string(supported.size()) +
+                    " channels  " + (assignment.role == "NOT ACTIVE" ?
+                        assignment.state + "  A Setup" :
+                        assignment.role == "CORE LINK" ? vm.screen_mac(assignment.state) :
+                        assignment.product.empty() ? assignment.state : assignment.product);
+                lv_label_set_text(assignment_empty_, supported.empty() ? "No supported channels" : "");
+                if (!assignment_grid_valid_ || assignment_rendered_id_ != assignment.interface_name ||
+                    assignment_rendered_supported_ != supported || assignment_rendered_assigned_ != assigned ||
+                    assignment_rendered_dark_ != vm.is_dark_mode()) {
+                    for (auto& chip : assignment_chips_) lv_obj_add_flag(chip.box, LV_OBJ_FLAG_HIDDEN);
+                    for (auto* band : assignment_band_labels_) lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN);
+                    std::size_t row = 0, chip_index = 0;
+                    std::size_t columns = 15;
+                    const auto row_count = [&](std::size_t width) {
+                        std::size_t count = 0;
+                        for (const char* band : {"2G", "4G", "5G", "6G", "60G", "?"}) {
+                            const auto channels = std::count_if(supported.begin(), supported.end(),
+                                [band](unsigned mhz) { return std::string(wardrive_band(mhz)) == band; });
+                            count += (static_cast<std::size_t>(channels) + width - 1) / width;
+                        }
+                        return count;
                     };
-                    auto coverage = band_span(false);
-                    const auto five_ghz = band_span(true);
-                    if (!coverage.empty() && !five_ghz.empty()) coverage += "  ";
-                    coverage += five_ghz;
-                    const auto summary = "FULL PLAN  " + std::to_string(unique.size()) +
-                        "/" + std::to_string(platform::cluster::scan_channels().size()) +
-                        " channels\n" + coverage + "\nDetail " +
-                        std::to_string(page + 1) + "/" + std::to_string(pages) +
-                        "  " + blocks;
-                    lv_label_set_text(assignment_channels_, summary.c_str());
-                } else {
-                    lv_label_set_text(assignment_channels_, blocks.c_str());
+                    while (columns < 20 && row_count(columns) > assignment_band_labels_.size()) ++columns;
+                    const int pitch = 270 / static_cast<int>(columns);
+                    struct BandRow { std::string name; std::vector<unsigned> channels; };
+                    std::vector<BandRow> rows;
+                    for (const char* band : {"2G", "4G", "5G", "6G", "60G", "?"}) {
+                        std::vector<unsigned> band_channels;
+                        for (const auto mhz : supported)
+                            if (std::string(wardrive_band(mhz)) == band) band_channels.push_back(mhz);
+                        for (std::size_t start = 0; start < band_channels.size(); start += columns) {
+                            const auto end = std::min(band_channels.size(), start + columns);
+                            rows.push_back({start ? "" : band,
+                                            {band_channels.begin() + static_cast<std::ptrdiff_t>(start),
+                                             band_channels.begin() + static_cast<std::ptrdiff_t>(end)}});
+                        }
+                    }
+                    const int row_height = rows.empty() ? 14 : std::min<int>(15, 68 / static_cast<int>(rows.size()));
+                    const bool dense = row_height < 11 || columns > 16;
+                    const auto* dense_chip_font = assets().load_standard_font(6);
+                    const auto* compact_chip_font = assets().load_standard_font(7);
+                    const auto* regular_chip_font = assets().load_standard_font(8);
+                    for (const auto& band_row : rows) {
+                        if (row >= assignment_band_labels_.size()) break;
+                        auto* band_label = assignment_band_labels_[row];
+                        lv_obj_set_pos(band_label, 5, 34 + static_cast<int>(row) * row_height);
+                        lv_label_set_text(band_label, band_row.name.c_str());
+                        lv_obj_set_style_text_color(band_label, colors.text_disabled, 0);
+                        lv_obj_remove_flag(band_label, LV_OBJ_FLAG_HIDDEN);
+                        const auto accent = band_row.name == "2G" ? colors.success :
+                                            band_row.name == "6G" ? colors.warning : colors.info;
+                        for (std::size_t col = 0; col < band_row.channels.size() &&
+                                                  chip_index < assignment_chips_.size(); ++col) {
+                            const auto mhz = band_row.channels[col];
+                            const bool active = std::binary_search(assigned.begin(), assigned.end(), mhz);
+                            auto& chip = assignment_chips_[chip_index++];
+                            lv_obj_set_pos(chip.box, 30 + static_cast<int>(col) * pitch,
+                                           34 + static_cast<int>(row) * row_height);
+                            lv_obj_set_size(chip.box, pitch - 2, std::min(13, row_height - 1));
+                            lv_obj_set_style_border_width(chip.box, dense ? 0 : 1, 0);
+                            lv_obj_set_style_bg_color(chip.box, active ? accent : colors.surface, 0);
+                            lv_obj_set_style_border_color(chip.box, active ? accent : colors.border, 0);
+                            const auto channel = platform::wireless::channel_number(mhz);
+                            const auto number = channel ? std::to_string(channel) : "?";
+                            lv_obj_set_style_text_font(chip.box,
+                                dense ? dense_chip_font :
+                                channel >= 100 ? compact_chip_font : regular_chip_font, 0);
+                            lv_label_set_text(chip.box, number.c_str());
+                            lv_obj_set_style_text_color(chip.box, active ? colors.background :
+                                                        colors.text_disabled, 0);
+                            lv_obj_remove_flag(chip.box, LV_OBJ_FLAG_HIDDEN);
+                        }
+                        ++row;
+                    }
+                    assignment_hidden_channels_ = supported.size() - chip_index;
+                    assignment_rendered_id_ = assignment.interface_name;
+                    assignment_rendered_supported_ = std::move(supported);
+                    assignment_rendered_assigned_ = std::move(assigned);
+                    assignment_rendered_dark_ = vm.is_dark_mode();
+                    assignment_grid_valid_ = true;
                 }
+                if (assignment_hidden_channels_)
+                    meta += "  +" + std::to_string(assignment_hidden_channels_) + " hidden";
+                lv_label_set_text(assignment_meta_, meta.c_str());
             }
         }
     } else if (track) detail = std::to_string(vm.gps_record_count()) + " positions saved";
@@ -495,11 +504,11 @@ void GpsToolScreen::render() {
     lv_obj_set_style_text_color(detail_, colors.info, 0);
     lv_obj_set_style_text_color(message_, colors.text_disabled, 0);
     lv_obj_set_style_text_color(file_, colors.text_disabled, 0);
-    set_key_guide(wardrive ? (assignment_view ? "M Feed  F/X Ch  Z/C Radio  I Keys" :
-                              channel_view ? "M Radios  F/X Scroll  I Keys" :
-                              map_view ? "M Channels  Enter Log/Stop  I Keys" :
-                              record ? "M Map  Enter Stop  I Keys" :
-                                       "M Map  Enter New log  I Keys") :
+    set_key_guide(wardrive ? (assignment_view ? "M Feed  F/X Radio  A Setup  Enter Log  I Keys" :
+                              channel_view ? "M Radios  F/X Scroll  A Setup  Enter Log  I Keys" :
+                              map_view ? "M Channels  A Setup  Enter Log  I Keys" :
+                              record ? "M Map  A Setup  Enter Stop  I Keys" :
+                                       "M Map  A Setup  Enter Log  I Keys") :
                   track ? "Enter Start/Stop  I Keys  Esc Save" : "I Keys  Esc Back");
 }
 void GpsToolScreen::render_wardrive_map() {

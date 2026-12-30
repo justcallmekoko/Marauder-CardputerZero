@@ -470,9 +470,14 @@ void HelpPopup::update_rows(model::AppPage page) {
         if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive) {
             badge = "WARDRIVE";
             entries = {{"M", "Cycle wardrive views"},
-                       {"ENTER", "Start / stop log"}, {"ESC", "Back to Location"}};
-            if (view_model_.wardrive_view() >= 2) entries.push_back({"F / X", "Scroll channel blocks"});
-            if (view_model_.wardrive_view() == 3) entries.push_back({"Z / C", "Choose radio"});
+                       {"ENTER", "Start / stop log"},
+                       {"A", "Save log, open Wi-Fi adapters"},
+                       {"ESC", "Back to Location"}};
+            if (view_model_.wardrive_view() == 2) entries.push_back({"F / X", "Scroll channel activity"});
+            if (view_model_.wardrive_view() == 3) {
+                entries.push_back({"F / X", "Choose radio"});
+                entries.push_back({"Z / C", "Choose radio"});
+            }
         } else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Track) {
             badge = "GPS TRACK";
             entries = {{"ENTER", "Start / stop track"}, {"ESC", "Save / back"},

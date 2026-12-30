@@ -91,7 +91,7 @@ std::string MonitorSession::start(const std::string& name) {
     return start({{}, name, {}});
 }
 
-std::string MonitorSession::start(MonitorIdentity identity) {
+std::string MonitorSession::start(MonitorIdentity identity, int startup_timeout_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
 #if defined(__linux__) && !USE_DESKTOP
     const auto& name = identity.interface_name;
@@ -123,7 +123,7 @@ std::string MonitorSession::start(MonitorIdentity identity) {
     std::string line;
     bool startup_timeout{};
     const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::milliseconds(kMonitorStartupTimeoutMs);
+                          std::chrono::milliseconds(std::clamp(startup_timeout_ms, 1, kMonitorStartupTimeoutMs));
     while (line.size() < 128) {
         const auto remaining = deadline - std::chrono::steady_clock::now();
         if (remaining <= std::chrono::steady_clock::duration::zero()) { startup_timeout = true; break; }
@@ -494,12 +494,12 @@ int MonitorSession::capture_socket() {
     return capture().fd;
 }
 
-std::string MonitorSession::stop() {
+std::string MonitorSession::stop(int graceful_wait_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return stop_locked();
+    return stop_locked(graceful_wait_ms);
 }
 
-bool MonitorSession::reap_child_bounded(int& status) noexcept {
+bool MonitorSession::reap_child_bounded(int& status, int graceful_wait_ms) noexcept {
 #if defined(__linux__)
     if (child_ <= 0) return true;
     const auto wait_until = [&](std::chrono::steady_clock::time_point deadline) {
@@ -512,7 +512,8 @@ bool MonitorSession::reap_child_bounded(int& status) noexcept {
         }
         return false;
     };
-    if (wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(kMonitorReapGraceMs)))
+    if (wait_until(std::chrono::steady_clock::now() +
+                   std::chrono::milliseconds(std::clamp(graceful_wait_ms, 0, kMonitorRestoreGraceMs))))
         return true;
     (void)kill(child_, SIGTERM);
     if (wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(kMonitorReapGraceMs)))
@@ -525,7 +526,7 @@ bool MonitorSession::reap_child_bounded(int& status) noexcept {
 #endif
 }
 
-std::string MonitorSession::stop_locked() {
+std::string MonitorSession::stop_locked(int graceful_wait_ms) {
 #if defined(__linux__)
     if (channel_ >= 0) shutdown(channel_, SHUT_WR);
     if (channel_ >= 0 || child_ > 0) {
@@ -533,7 +534,7 @@ std::string MonitorSession::stop_locked() {
         if (channel_ >= 0) close(channel_);
         channel_ = -1;
         const auto had_child = child_ > 0;
-        const auto reaped = reap_child_bounded(status);
+        const auto reaped = reap_child_bounded(status, graceful_wait_ms);
         channel_ = child_ = -1;
         identity_ = {};
         ++generation_;

@@ -5,7 +5,9 @@
  */
 
 #include "app.h"
+#include <chrono>
 #include <csignal>
+#include <thread>
 
 #include "asset_manager.h"
 #include "help_popup.h"
@@ -75,7 +77,7 @@ public:
     }
 
 private:
-    enum class DialogAction { Exit, SelectAdapter, OpenAdapters, OpenBluetoothAdapters, OpenRadioSetup,
+    enum class DialogAction { Exit, SelectAdapter, EnableMonitor, OpenAdapters, OpenWardriveAdapters, OpenBluetoothAdapters, OpenRadioSetup,
                               StartAvailableCollection, RestartRemoteId, DeleteMap, DeletePcap, DeletePortal,
                               DeleteWardrive, DeleteGeofence, DeletePortalCredentials, UploadWigle, UploadWdg, UploadBoth, UploadAll };
     DialogAction dialog_action_{DialogAction::Exit};
@@ -135,8 +137,15 @@ private:
                 if (key == LV_KEY_ENTER) {
                     if (dialog_action_ == DialogAction::Exit) view_model_.request_quit();
                     else if (dialog_action_ == DialogAction::OpenAdapters) view_model_.show_adapters_page();
+                    else if (dialog_action_ == DialogAction::OpenWardriveAdapters) view_model_.show_wardrive_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenBluetoothAdapters) view_model_.show_bluetooth_adapters_page();
                     else if (dialog_action_ == DialogAction::OpenRadioSetup) view_model_.show_radio_setup_page(true);
+                    else if (dialog_action_ == DialogAction::EnableMonitor) {
+                        const auto& radios = view_model_.adapters();
+                        const auto cursor = view_model_.adapter_cursor();
+                        if (cursor < radios.size() && radios[cursor].stable_id == pending_adapter_)
+                            view_model_.toggle_monitor();
+                    }
                     else if (dialog_action_ == DialogAction::StartAvailableCollection) view_model_.marauder_menu_activate();
                     else if (dialog_action_ == DialogAction::RestartRemoteId) view_model_.restart_remote_id_scan();
                     else if (dialog_action_ == DialogAction::DeleteMap) view_model_.delete_map_pack(pending_map_pack_);
@@ -334,6 +343,10 @@ private:
         }
 
         if (key == LV_KEY_ESC && !long_pressed) {
+            if (view_model_.current_page() == model::AppPage::Adapters && view_model_.can_return_to_wardrive()) {
+                view_model_.return_to_wardrive();
+                return true;
+            }
             if (view_model_.current_page() == model::AppPage::RidBroadcast) {
                 view_model_.rid_bcast_back();
                 return true;
@@ -821,6 +834,13 @@ private:
 
         if (view_model_.current_page() == model::AppPage::GpsTool) {
             if (key == 'm' || key == 'M') view_model_.toggle_wardrive_view();
+            else if ((key == 'a' || key == 'A') &&
+                     view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive) {
+                if (view_model_.gps_recording())
+                    show_confirmation("Save this log and open\nWi-Fi adapter setup?", "Enter  Setup",
+                                      DialogAction::OpenWardriveAdapters);
+                else view_model_.show_wardrive_adapters_page();
+            }
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 2 && action == NavigationAction::Previous)
                 view_model_.scroll_wardrive_channels(-1);
@@ -829,10 +849,10 @@ private:
                 view_model_.scroll_wardrive_channels(1);
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Previous)
-                view_model_.scroll_wardrive_assignment_channels(-1);
+                view_model_.scroll_wardrive_assignment(-1);
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Next)
-                view_model_.scroll_wardrive_assignment_channels(1);
+                view_model_.scroll_wardrive_assignment(1);
             else if (view_model_.gps_tool() == viewmodel::BaseViewModel::GpsTool::Wardrive &&
                      view_model_.wardrive_view() == 3 && action == NavigationAction::Back)
                 view_model_.scroll_wardrive_assignment(-1);
@@ -904,7 +924,27 @@ private:
         }
 
         if (view_model_.current_page() == model::AppPage::Adapters) {
-            if (key == 'm' || key == 'M') { view_model_.toggle_monitor(); return true; }
+            if (key == 'm' || key == 'M') {
+                const auto& radios = view_model_.adapters();
+                const auto cursor = view_model_.adapter_cursor();
+                if (cursor >= radios.size()) return true;
+                const auto& radio = radios[cursor];
+                if (radio.monitor_status != "On") {
+                    using platform::wireless::ConnectionUse;
+                    const auto use = platform::wireless::connection_use(radio.interface_name);
+                    if (use != ConnectionUse::Idle &&
+                        (use != ConnectionUse::Unknown || radio.operstate != "down")) {
+                        pending_adapter_ = radio.stable_id;
+                        const auto message = use == ConnectionUse::Connected ? " carries WiFi" :
+                            use == ConnectionUse::Hotspot ? " hosts a hotspot" : " link unknown";
+                        show_confirmation(radio.interface_name + message + "\nEnable monitor mode?",
+                                          "Enter  Enable", DialogAction::EnableMonitor);
+                        return true;
+                    }
+                }
+                view_model_.toggle_monitor();
+                return true;
+            }
             if (action == NavigationAction::Previous) { view_model_.previous_adapter(); return true; }
             if (action == NavigationAction::Next) { view_model_.next_adapter(); return true; }
             if (action == NavigationAction::Primary) {
@@ -1096,7 +1136,7 @@ int Application::run() {
 #endif
     ) {
         lv_timer_handler();
-        lv_delay_ms(5);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 
     platform::reset_key_input_state();
